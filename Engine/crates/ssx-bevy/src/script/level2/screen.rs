@@ -213,8 +213,9 @@ fn read(
 fn placed(d: &Draw, at: [f32; 2], k: [f32; 2]) -> Draw {
     let (px, py) = (|x: f32| at[0] + x * k[0], |y: f32| at[1] + y * k[1]);
     match d.clone() {
-        Draw::Text { text, x, y, colour, size, align, shadow } => {
-            Draw::Text { text, x: px(x), y: py(y), colour, size: size * k[1], align, shadow }
+        Draw::Text { text, x, y, colour, size, align, shadow, clip } => {
+            let clip = clip.map(|[cx, cw]| [px(cx), cw * k[0]]);
+            Draw::Text { text, x: px(x), y: py(y), colour, size: size * k[1], align, shadow, clip }
         }
         Draw::Rect { x, y, w, h, colour } => Draw::Rect { x: px(x), y: py(y), w: w * k[0], h: h * k[1], colour },
         Draw::Image { x, y, w, h, texture, colour } => {

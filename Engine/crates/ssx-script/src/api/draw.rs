@@ -113,7 +113,12 @@ fn text(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
         _ => Align::Left,
     };
     let shadow = matches!(a.field(4, "shadow"), Some(Arg::Bool(true)));
-    let d = Draw::Text { text: s, x: f(&a, 1), y: f(&a, 2), colour: colour(&a, 3, 0xFFFF_FFFF)?, size, align, shadow };
+    let clip = match (a.field(4, "clipX"), a.field(4, "clipW")) {
+        (Some(Arg::Num(x)), Some(Arg::Num(w))) => Some([*x as f32, *w as f32]),
+        _ => None,
+    };
+    let (x, y, colour) = (f(&a, 1), f(&a, 2), colour(&a, 3, 0xFFFF_FFFF)?);
+    let d = Draw::Text { text: s, x, y, colour, size, align, shadow, clip };
     push(ctx, d, glyphs, 0.0)
 }
 

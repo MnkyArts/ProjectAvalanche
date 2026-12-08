@@ -175,7 +175,7 @@ pub(super) fn overlay_draw(
             };
             OverlayDraw::Image { x: *x, y: *y, w: *w, h: *h, image, texels, color: colour(*c) }
         }
-        Draw::Text { text: t, x, y, colour: c, size, align, shadow } => OverlayDraw::Text {
+        Draw::Text { text: t, x, y, colour: c, size, align, shadow, clip } => OverlayDraw::Text {
             text: t.clone(),
             x: *x,
             y: *y,
@@ -187,6 +187,7 @@ pub(super) fn overlay_draw(
                 Align::Right => text::Align::Right,
             },
             shadow: *shadow,
+            clip: *clip,
         },
     })
 }

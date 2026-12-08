@@ -60,6 +60,7 @@ fn a_placement_follows_its_anchor() {
         size: 20.0,
         align: ssx_script::host::game::Align::Left,
         shadow: false,
+        clip: None,
     };
     let Draw::Text { size, .. } = placed(&t, [0.0, 0.0], [1.0, 1.5]) else { panic!() };
     assert_eq!(size, 30.0);

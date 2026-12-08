@@ -16,11 +16,41 @@ const SHADOW_ALPHA: f32 = 0.75;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum OverlayDraw {
-    Rect { x: f32, y: f32, w: f32, h: f32, color: [f32; 4] },
-    Image { x: f32, y: f32, w: f32, h: f32, image: ImageId, texels: [u32; 2], color: [f32; 4] },
-    Text { text: String, x: f32, y: f32, size: f32, color: [f32; 4], align: Align, shadow: bool },
-    Fill { color: [f32; 4] },
-    Clip { x: f32, y: f32, w: f32, h: f32 },
+    Rect {
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        color: [f32; 4],
+    },
+    Image {
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+        image: ImageId,
+        texels: [u32; 2],
+        color: [f32; 4],
+    },
+    Text {
+        text: String,
+        x: f32,
+        y: f32,
+        size: f32,
+        color: [f32; 4],
+        align: Align,
+        shadow: bool,
+        clip: Option<[f32; 2]>,
+    },
+    Fill {
+        color: [f32; 4],
+    },
+    Clip {
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+    },
     Unclip,
 }
 
@@ -110,8 +140,14 @@ impl Renderer {
                     let tint = Cxform { mult: *color, add: [0.0; 4] };
                     out.push(item(quad(*x, *y, x + w, y + h), paint, stage, tint));
                 }
-                OverlayDraw::Text { text, x, y, size, color, align, shadow } => {
+                OverlayDraw::Text { text, x, y, size, color, align, shadow, clip } => {
                     let Some(layout) = self.overlay_layout(lib, font, text, *size, *align) else { continue };
+                    let band = clip.map(|[cx, cw]| quad(cx, -STAGE.1, cx + cw.max(0.0), STAGE.1 * 2.0));
+                    if let Some(q) = &band {
+                        out.push(Command::MaskBegin);
+                        out.push(item(q.clone(), Paint::Solid([1.0; 4]), stage, Cxform::IDENTITY));
+                        out.push(Command::MaskEnd);
+                    }
                     let at = stage.mul(&Mat2d::translate(*x, *y)).mul(&Mat2d::scale(0.05, 0.05));
                     let mut layers = TextLayers::default();
                     if *shadow {
@@ -124,6 +160,9 @@ impl Renderer {
                     }
                     self.overlay_glyphs(&layout, &at, Some(*color), &here, &mut layers);
                     layers.emit(&mut out);
+                    if let Some(q) = band {
+                        unclip(q, &mut out);
+                    }
                 }
                 OverlayDraw::Fill { color } => {
                     let (w, h) = (viewport.0 as f32, viewport.1 as f32);
@@ -300,6 +339,7 @@ mod tests {
                 color: [1.0; 4],
                 align: Align::Center,
                 shadow: true,
+                clip: None,
             },
         ];
         let out = r.overlay(&lib, "Test Font", &draws, stage, (1920, 1080), 5);
@@ -314,5 +354,29 @@ mod tests {
         let again = r.overlay(&lib, "Test Font", &draws, stage, (1920, 1080), 5);
         assert_eq!(again.len(), out.len());
         assert!(matches!((&again[1], &out[1]), (Command::Draw(a), Command::Draw(b)) if Arc::ptr_eq(&a.mesh, &b.mesh)));
+    }
+
+    #[test]
+    fn a_clipped_text_is_masked_to_its_band() {
+        let lib = library();
+        let mut r = Renderer::new();
+        let stage = stage_transform((1920, 1080), super::super::ScaleMode::NoBorder);
+        let text = |clip| OverlayDraw::Text {
+            text: "ÜB".into(),
+            x: 640.0,
+            y: 100.0,
+            size: 24.0,
+            color: [1.0; 4],
+            align: Align::Left,
+            shadow: false,
+            clip,
+        };
+        let plain = r.overlay(&lib, "Test Font", &[text(None)], stage, (1920, 1080), 5);
+        assert!(!plain.iter().any(|c| matches!(c, Command::MaskBegin)));
+        let clipped = r.overlay(&lib, "Test Font", &[text(Some([600.0, 50.0]))], stage, (1920, 1080), 5);
+        assert!(matches!(clipped.first(), Some(Command::MaskBegin)));
+        assert!(matches!(clipped.get(2), Some(Command::MaskEnd)));
+        assert!(matches!(clipped.last(), Some(Command::MaskPopEnd)));
+        assert_eq!(clipped.len(), plain.len() + 6);
     }
 }

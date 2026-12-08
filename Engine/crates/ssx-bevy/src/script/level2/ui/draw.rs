@@ -43,8 +43,9 @@ fn fitted(d: OverlayDraw, r: Rect) -> OverlayDraw {
 
 fn moved(d: &Draw, dx: f32, dy: f32) -> Draw {
     match d.clone() {
-        Draw::Text { text, x, y, colour, size, align, shadow } => {
-            Draw::Text { text, x: x + dx, y: y + dy, colour, size, align, shadow }
+        Draw::Text { text, x, y, colour, size, align, shadow, clip } => {
+            let clip = clip.map(|[cx, cw]| [cx + dx, cw]);
+            Draw::Text { text, x: x + dx, y: y + dy, colour, size, align, shadow, clip }
         }
         Draw::Rect { x, y, w, h, colour } => Draw::Rect { x: x + dx, y: y + dy, w, h, colour },
         Draw::Image { x, y, w, h, texture, colour } => Draw::Image { x: x + dx, y: y + dy, w, h, texture, colour },

@@ -182,7 +182,7 @@ impl Catalog {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Draw {
-    Text { text: String, x: f32, y: f32, colour: u32, size: f32, align: Align, shadow: bool },
+    Text { text: String, x: f32, y: f32, colour: u32, size: f32, align: Align, shadow: bool, clip: Option<[f32; 2]> },
     Rect { x: f32, y: f32, w: f32, h: f32, colour: u32 },
     Image { x: f32, y: f32, w: f32, h: f32, texture: ssx_content::live::ImageRef, colour: u32 },
 }

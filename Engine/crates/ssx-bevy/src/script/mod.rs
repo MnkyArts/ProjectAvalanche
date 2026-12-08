@@ -525,6 +525,7 @@ fn frame(
     };
     if std::mem::take(&mut bridge.clear) {
         fx.clear();
+        ssx_assets::musicbox::set_game_card_hidden(false);
         if let Some(m) = r.music.as_ref() {
             m.end_script_song();
         }
@@ -564,6 +565,14 @@ fn frame(
                 big_root: bridge.content.big_root().to_path_buf(),
                 scope: r.music.as_ref().map(|m| m.scope().clone()),
             };
+            let hide = out.report.orders.hide_song_card;
+            if ssx_assets::musicbox::game_card_hidden() != hide {
+                info!(
+                    "scripts: the game's own song notification {}",
+                    if hide { "off (a mod shows its own)" } else { "on" }
+                );
+                ssx_assets::musicbox::set_game_card_hidden(hide);
+            }
             fx.apply(out.report, place);
         }
     }

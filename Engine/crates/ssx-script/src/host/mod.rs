@@ -574,6 +574,7 @@ fn clean_up(w: &mut World, side: Side, name: &str) {
     w.game.hud_at.remove(name);
     w.game.views.package_stopped(name);
     w.game.music_at.remove(name);
+    w.game.song_card.remove(name);
     w.game.level2.orders.forget(name);
     w.game.orders.music_player.retain(|o| !music_order_of(o, name));
     if w.game.level2.music_owner.as_deref() == Some(name) {

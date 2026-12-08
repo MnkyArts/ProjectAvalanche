@@ -239,6 +239,7 @@ pub struct Orders {
     pub files: files::FilesOrders,
     pub look: look::LookOrders,
     pub screen_ui: screen::ScreenOrders,
+    pub hide_song_card: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -314,6 +315,7 @@ pub struct GameState {
     pub(crate) files: files::FilesState,
     pub(crate) look: look::LookState,
     pub(crate) screen_ui: screen::ScreenState,
+    pub(crate) song_card: std::collections::BTreeSet<String>,
 }
 
 #[derive(Default)]

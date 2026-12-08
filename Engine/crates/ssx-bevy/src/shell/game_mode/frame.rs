@@ -452,7 +452,8 @@ pub(super) fn shell_step(mut shell: ResMut<Shell>, mut ui: ResMut<GameUiRes>, mu
         if let Some(fe) = ui.fe.as_mut() {
             fe.music.controller_playing = audio.preview_playing();
             fe.notifications.music_selections(ssx_assets::musicbox::selections());
-            fe.notifications.song = ssx_assets::musicbox::now_playing();
+            fe.notifications.song =
+                if ssx_assets::musicbox::game_card_hidden() { None } else { ssx_assets::musicbox::now_playing() };
             if fe.music.take_switches_changed() {
                 audio.set_song_switches(&fe.music.switches());
             }

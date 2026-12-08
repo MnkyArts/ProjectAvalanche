@@ -91,7 +91,20 @@ pub static SPECS: &[Spec] = &[
     spec("music.seek", &[p("seconds", SECONDS)], B, music_seek),
     spec("music.setVolume", &[p("volume", Ty::Number { min: 0.0, max: 1.0 })], B, music_volume),
     spec("music.getState", &[], &[Ty::Opt(&Ty::Record("MusicState"))], music_state),
+    spec("music.hideGameCard", &[p("on", Ty::Bool)], B, hide_game_card),
 ];
+
+fn hide_game_card(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
+    let on = a.bool(0).ok_or("no on")?;
+    let host = ctx.host()?;
+    let mut w = host.lock();
+    if on {
+        w.game.song_card.insert(ctx.package.clone());
+    } else {
+        w.game.song_card.remove(&ctx.package);
+    }
+    Ok(vec![Ret::Bool(true)])
+}
 
 fn num(n: f64) -> Option<NetValue> {
     Some(NetValue::Number(n))

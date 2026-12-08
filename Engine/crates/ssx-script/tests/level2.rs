@@ -255,3 +255,19 @@ fn the_players_settings_are_read_over_the_manifests() {
     assert_eq!(out(&h, "opts"), ["false\t1"], "1.5 is beyond the changed page's slider");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn a_package_hides_the_games_song_card_while_it_says_so_and_runs() {
+    let h = host();
+    let hidden = |t: u64| h.frame(at(t, shell("menu", None))).unwrap().orders.hide_song_card;
+    assert!(!hidden(1));
+    h.start(package("player", 2, "print(music.hideGameCard(true))")).unwrap();
+    assert_eq!(out(&h, "player"), ["true"]);
+    assert!(hidden(2));
+    h.start(package("other", 2, "music.hideGameCard(false)")).unwrap();
+    assert!(hidden(3), "another package letting go changes nothing");
+    h.stop("player", "test");
+    assert!(!hidden(4), "let go as the package stops");
+    h.start(package("toggle", 2, "music.hideGameCard(true) music.hideGameCard(false)")).unwrap();
+    assert!(!hidden(5));
+}

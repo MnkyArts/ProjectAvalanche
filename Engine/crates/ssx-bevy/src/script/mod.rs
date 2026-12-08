@@ -11,6 +11,7 @@ mod notice;
 mod orders;
 mod overlay;
 mod snapshot;
+pub(crate) use snapshot::MenuCapture;
 mod sounds;
 pub(crate) mod test_input;
 mod worker;
@@ -212,6 +213,7 @@ fn bridge_of(
 
 fn parts(world: &mut World, monitor: bool) {
     world.init_resource::<snapshot::Inbox>();
+    world.init_resource::<snapshot::MenuCapture>();
     world.init_resource::<local::LocalScripts>();
     world.init_resource::<markers::MarkerScene>();
     world.init_resource::<draw::DrawPool>();
@@ -302,7 +304,14 @@ impl Plugin for ScriptPlugin {
             FixedUpdate,
             snapshot::ride_events.after(RideStepSet).run_if(resource_exists::<crate::ride::Ride>).run_if(up),
         )
-        .add_systems(PreUpdate, (snapshot::keys, policy).chain().after(bevy::input::InputSystems).run_if(up))
+        .add_systems(
+            PreUpdate,
+            (snapshot::keys, snapshot::hold_menu_keys, policy)
+                .chain()
+                .after(bevy::input::InputSystems)
+                .before(crate::shell::game_mode::pads_frame)
+                .run_if(up),
+        )
         .add_systems(
             Update,
             (
@@ -418,6 +427,7 @@ struct Routes<'w> {
     settings: ResMut<'w, level2::ModSettings>,
     audio: Option<Res<'w, crate::audio::music::GameAudio>>,
     fe_audio: Option<ResMut<'w, crate::audio::music::frontend::FrontEndAudio>>,
+    capture: ResMut<'w, snapshot::MenuCapture>,
 }
 
 struct Effects<'a> {
@@ -525,6 +535,7 @@ fn frame(
     };
     if std::mem::take(&mut bridge.clear) {
         fx.clear();
+        r.capture.0 = false;
         if let Some(m) = r.music.as_ref() {
             m.end_script_song();
         }
@@ -564,7 +575,12 @@ fn frame(
                 big_root: bridge.content.big_root().to_path_buf(),
                 scope: r.music.as_ref().map(|m| m.scope().clone()),
             };
+            let capture = out.report.orders.capture;
             fx.apply(out.report, place);
+            if r.capture.0 != capture {
+                info!("scripts: the menu keys {}", if capture { "held by a package" } else { "let go" });
+                r.capture.0 = capture;
+            }
         }
     }
     let holds =

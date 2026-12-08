@@ -239,6 +239,11 @@ impl ScriptHost {
         let mut orders = std::mem::take(&mut w.game.orders);
         orders.draws = Some(drawn);
         orders.views = Some(w.game.views.sync());
+        let gone: Vec<String> = w.game.capture.iter().filter(|p| w.running(p).is_none()).cloned().collect();
+        for p in gone {
+            w.game.capture.remove(&p);
+        }
+        orders.capture = !w.game.capture.is_empty();
         let markers = (w.game.markers.generation != generation_before).then(|| w.game.markers.list());
         Ok(FrameReport { orders, markers, skipped: w.game.skipped })
     }

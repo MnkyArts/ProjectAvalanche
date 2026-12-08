@@ -77,11 +77,18 @@ impl PointerInput<'_, '_> {
     }
 }
 
+#[cfg(feature = "scripts")]
+use crate::script::MenuCapture;
+#[cfg(not(feature = "scripts"))]
+#[derive(Resource)]
+pub(crate) struct MenuCapture(pub(crate) bool);
+
 pub(super) fn pointer_system(
     mut p: PointerInput,
     mut shell: ResMut<super::Shell>,
     mut ui: ResMut<GameUiRes>,
     level: Option<Res<crate::shell::game_level::LevelGame>>,
+    capture: Option<Res<MenuCapture>>,
 ) {
     if shell.exiting.is_some() {
         return;
@@ -96,6 +103,7 @@ pub(super) fn pointer_system(
     }
     let scale = p.window.single().map_or(1.0, |w| w.scale_factor());
     let active = shell.started && !riding;
+    let captured = active && capture.is_some_and(|c| c.0);
     for (x, y) in std::mem::take(&mut shell.host.window_moves) {
         match p.script_point(Vec2::new(x, y)) {
             Some((sx, sy)) => {
@@ -105,13 +113,14 @@ pub(super) fn pointer_system(
             None => warn!("shell: pointer at window ({x}, {y}): no UI viewport to map it to (script)"),
         }
     }
-    pointer_frame(&mut p, &mut ui, scale, active, other_input);
+    pointer_frame(&mut p, &mut ui, scale, active, captured, other_input);
     for line in std::mem::take(&mut ui.pointer.log) {
         info!("{line}");
     }
 }
 
-fn pointer_frame(p: &mut PointerInput, ui: &mut GameUiRes, scale: f32, active: bool, other_input: bool) {
+fn pointer_frame(p: &mut PointerInput, ui: &mut GameUiRes, scale: f32, shown: bool, captured: bool, other_input: bool) {
+    let active = shown && !captured;
     if other_input {
         p.state.shown = false;
     }
@@ -166,8 +175,8 @@ fn pointer_frame(p: &mut PointerInput, ui: &mut GameUiRes, scale: f32, active: b
         Some((vm, lib, player)) => vm.pointer_cursor(lib, player),
         None => Cursor::Arrow,
     };
-    let visible = p.state.shown && active && kind != Cursor::Hidden;
-    let hand = kind == Cursor::Hand;
+    let visible = p.state.shown && (captured || (active && kind != Cursor::Hidden));
+    let hand = !captured && kind == Cursor::Hand;
     if p.state.applied != Some((visible, hand)) {
         p.state.applied = Some((visible, hand));
         info!(

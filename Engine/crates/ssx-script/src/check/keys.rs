@@ -26,7 +26,7 @@ mod tests {
     #[test]
     fn literal_keys_the_scripts_may_not_bind_are_errors_with_their_reason() {
         let src = "bindKey('f2', 'down', f)\nbindKey(\"num_8\", 'down', f)\n-- bindKey('num_5', 'down', f)\n\
-                   unbindKey('num_5')\nbindKey(key, 'down', f)\nbindKey('space', 'up', f)\nx.bindKey('num_2')\n\
+                   unbindKey('num_5')\nbindKey(key, 'down', f)\nbindKey('home', 'up', f)\nx.bindKey('num_2')\n\
                    local s = \"bindKey('num_4')\"\nunbindKey 'num_6'\n";
         let mut out = Vec::new();
         check("client/main.luau", src, &mut out);
@@ -38,7 +38,7 @@ mod tests {
             "bindKey: \"num_8\" is not a key scripts may bind: the game reads Numpad 8 as the right stick (up) in a \
              ride: refused when it runs"
         );
-        assert!(text[1].starts_with("bindKey: \"space\" is not a key scripts may bind (one of f2, f3,"), "{text:?}");
+        assert!(text[1].starts_with("bindKey: \"home\" is not a key scripts may bind (one of f2, f3,"), "{text:?}");
         assert!(text[2].contains("\"num_5\"") && text[2].contains("the right stick's click"), "{text:?}");
         assert!(text[3].starts_with("unbindKey: \"num_6\""), "{text:?}");
     }

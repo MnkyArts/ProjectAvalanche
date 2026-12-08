@@ -255,3 +255,17 @@ fn the_players_settings_are_read_over_the_manifests() {
     assert_eq!(out(&h, "opts"), ["false\t1"], "1.5 is beyond the changed page's slider");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn a_package_holds_the_menu_keys_while_it_says_so_and_runs() {
+    let h = host();
+    let held = |t: u64| h.frame(at(t, shell("menu", None))).unwrap().orders.capture;
+    assert!(!held(1));
+    h.start(package("menu", 2, "print(captureMenuKeys(true))")).unwrap();
+    assert_eq!(out(&h, "menu"), ["true"]);
+    assert!(held(2));
+    h.start(package("other", 2, "captureMenuKeys(false)")).unwrap();
+    assert!(held(3), "another package letting go changes nothing");
+    h.stop("menu", "test");
+    assert!(!held(4), "let go as the package stops");
+}

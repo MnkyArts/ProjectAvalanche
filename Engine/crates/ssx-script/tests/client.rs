@@ -319,9 +319,9 @@ fn draws_are_taken_only_in_render_and_bounded_per_frame() {
 fn only_keys_the_game_never_reads_can_be_bound_and_binds_are_capped() {
     let h = host();
     let src = r#"
-        print(pcall(bindKey, "a", "down", print))
+        print(pcall(bindKey, "home", "down", print))
         print(pcall(bindKey, "f9", "down", print))
-        print(pcall(bindKey, "space", "down", print))
+        print(pcall(bindKey, "esc", "down", print))
         bindKey("f5", "down", function(k, s) print("bind", k, s) end)
         -- each handler a closure of its own (Luau gives one function without upvalues the same object every time,
         -- and binding one function twice is no new bind)

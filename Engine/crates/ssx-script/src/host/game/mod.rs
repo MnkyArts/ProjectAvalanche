@@ -314,6 +314,7 @@ pub struct GameState {
     pub(crate) files: files::FilesState,
     pub(crate) look: look::LookState,
     pub(crate) screen_ui: screen::ScreenState,
+    pub(crate) front: Option<String>,
 }
 
 #[derive(Default)]

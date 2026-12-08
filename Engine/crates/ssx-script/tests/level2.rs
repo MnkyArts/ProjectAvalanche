@@ -255,3 +255,33 @@ fn the_players_settings_are_read_over_the_manifests() {
     assert_eq!(out(&h, "opts"), ["false\t1"], "1.5 is beyond the changed page's slider");
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn the_package_brought_to_the_front_draws_over_the_others() {
+    let h = host();
+    let draws = |front: bool| {
+        let call = if front { "print(draw.toFront())" } else { "" };
+        format!("addEventHandler('onClientRender', root, function() draw.rect(0, 0, 1, 1, 0) end) {call}")
+    };
+    let order = |t: u64| -> Vec<String> {
+        let r = h.frame(at(t, shell("menu", None))).unwrap();
+        r.orders.draws.unwrap_or_default().into_iter().map(|(p, _)| p).collect()
+    };
+    h.start(package("first", 2, &draws(false))).unwrap();
+    h.start(package("second", 2, &draws(false))).unwrap();
+    assert_eq!(order(1), ["first", "second"]);
+    h.start(package("front", 2, &draws(true))).unwrap();
+    assert_eq!(out(&h, "front"), ["true"]);
+    h.stop("front", "test");
+    h.start(package("again", 2, &draws(false))).unwrap();
+    assert_eq!(order(2), ["first", "second", "again"], "a stopped package's place at the front is let go");
+    h.stop("again", "test");
+    h.stop("second", "test");
+    h.start(package("second", 2, &draws(false))).unwrap();
+    h.start(package("third", 2, &draws(false))).unwrap();
+    h.stop("first", "test");
+    h.start(package("first", 2, &draws(true))).unwrap();
+    assert_eq!(order(3), ["second", "third", "first"]);
+    h.start(package("zeroth", 2, &draws(false))).unwrap();
+    assert_eq!(order(4), ["second", "third", "zeroth", "first"], "the front package still over a newer one");
+}

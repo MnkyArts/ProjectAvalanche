@@ -157,6 +157,7 @@ declare draw: {
     text: (text: string, x: number, y: number, color: number?, options: TextOptions?) -> boolean,
     rect: (x: number, y: number, w: number, h: number, color: number) -> boolean,
     image: (x: number, y: number, w: number, h: number, texture: string, color: number?) -> boolean,
+    toFront: () -> boolean,
 }
 
 declare game: {

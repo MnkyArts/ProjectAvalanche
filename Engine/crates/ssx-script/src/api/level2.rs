@@ -91,7 +91,14 @@ pub static SPECS: &[Spec] = &[
     spec("music.seek", &[p("seconds", SECONDS)], B, music_seek),
     spec("music.setVolume", &[p("volume", Ty::Number { min: 0.0, max: 1.0 })], B, music_volume),
     spec("music.getState", &[], &[Ty::Opt(&Ty::Record("MusicState"))], music_state),
+    spec("draw.toFront", &[], B, to_front),
 ];
+
+fn to_front(ctx: &Ctx, _: &Lua, _: Args) -> Result<Vec<Ret>, ApiError> {
+    let host = ctx.host()?;
+    host.lock().game.front = Some(ctx.package.clone());
+    Ok(vec![Ret::Bool(true)])
+}
 
 fn num(n: f64) -> Option<NetValue> {
     Some(NetValue::Number(n))

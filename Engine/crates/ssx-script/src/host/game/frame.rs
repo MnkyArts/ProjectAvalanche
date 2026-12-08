@@ -232,7 +232,12 @@ impl ScriptHost {
         self.raise_engine("onClientRender", ROOT, &[]);
         self.ui_step();
         self.screen_step();
-        let drawn = self.shared.lock().game.drawing.take().map(|d| d.items).unwrap_or_default();
+        let mut drawn = self.shared.lock().game.drawing.take().map(|d| d.items).unwrap_or_default();
+        if let Some(front) = self.shared.lock().game.front.clone() {
+            let (top, rest): (Vec<_>, Vec<_>) = drawn.into_iter().partition(|(p, _)| *p == front);
+            drawn = rest;
+            drawn.extend(top);
+        }
         self.shared.lock().game.bound = None;
         self.tick(now);
         let mut w = self.shared.lock();

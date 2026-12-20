@@ -1,4 +1,6 @@
 use std::path::Path;
+#[cfg(feature = "scripts")]
+use std::sync::atomic::AtomicBool;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 
@@ -29,6 +31,8 @@ struct FeMusicBus {
     menu: MenuSongs,
     preview_stopped: Arc<AtomicU64>,
     #[cfg(feature = "scripts")]
+    starting: Arc<AtomicBool>,
+    #[cfg(feature = "scripts")]
     player: super::script_song::ScriptSlot,
     #[cfg(feature = "scripts")]
     pathfinder_gain: Option<f32>,
@@ -49,6 +53,12 @@ impl MusicSource for FeMusicBus {
             songs.clear();
             songs.resize(out.len(), 0.0);
             let bus = super::script_song::Owner::FrontEnd;
+            // PORT(choice): a package's song asked for during the game's start waits at its beginning, as the menus'
+            // own music does under the movie and the intro; the console has no packages.
+            if self.starting.load(Relaxed) && super::script_song::wait(&slot, bus) {
+                self.render_game(out);
+                return;
+            }
             if !super::script_song::render_bus(&slot, bus, false, out, &mut songs, &mut |o, _| self.render_game(o)) {
                 songs.clear();
             }
@@ -187,6 +197,8 @@ pub struct FrontEndAudio {
     last: StateMsg,
     results: (bool, bool),
     movie: Option<Arc<MovieAudio>>,
+    #[cfg(feature = "scripts")]
+    starting: Arc<AtomicBool>,
     screen_state: i32,
     setting_67: bool,
     popup_menu: bool,
@@ -277,6 +289,8 @@ pub fn start(world: &mut World, data: Option<FrontEndAudioData>) {
         last: StateMsg::default(),
         results: (false, false),
         movie: None,
+        #[cfg(feature = "scripts")]
+        starting: Default::default(),
         screen_state: 0,
         setting_67: false,
         popup_menu: false,
@@ -379,6 +393,8 @@ impl FrontEndAudio {
                 preview: self.preview.clone(),
                 menu: self.menu.clone(),
                 preview_stopped: self.preview_stopped.clone(),
+                #[cfg(feature = "scripts")]
+                starting: self.starting.clone(),
                 #[cfg(feature = "scripts")]
                 player: self.game.player.slot.clone(),
                 #[cfg(feature = "scripts")]
@@ -611,6 +627,11 @@ impl FrontEndAudio {
                 }
             }
         });
+    }
+
+    #[cfg(feature = "scripts")]
+    pub fn starting(&self, on: bool) {
+        self.starting.store(on, Relaxed);
     }
 
     pub fn intro_holds_music(&mut self) {

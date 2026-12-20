@@ -520,6 +520,13 @@ pub(super) fn shell_step(mut shell: ResMut<Shell>, mut ui: ResMut<GameUiRes>, mu
         if fe.ava.intro.holds_music() {
             audio.intro_holds_music();
         }
+        #[cfg(feature = "scripts")]
+        audio.starting(
+            fe.ava.intro.holds_music()
+                || (fe.ava.intro.on
+                    && fe.ava.intro.phase() == ssx_ui::game::fe::ava::intro::Phase::Waiting
+                    && fe.frame_state == ssx_ui::game::fe::frame_state::FrameState::Startup),
+        );
         audio.frame(fe.screen, kind, ui.values.bool(0x30), nis, ui.fe_audio_wind(), s.host.time * 1000.0);
         audio.watch_ui(|id| ui.values.bool(id));
         audio.results(ui.values.bool(0x1ED), ui.values.bool(0x1D7));

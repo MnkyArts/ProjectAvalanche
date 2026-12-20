@@ -456,6 +456,20 @@ fn a_package_holds_the_menu_keys_only_in_answer_to_the_player() {
 }
 
 #[test]
+fn a_sticks_click_opens_a_packages_menu_as_it_goes_down_or_comes_up() {
+    for on in ["true", "false"] {
+        let h = host();
+        let src = format!(
+            "addEventHandler('onClientKey', root, function(key, down) if down == {on} then captureMenuKeys(true) end end)"
+        );
+        h.start(package("menu", 2, &src)).unwrap();
+        let held = |f: GameFrame| h.frame(f).unwrap().orders.menu_keys;
+        assert_eq!(held(keyed(0, &[("pad_a", true), ("pad_a", false)], true, 0)), None, "the menus' own button");
+        assert_eq!(held(keyed(1, &[("pad_rs", on == "true")], true, 0)), Some(0), "down: {on}");
+    }
+}
+
+#[test]
 fn a_package_holds_the_keys_in_a_ride_and_a_servers_does_not() {
     let menu = r#"
         addEventHandler("onClientKey", root, function(key, down)

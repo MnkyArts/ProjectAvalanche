@@ -194,7 +194,7 @@ impl ScriptHost {
         if !typing {
             for k in &keys {
                 let state = if k.down { "down" } else { "up" };
-                let answers = k.down && k.released == menu.released && super::keys::engages(k.key);
+                let answers = k.released == menu.released && super::keys::answers(k.key, k.down);
                 let engaged = if answers { Engaged::Every } else { Engaged::None };
                 self.shared.lock().game.level2.engaged = engaged;
                 let binds: Vec<_> = {

@@ -169,6 +169,7 @@ impl Launcher {
             }
             SettingsTab::Audio => {
                 (s.music, s.music_volume, s.sfx, s.sfx_volume) = (d.music, d.music_volume, d.sfx, d.sfx_volume);
+                s.stereo = d.stereo;
             }
             SettingsTab::Gameplay => {
                 (s.language, s.range_movies, s.boot_movie, s.menu_focus, s.button_icons) =

@@ -93,3 +93,48 @@ fn a_staged_copy_takes_a_free_name_and_never_follows_a_link() {
         assert!(UserFolder::open(&t.0, "linked").is_err(), "a linked package folder is not entered");
     }
 }
+
+#[test]
+fn a_song_dropped_in_under_its_own_name_is_taken_with_its_title() {
+    let t = TestDir::new("user-titles");
+    let folder = UserFolder::open(&t.0, "music").unwrap();
+    t.write_bytes("music/audio/Barely Alive & Control Freak - Tick Tock.MP3", b"x");
+    t.write_bytes("music/audio/plain.ogg", b"y");
+    t.write_bytes("music/audio/notes.txt", b"z");
+    let l = folder.list(FileKind::Audio).unwrap();
+    let got: Vec<(&str, Option<&str>)> = l.files.iter().map(|f| (f.name.as_str(), f.title.as_deref())).collect();
+    assert_eq!(
+        got,
+        [
+            ("barely_alive___control_freak_-_tick_tock", Some("Barely Alive & Control Freak - Tick Tock")),
+            ("plain", None)
+        ]
+    );
+    assert!(t.0.join("music/audio/barely_alive___control_freak_-_tick_tock.mp3").is_file(), "renamed in its folder");
+    folder.set_title(FileKind::Audio, "plain", "Plain $ong");
+    folder.rename(FileKind::Audio, "plain.ogg", "other.ogg").unwrap();
+    let l = folder.list(FileKind::Audio).unwrap();
+    assert_eq!(l.find("other").and_then(|f| f.title.as_deref()), Some("Plain $ong"), "the title follows a rename");
+    folder.remove(FileKind::Audio, "other.ogg").unwrap();
+    folder.remove(FileKind::Audio, "barely_alive___control_freak_-_tick_tock.mp3").unwrap();
+    assert!(!t.0.join("music/audio").join(TITLES).exists(), "no titles left: the list is gone");
+    assert_eq!(title_of("  a\tb\u{202E}\n "), Some("ab".into()));
+    assert_eq!(title_of(&"é".repeat(150)).map(|t| t.len()), Some(MAX_TITLE));
+}
+
+#[test]
+fn songs_whose_names_come_out_alike_are_all_kept() {
+    let t = TestDir::new("user-titles-alike");
+    let folder = UserFolder::open(&t.0, "music").unwrap();
+    for (file, body) in [("my_song.mp3", "a"), ("My Song.mp3", "b"), ("my-song!.mp3", "c"), ("my song.mp3x", "d")] {
+        t.write_bytes(&format!("music/audio/{file}"), body.as_bytes());
+    }
+    t.write_bytes("music/audio/my$song.mp3", b"e");
+    let l = folder.list(FileKind::Audio).unwrap();
+    assert_eq!(l.files.len(), 4, "every song listed, each under a name of its own");
+    let mut bodies: Vec<Vec<u8>> = l.files.iter().map(|f| folder.read(FileKind::Audio, &f.file, 8).unwrap()).collect();
+    bodies.sort();
+    assert_eq!(bodies, [b"a", b"b", b"c", b"e"], "none written over another");
+    assert_eq!(folder.read(FileKind::Audio, "my_song.mp3", 8).unwrap(), b"a", "the one with the name keeps it");
+    assert_eq!(folder.list(FileKind::Audio).unwrap().files.len(), 4, "the same at the next look");
+}

@@ -104,7 +104,7 @@ fn list(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
             ("id", Some(text(&id.to_string()))),
             ("name", Some(text(&f.name))),
             ("bytes", Some(NetValue::Number(f.size as f64))),
-            ("title", song.map(|t| text(t.and_then(|t| t.title()).unwrap_or(&f.name)))),
+            ("title", song.map(|t| text(t.and_then(|t| t.title()).or(f.title.as_deref()).unwrap_or(&f.name)))),
             ("artist", song.flatten().and_then(|t| t.artist()).map(text)),
         ]));
     }

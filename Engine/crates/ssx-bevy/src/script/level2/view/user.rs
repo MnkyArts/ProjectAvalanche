@@ -316,7 +316,7 @@ mod tests {
     }
 
     fn held(u: &mut UserImages, package: &str, name: &str, side: u32, asked: u64) {
-        let file = UserFile { name: name.into(), file: format!("{name}.png"), size: 1, modified: None };
+        let file = UserFile { name: name.into(), file: format!("{name}.png"), size: 1, modified: None, title: None };
         let h = Held { picture: Arc::new(picture(side)), file, asked: Duration::from_secs(asked) };
         u.held.insert((package.into(), FileKind::Image, name.into()), h);
     }

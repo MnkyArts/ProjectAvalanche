@@ -45,6 +45,7 @@ pub(super) fn take(root: &Path, package: &str, kind: FileKind, path: &Path) -> R
         }
     };
     folder.take_staged(staged, &name, &ext)?;
+    folder.set_title(kind, &name, &stem);
     info!("scripts: {package}: a picked {} taken as {name} ({what})", kind.name());
     Ok((kind, name))
 }

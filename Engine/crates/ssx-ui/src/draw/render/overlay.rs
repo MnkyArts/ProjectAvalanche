@@ -76,16 +76,25 @@ pub fn stage_transform(viewport: (u32, u32), mode: super::ScaleMode) -> Mat2d {
     super::stage_transform(stage, viewport, mode).mul(&Mat2d::scale(20.0, 20.0))
 }
 
+// PORT(choice): what a package's font lacks is drawn from the fallback fonts the port ships, as in the port's own menus,
+// and is `?` where none of them draws it. The console has no packages.
 pub fn drawable(lib: &Library, font: &str, text: &str) -> String {
     let font = lib.font_library().get(font);
-    text.chars()
+    let mut outside = false;
+    let body: String = text
+        .chars()
         .map(|c| match c {
             '\n' => c,
-            c if c.is_control() => '?',
+            c if c.is_control() || text::isolate::is_mark(c) => '?',
             c if font.is_some_and(|f| text::glyph_index(f, c).is_some()) => c,
+            c if crate::fallback::draws(c) => {
+                outside = true;
+                c
+            }
             _ => '?',
         })
-        .collect()
+        .collect();
+    if outside { text::isolate::wrap(&body) } else { body }
 }
 
 fn quad(x0: f32, y0: f32, x1: f32, y1: f32) -> Arc<Mesh> {
@@ -342,10 +351,14 @@ mod tests {
     }
 
     #[test]
-    fn what_the_font_lacks_is_drawn_as_a_question_mark() {
+    fn what_the_font_lacks_comes_from_the_fallback_fonts_or_is_a_question_mark() {
         let lib = library();
-        assert_eq!(drawable(&lib, "Test Font", "ÜBA\n\u{7}日"), "ÜBA\n??");
-        assert_eq!(drawable(&lib, "No Such Font", "AB"), "??");
+        assert_eq!(drawable(&lib, "Test Font", "ÜBA\n\u{7}"), "ÜBA\n?", "the font's own: plain text");
+        assert_eq!(drawable(&lib, "Test Font", "\u{E000}\u{FDD0}"), "??", "nothing draws these");
+        if crate::fallback::draws('日') {
+            let wrap = crate::text::isolate::wrap;
+            assert_eq!(drawable(&lib, "Test Font", "ÜB 日本"), wrap("ÜB 日本"), "the rest from a fallback font");
+        }
     }
 
     #[test]

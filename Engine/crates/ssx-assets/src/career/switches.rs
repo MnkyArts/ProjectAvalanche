@@ -2,8 +2,8 @@ use std::sync::RwLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub use ssx_content::rules::{
-    HELD_SPEED_MAX, HELD_SPEED_MIN, HeldSpeed, RARITIES, REWIND_HISTORY_GAME_S, REWIND_HISTORY_MAX_S, RULES, Rule,
-    RuleKind, RuleSwitches, RuleValue, SessionRules, SwitchError,
+    GearKept, HELD_SPEED_MAX, HELD_SPEED_MIN, HeldSpeed, RARITIES, REWIND_HISTORY_GAME_S, REWIND_HISTORY_MAX_S, RULES,
+    Rule, RuleKind, RuleSwitches, RuleValue, SessionRules, SwitchError,
 };
 
 // PORT(choice): the switches are the session's (the packages' of this run of the game, not a profile's): held

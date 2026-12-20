@@ -279,13 +279,19 @@ fn step_after_dispatch(
     s.uber_trigger_seen = s.uber_trigger;
     s.uber_gate_timer -= dt;
     let running = s.track_started && !x.flow.track_finished && !nis;
-    // PORT(choice): a package's `gear_never_wears` (single player, fixed at the run's start: `World::switches`) stops
-    // the five wear decrements: the wingsuit's (0x82CF4AA0), the ice axe's (0x82CF4B78), the armour's (0x82CF6A30;
+    // PORT(choice): a package's `gear.neverWears`, or its switch for one piece of gear (single player), stops that
+    // piece's wear decrement: the wingsuit's (0x82CF4AA0), the ice axe's (0x82CF4B78), the armour's (0x82CF6A30;
     // the armour still takes every damage), the batteries' (0x82CF4C88) and the oxygen tank's (0x82CF8788; its use
     // still gives the oxygen). The console always wears them; the rates are data a patch can lower but never stop.
-    let gear_never_wears = w.switches.gear_never_wears;
+    let kept = s.gear_kept(w);
+    if s.gear_kept_now.is_some() {
+        s.survival.refill(&kept, &w.props);
+        if kept.wingsuit {
+            s.wingsuit.effectiveness = 1.0;
+        }
+    }
     let started = s.track_started;
-    let run_flags = crate::survival::RunFlags { started, finished: x.flow.track_finished, nis, gear_never_wears };
+    let run_flags = crate::survival::RunFlags { started, finished: x.flow.track_finished, nis, kept };
     let impact = crate::survival::ImpactInputs {
         this_frame: s.impact.impact_this_frame,
         speed: s.impact.impact_speed,
@@ -294,7 +300,7 @@ fn step_after_dispatch(
     };
     let (st, ds) = (&t.survival, &w.survival);
     s.survival.update_health(st, &w.props, ds, run_flags, impact, dt);
-    s.wingsuit.wear(&t.wingsuit, &w.props, running && !gear_never_wears, dt * (s.survival.lap_count + 1) as f32);
+    s.wingsuit.wear(&t.wingsuit, &w.props, running && !kept.wingsuit, dt * (s.survival.lap_count + 1) as f32);
     let tsd = s.death.time_since_death;
     s.survival.ice_axe_wear(st, &w.props, run_flags, s.ice_axe.chop(), dt);
     s.survival.update_temperature(st, &w.props, ds, run_flags, tsd, dt);

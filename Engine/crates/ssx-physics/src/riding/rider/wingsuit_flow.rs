@@ -55,6 +55,8 @@ fn accumulate(first: Part, last: Part, j0: Quat) -> Part {
     Part { dp, q }
 }
 
+const NEVER_WEARS_PEAK_TICKS: f32 = 120.0;
+
 fn wingsuit_part(s: &mut RiderState, w: &World, input: &Input, c: &mut WingsuitController, j0: Quat, dt: f32) -> Part {
     let i = ControllerInputs {
         j: j0,
@@ -69,6 +71,15 @@ fn wingsuit_part(s: &mut RiderState, w: &World, input: &Input, c: &mut WingsuitC
         ControllerGameState { time: s.wingsuit.time, has_touched_ground: s.score.has_touched_ground, goofy: s.goofy };
     let out = c.update(&w.tuning.wingsuit, &w.props, &i, &mut g, dt);
     (s.wingsuit.time, s.score.has_touched_ground, s.goofy) = (g.time, g.has_touched_ground, g.goofy);
+    // PORT(choice): a package's `gear.neverWears` (or its wingsuit's alone) also stops a flight's clock at its peak,
+    // `NEVER_WEARS_PEAK_TICKS` (2 s) of the curves' time: the lift and the turn have reached full (`LiftTimeDampening`
+    // and `RollToPitchTimeDampening` are 1 from about 1.5 s) and the gravity's curve has not begun its climb (1.0 at
+    // 2 s, 1.5 at 3 s, 5.6 at the falloff), so a flight keeps its best for as long as the wingsuit is out. The console's
+    // clock always runs: the longer a flight, the faster it falls. Its wear between flights stops in `step`.
+    if s.gear_kept(w).wingsuit {
+        let eff = s.wingsuit.effectiveness.max(0.001);
+        s.wingsuit.time = s.wingsuit.time.min(NEVER_WEARS_PEAK_TICKS * s.wingsuit.time_scalar * eff);
+    }
     let Some(o) = out else { return ZERO };
     (s.wingsuit.lift_velocity, s.wingsuit.use_percentage, s.wingsuit.last) = (o.lift, o.use_percentage, Some(o));
     Part { dp: j0 * o.t, q: Some(o.dq) }

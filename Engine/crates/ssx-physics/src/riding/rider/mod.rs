@@ -285,6 +285,10 @@ pub struct RiderState {
     pub airborne_auto_upright: bool,
     pub big_head: crate::graph::BigHeadScales,
     pub warped_this_frame: bool,
+    // PORT(choice): the gear a package keeps from running out as it is now (single player: the game sets it each
+    // frame from the package's rules), so a switch changed during a run, on or off, counts at once; none, the run's
+    // as it started (`World::switches`).
+    pub gear_kept_now: Option<ssx_assets::career::switches::GearKept>,
     pub foot: Option<Box<crate::foot::FootState>>,
 }
 
@@ -488,6 +492,7 @@ impl RiderState {
             airborne_auto_upright: false,
             big_head: crate::graph::BigHeadScales::default(),
             warped_this_frame: false,
+            gear_kept_now: None,
             foot: None,
         };
         s.grind.tail_pos = s.traj;
@@ -528,6 +533,10 @@ impl RiderState {
         Some(n)
     }
 
+    pub fn gear_kept(&self, w: &World) -> ssx_assets::career::switches::GearKept {
+        self.gear_kept_now.unwrap_or_else(|| w.switches.gear_kept())
+    }
+
     pub fn carry_game_state(&mut self, from: &Self) {
         self.game_state_in_air = from.bln_in_air();
         self.survival = from.survival;
@@ -540,6 +549,7 @@ impl RiderState {
         self.heli_interaction_allowed = from.heli_interaction_allowed;
         self.ground_ray_query_enabled = from.ground_ray_query_enabled;
         self.rumble = from.rumble;
+        self.gear_kept_now = from.gear_kept_now;
     }
 
     pub fn hold_standard_r1(&mut self, held: bool) {

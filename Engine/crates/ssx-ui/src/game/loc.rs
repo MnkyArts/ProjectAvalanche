@@ -321,9 +321,10 @@ impl Localization {
 
     pub fn currency(&mut self, v: i64, include_symbol: bool) -> String {
         let n = self.int(v);
-        if !include_symbol {
-            return n;
-        }
+        if include_symbol { self.with_currency_symbol(&n) } else { n }
+    }
+
+    pub fn with_currency_symbol(&mut self, n: &str) -> String {
         let symbol = self.text("TXT_DOLLAR");
         match self.setting(11) {
             0x31 => format!("{symbol} {n}"),

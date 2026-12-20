@@ -205,6 +205,14 @@ pub const MAX_CSS_FILE_BYTES: usize = 1 << 20;
 pub const MAX_IMPORT_DEPTH: usize = 16;
 pub const MAX_MOVIES: usize = 8192;
 
+// PORT(choice): a package's picture a whole number of times as large as the one it replaces is that picture drawn
+// finer: it keeps the original's place and size. The console loads its own pictures alone.
+fn times_finer(picture: (u32, u32), original: (u32, u32)) -> u32 {
+    let times = picture.0.checked_div(original.0).unwrap_or(1).max(1);
+    let whole = original.0.checked_mul(times) == Some(picture.0) && original.1.checked_mul(times) == Some(picture.1);
+    if whole { times } else { 1 }
+}
+
 fn origin_name(origin: &Option<String>) -> String {
     origin.as_deref().map_or_else(|| "the disc's movies".to_string(), |p| format!("package {p}"))
 }
@@ -664,6 +672,8 @@ impl Library {
     // TODO(guess): the image movie's layout (one frame, the bitmap at depth 1 at 0, 0, the stage the image's size, 30 fps) follows Flash's loadMovie of a bitmap; settle: Scaleform's load-queue image branch.
     fn image_movie(&mut self, key: &str, file: &str, img: ImageData) -> Result<MovieId> {
         let (w, h) = (img.width, img.height);
+        let finer = self.fs.replaced_size(file).map_or(1, |original| times_finer((w, h), original));
+        let size = [w / finer, h / finer];
         let image = self.insert_image(img);
         let id = self.movies.len();
         let dir = file.rsplit_once('/').map_or(String::new(), |(d, _)| format!("{d}/"));
@@ -688,13 +698,13 @@ impl Library {
         };
         let frame = FrameDef { tags: vec![FrameTag::Place(Arc::new(place))], ..Default::default() };
         let mut chars = HashMap::new();
-        chars.insert(1, Character::Bitmap(BitmapDef::of_rect(image, [0, 0, w, h])));
+        chars.insert(1, Character::Bitmap(BitmapDef { image, rect: [0, 0, w, h], size }));
         self.movies.push(MovieDef {
             path: key.to_string(),
             dir,
             version: 8,
             frame_rate: 30.0,
-            stage: RectF::new(0.0, 0.0, w as f32 * 20.0, h as f32 * 20.0),
+            stage: RectF::new(0.0, 0.0, size[0] as f32 * 20.0, size[1] as f32 * 20.0),
             background: None,
             swf_name: String::new(),
             root: Arc::new(TimelineDef { movie: id, id: 0, frames: vec![frame] }),
@@ -889,7 +899,7 @@ impl Library {
             imports: HashMap::new(),
             scaling_grids: HashMap::new(),
         };
-        let mut atlases: HashMap<u32, ImageId> = HashMap::new();
+        let mut atlases: HashMap<u32, (ImageId, u32)> = HashMap::new();
         for t in &parsed.tags {
             match &t.tag {
                 Tag::Shape(s) => drop(m.chars.insert(s.id, Character::Shape(Arc::new(s.clone())))),
@@ -920,14 +930,15 @@ impl Library {
                     };
                     let Some(img) = self.image_file(&path) else { continue };
                     let (w, h) = (self.images[img].width, self.images[img].height);
-                    if (w, h) != (u32::from(e.target_width), u32::from(e.target_height)) {
+                    let finer = times_finer((w, h), (u32::from(e.target_width), u32::from(e.target_height)));
+                    if (w / finer, h / finer) != (u32::from(e.target_width), u32::from(e.target_height)) {
                         self.log.push(format!(
                             "{key}: image {} is {w}×{h}, the tag says {}×{}",
                             e.file_name, e.target_width, e.target_height
                         ));
                     }
                     if e.id & ssx_formats::gfx::scaleform::ExternalImage::EXPORTER_IMAGE != 0 {
-                        atlases.insert(e.id, img);
+                        atlases.insert(e.id, (img, finer));
                     } else {
                         let size = [u32::from(e.target_width), u32::from(e.target_height)];
                         m.chars
@@ -937,9 +948,11 @@ impl Library {
                 Tag::SubImage(s) => {
                     let atlas = ssx_formats::gfx::scaleform::ExternalImage::EXPORTER_IMAGE | u32::from(s.image);
                     match atlases.get(&atlas) {
-                        Some(&img) => {
+                        Some(&(image, finer)) => {
                             let rect = [s.x1, s.y1, s.x2, s.y2].map(u32::from);
-                            m.chars.insert(s.id, Character::Bitmap(BitmapDef::of_rect(img, rect)));
+                            let size = BitmapDef::of_rect(image, rect).size;
+                            let rect = rect.map(|v| v * finer);
+                            m.chars.insert(s.id, Character::Bitmap(BitmapDef { image, rect, size }));
                         }
                         None => self.log.push(format!("{key}: sub image {} of a missing atlas", s.id)),
                     }

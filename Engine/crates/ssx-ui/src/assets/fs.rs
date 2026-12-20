@@ -11,6 +11,9 @@ pub trait FileSource: Send + Sync {
     fn exists(&self, path: &str) -> bool;
     fn list(&self, dir: &str, extension: &str) -> Vec<String>;
     fn image(&self, path: &str) -> Result<ImageData>;
+    fn replaced_size(&self, _path: &str) -> Option<(u32, u32)> {
+        None
+    }
     fn is_content_image(&self, _path: &str) -> bool {
         false
     }
@@ -64,6 +67,11 @@ impl FileSource for Layered {
             Some(l) => l.image(path),
             None => base[0].image(path),
         }
+    }
+
+    fn replaced_size(&self, path: &str) -> Option<(u32, u32)> {
+        let (top, base) = self.layers.split_at(self.layers.len() - 1);
+        top.iter().find(|l| l.exists(path)).unwrap_or(&base[0]).replaced_size(path)
     }
 
     fn is_content_image(&self, path: &str) -> bool {
@@ -258,6 +266,16 @@ impl FileSource for Disc {
 
     fn list(&self, dir: &str, extension: &str) -> Vec<String> {
         Disc::list(self, dir, extension)
+    }
+
+    fn replaced_size(&self, path: &str) -> Option<(u32, u32)> {
+        let id = ssx_assets::content::textures::common_texture_id(&normalise(path))?;
+        let content = ssx_assets::content::GameContent::of(&self.root);
+        if content.winner_layer(&id)? == ssx_content::Layer::Base {
+            return None;
+        }
+        let found = content.base_texture(&id, &ssx_content::texture::Want::PLANE).ok()?;
+        found.texture.levels.first().map(|l| (l.width, l.height))
     }
 
     fn image(&self, path: &str) -> Result<ImageData> {

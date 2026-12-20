@@ -459,6 +459,66 @@ fn text_images_leave_the_log_bounded() {
 }
 
 #[test]
+fn a_finer_replacement_keeps_the_originals_size() {
+    use crate::fs::FileSource;
+    use crate::library::{BitmapDef, Character};
+    use ssx_content::ui::write::{Tags, movie};
+    struct Files(Vec<u8>);
+    impl FileSource for Files {
+        fn read(&self, path: &str) -> Option<Vec<u8>> {
+            match path.rsplit_once('.')?.1 {
+                "gfx" => Some(self.0.clone()),
+                _ => Some(Vec::new()),
+            }
+        }
+        fn exists(&self, path: &str) -> bool {
+            !path.ends_with(".xpr")
+        }
+        fn list(&self, _: &str, _: &str) -> Vec<String> {
+            Vec::new()
+        }
+        fn image(&self, path: &str) -> anyhow::Result<crate::image::ImageData> {
+            let (width, height) = if path.ends_with("odd.dds") { (24, 8) } else { (16, 8) };
+            Ok(crate::image::ImageData { width, height, rgba: Vec::new(), source: path.into() })
+        }
+        fn replaced_size(&self, path: &str) -> Option<(u32, u32)> {
+            (!path.ends_with("disc.dds")).then_some((8, 4))
+        }
+    }
+    let mut t = Tags::new();
+    for (id, name) in [(1u16, "sheet.dds"), (2, "odd.dds")] {
+        let mut body = (0x9_0000 | u32::from(id)).to_le_bytes().to_vec();
+        for v in [0u16, 8, 4] {
+            body.extend(v.to_le_bytes());
+        }
+        body.push(0);
+        body.push(name.len() as u8);
+        body.extend(name.as_bytes());
+        t.tag(1009, &body);
+        t.tag(1008, &[id + 10, id, 2, 1, 6, 4].into_iter().flat_map(u16::to_le_bytes).collect::<Vec<_>>());
+    }
+    t.show_frame();
+    let mut lib = Library::new(Box::new(Files(movie(8, 640, 480, 30, &t, false))));
+    let sheets = lib.load_movie("views/sheets.gfx").unwrap();
+    let bitmap = |lib: &Library, movie, id| match lib.movie(movie).chars.get(&id) {
+        Some(Character::Bitmap(b)) => *b,
+        _ => panic!("no bitmap {id}: {:?}", lib.log),
+    };
+    let BitmapDef { rect, size, .. } = bitmap(&lib, sheets, 11);
+    assert_eq!((rect, size), ([4, 2, 12, 8], [4, 3]), "twice the sheet: the same part of it, finer");
+    let BitmapDef { rect, size, .. } = bitmap(&lib, sheets, 12);
+    assert_eq!((rect, size), ([2, 1, 6, 4], [4, 3]), "not a whole number of times: as it was");
+    assert!(lib.log.iter().any(|l| l.contains("odd.dds")) && !lib.log.iter().any(|l| l.contains("sheet.dds")));
+    for (name, want) in [("finer.dds", [8, 4]), ("odd.dds", [24, 8]), ("disc.dds", [16, 8])] {
+        let m = lib.load_movie(&format!("views/{name}")).unwrap();
+        let b = bitmap(&lib, m, 1);
+        assert_eq!(b.size, want, "{name}");
+        assert_eq!(b.rect, [0, 0, lib.image(b.image).width, lib.image(b.image).height], "{name}: all of it");
+        assert_eq!(lib.movie(m).stage.x1, want[0] as f32 * 20.0, "{name}");
+    }
+}
+
+#[test]
 fn one_packages_text_images_leave_anothers_loading() {
     use crate::fs::{FileSource, PackageOrigin};
     use crate::library::{MAX_TEXT_IMAGE_FILES, MAX_TEXT_IMAGE_LOG};

@@ -3,6 +3,7 @@
   "format": 1,
   "name": "Project Avalanche",
   "repo": "MnkyArts/ProjectAvalanche",
+  "handles_discord_presence": true,
   "inputs": [
     {
       "id": "game",

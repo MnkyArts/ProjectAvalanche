@@ -107,6 +107,7 @@ pub struct PortSettings {
     pub music_volume: f32,
     pub sfx: bool,
     pub sfx_volume: f32,
+    pub stereo: bool,
     pub range_movies: RangeMovies,
     pub boot_movie: BootMovie,
     pub menu_focus: MenuFocus,
@@ -153,6 +154,7 @@ impl Default for PortSettings {
             music_volume: 1.0,
             sfx: true,
             sfx_volume: 1.0,
+            stereo: false,
             range_movies: RangeMovies::EveryTime,
             boot_movie: BootMovie::EveryStart,
             menu_focus: MenuFocus::FirstItem,
@@ -297,6 +299,7 @@ impl PortSettings {
             ("game_post", &mut s.game_post),
             ("game_sky", &mut s.game_sky),
             ("sfx", &mut s.sfx),
+            ("stereo", &mut s.stereo),
         ] {
             if let Some(x) = m.get(k) {
                 match x.as_bool() {
@@ -373,6 +376,7 @@ impl PortSettings {
             ("game_post", self.game_post),
             ("game_sky", self.game_sky),
             ("sfx", self.sfx),
+            ("stereo", self.stereo),
         ] {
             m.insert(k.into(), Json::Bool(b));
         }
@@ -471,6 +475,7 @@ pub enum Item {
     MusicVolume,
     Sfx,
     SfxVolume,
+    Stereo,
     RangeMovies,
     BootMovie,
     MenuFocus,
@@ -520,7 +525,7 @@ impl Page {
                 Item::UiAntiAliasing,
             ],
             Page::Effects => &[Item::Particles, Item::SnowTracks, Item::LocalLights, Item::Post, Item::Sky],
-            Page::Sound => &[Item::Music, Item::MusicVolume, Item::Sfx, Item::SfxVolume],
+            Page::Sound => &[Item::Music, Item::MusicVolume, Item::Sfx, Item::SfxVolume, Item::Stereo],
             Page::Movies => &[Item::RangeMovies, Item::BootMovie],
             Page::Menus => &[Item::MenuFocus, Item::GlobeMemory, Item::GearByPerk, Item::ButtonIcons],
             Page::Camera => &[Item::CameraCycle, Item::SmoothCloseCamera, Item::KeepCamera],
@@ -548,7 +553,7 @@ const NET_ITEMS: [Item; 3] = [Item::DownloadLimit, Item::ResourceCache, Item::Se
 #[cfg(not(feature = "net"))]
 const NET_ITEMS: [Item; 0] = [];
 
-const ALL: [Item; 32] = [
+const ALL: [Item; 33] = [
     Item::WindowMode,
     Item::RenderResolution,
     Item::Subdivide,
@@ -572,6 +577,7 @@ const ALL: [Item; 32] = [
     Item::MusicVolume,
     Item::Sfx,
     Item::SfxVolume,
+    Item::Stereo,
     Item::RangeMovies,
     Item::BootMovie,
     Item::MenuFocus,
@@ -620,6 +626,7 @@ impl Item {
             Item::MusicVolume => "ava_opt_music_volume",
             Item::Sfx => "ava_opt_sfx",
             Item::SfxVolume => "ava_opt_sfx_volume",
+            Item::Stereo => "ava_opt_stereo",
             Item::RangeMovies => "ava_opt_range_movies",
             Item::BootMovie => "ava_opt_boot_movie",
             Item::MenuFocus => "ava_opt_menu_focus",
@@ -663,6 +670,7 @@ impl Item {
             Item::MusicVolume => "TXT_AVA_OPT_MUSIC_VOLUME",
             Item::Sfx => "TXT_AVA_OPT_SFX",
             Item::SfxVolume => "TXT_AVA_OPT_SFX_VOLUME",
+            Item::Stereo => "TXT_AVA_OPT_STEREO",
             Item::RangeMovies => "TXT_AVA_OPT_RANGE_MOVIES",
             Item::BootMovie => "TXT_AVA_OPT_BOOT_MOVIE",
             Item::MenuFocus => "TXT_AVA_OPT_MENU_FOCUS",
@@ -703,6 +711,7 @@ impl Item {
             Item::Post => &mut s.game_post,
             Item::Sky => &mut s.game_sky,
             Item::Sfx => &mut s.sfx,
+            Item::Stereo => &mut s.stereo,
             Item::CameraCycle => &mut s.qol.camera_cycle_forward,
             Item::SmoothCloseCamera => &mut s.qol.smooth_close_camera,
             Item::KeepCamera => &mut s.qol.keep_camera,

@@ -12,7 +12,7 @@ fn read(v: serde_json::Value) -> (HudLayout, Vec<String>) {
 fn a_layout_keeps_only_placed_parts_and_reads_back() {
     let mut l = HudLayout::default();
     let rest = Rest::new(RectF::new(0.2, 3.0, 126.6, 100.5));
-    l.set("time", Placement { x: 16.0, y: -8.0, opacity: 60, size: 120, rest });
+    l.set("time", Placement { x: 16.0, y: -8.0, opacity: 60, size: 120, rest, pivot: None });
     l.set("score", Placement { rest, ..Placement::default() });
     assert_eq!(l.to_json(), json!({"time": {"x": 16, "y": -8, "opacity": 60, "size": 120, "box": [0, 3, 127, 101]}}));
     let (back, problems) = read(l.to_json());
@@ -50,18 +50,18 @@ fn a_part_that_is_no_object_is_left_out() {
         read(json!({"time": [8, 0], "score": {"x": -16, "y": 8, "opacity": 50, "size": 100, "box": [1, 2, 3, 4]}}));
     assert_eq!(l.get("time"), Placement::default());
     let rest = Some(Rest([1.0, 2.0, 3.0, 4.0]));
-    assert_eq!(l.get("score"), Placement { x: -16.0, y: 8.0, opacity: 50, size: 100, rest });
+    assert_eq!(l.get("score"), Placement { x: -16.0, y: 8.0, opacity: 50, size: 100, rest, pivot: None });
     assert_eq!(problems, ["settings.json: `hud_layout`.time is not an object: left out"]);
 }
 
 #[test]
 fn missing_and_extra_fields_are_told() {
-    let (l, problems) = read(json!({"time": {"x": 24, "px": 150.0, "py": 116.0}}));
+    let (l, problems) = read(json!({"time": {"x": 24, "pz": 150.0, "pw": 116.0}}));
     assert_eq!(l.get("time"), Placement { x: 24.0, ..Placement::default() });
     assert_eq!(
         problems,
         [
-            "settings.json: `hud_layout`.time: no field px, py: left out",
+            "settings.json: `hud_layout`.time: no field pw, pz: left out",
             "settings.json: `hud_layout`.time.y is missing: 0 taken",
             "settings.json: `hud_layout`.time.opacity is missing: 100 taken",
             "settings.json: `hud_layout`.time.size is missing: 100 taken",
@@ -90,9 +90,9 @@ fn numbers_out_of_range_are_clamped() {
         "trick": {"x": u64::MAX, "y": i64::MIN, "opacity": 49.5, "size": 150.4, "box": b}
     }));
     let rest = Some(Rest([0.0, 0.0, 1.0, 1.0]));
-    assert_eq!(l.get("time"), Placement { x: MAX_OFFSET, y: -MAX_OFFSET, opacity: 100, size: 50, rest });
-    assert_eq!(l.get("score"), Placement { x: 0.0, y: -8.0, opacity: 0, size: 200, rest });
-    assert_eq!(l.get("trick"), Placement { x: MAX_OFFSET, y: -MAX_OFFSET, opacity: 50, size: 150, rest });
+    assert_eq!(l.get("time"), Placement { x: MAX_OFFSET, y: -MAX_OFFSET, opacity: 100, size: 50, rest, pivot: None });
+    assert_eq!(l.get("score"), Placement { x: 0.0, y: -8.0, opacity: 0, size: 200, rest, pivot: None });
+    assert_eq!(l.get("trick"), Placement { x: MAX_OFFSET, y: -MAX_OFFSET, opacity: 50, size: 150, rest, pivot: None });
     assert_eq!(problems.len(), 8, "{problems:?}");
     assert!(problems.iter().all(|p| p.contains("is out of")), "{problems:?}");
 }
@@ -101,10 +101,10 @@ fn numbers_out_of_range_are_clamped() {
 fn a_placement_set_with_nan_or_infinity_is_clamped() {
     let mut l = HudLayout::default();
     let bad = Some(Rest([f32::NAN, 0.0, 1.0, 1.0]));
-    l.set("time", Placement { x: f32::NAN, y: f32::INFINITY, opacity: 255, size: u16::MAX, rest: bad });
-    assert_eq!(l.get("time"), Placement { x: 0.0, y: 0.0, opacity: 100, size: 200, rest: None });
-    l.set("score", Placement { x: f32::NEG_INFINITY, y: 1e30, opacity: 0, size: 0, rest: None });
-    assert_eq!(l.get("score"), Placement { x: 0.0, y: MAX_OFFSET, opacity: 0, size: 50, rest: None });
+    l.set("time", Placement { x: f32::NAN, y: f32::INFINITY, opacity: 255, size: u16::MAX, rest: bad, pivot: None });
+    assert_eq!(l.get("time"), Placement { x: 0.0, y: 0.0, opacity: 100, size: 200, rest: None, pivot: None });
+    l.set("score", Placement { x: f32::NEG_INFINITY, y: 1e30, opacity: 0, size: 0, rest: None, pivot: None });
+    assert_eq!(l.get("score"), Placement { x: 0.0, y: MAX_OFFSET, opacity: 0, size: 50, rest: None, pivot: None });
 }
 
 #[test]
@@ -203,4 +203,15 @@ fn the_part_stays_on_the_window() {
     assert_eq!(limited(huge, [700.0, 350.0], 1.0, [300.0, 0.0], visible(16.0 / 9.0)), (1.0, [-60.0, 0.0]));
     assert_eq!(limited(rest, pivot, 1.0, [f32::NAN, 0.0], visible(16.0 / 9.0)), (1.0, [0.0, 0.0]));
     assert_eq!(limited(rest, pivot, f32::NAN, [8.0, 0.0], visible(16.0 / 9.0)), (1.0, [8.0, 0.0]));
+}
+
+#[test]
+fn a_layout_of_enhanced_menus_own_editor_keeps_its_points() {
+    let v = json!({"frame": {"x": 0, "y": 0, "opacity": 100, "size": 110, "px": 640.25, "py": 361.5}});
+    let mut problems = Vec::new();
+    let l = HudLayout::from_json(Some(&v), &mut problems);
+    assert!(problems.is_empty(), "{problems:?}");
+    let p = l.get("frame");
+    assert_eq!((p.size, p.rest, p.pivot), (110, None, Some([640.25, 361.5])));
+    assert_eq!(l.to_json(), v);
 }

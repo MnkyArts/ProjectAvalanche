@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use ssx_formats::gfx::{Movie, Tag};
 
-use super::library::movie_key;
+use super::library::{icon_file, icon_finer, movie_key, sharpen_button_icon};
 use crate::fs::{FE_ROOT, FileSource};
 use crate::image::{self, ImageData};
 
@@ -43,6 +43,143 @@ fn decode(fs: &dyn FileSource, file: &str) -> Option<ImageData> {
     image::load(fs, file).ok()
 }
 
+/// What the menus' loads need, made ready on threads of its own (a port addition): a movie parsed, with the movies it
+/// imports and its pictures, or a picture decoded (and made finer, if the menus draw it so). The menus' loads wait for
+/// theirs in the queue (the console's load queue did too) and the frames go on meanwhile, where each held its frame
+/// up till it was read, decoded and parsed.
+pub struct Loader {
+    inputs: Inputs,
+    shared: Arc<Shared>,
+    /// The loads asked for: when, and whether a menu waits for it (not only made ready beforehand).
+    asked: HashMap<String, (std::time::Instant, bool)>,
+}
+
+#[derive(Default)]
+struct Shared {
+    work: Mutex<Work>,
+    wake: std::sync::Condvar,
+    found: Mutex<Found>,
+}
+
+#[derive(Default)]
+struct Work {
+    queue: std::collections::VecDeque<(String, HashSet<String>)>,
+    done: HashSet<String>,
+    closed: bool,
+}
+
+const LOADERS: usize = 3;
+/// A load not made ready after this long is done on the game's thread after all.
+const LOAD_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
+impl Drop for Loader {
+    fn drop(&mut self) {
+        self.shared.work.lock().unwrap_or_else(PoisonError::into_inner).closed = true;
+        self.shared.wake.notify_all();
+    }
+}
+
+impl Loader {
+    pub fn start(fs: &Arc<dyn FileSource>) -> std::io::Result<Self> {
+        let loader = Loader { inputs: Inputs::now(fs.as_ref()), shared: Arc::default(), asked: HashMap::new() };
+        for _ in 0..LOADERS {
+            let (shared, fs) = (loader.shared.clone(), fs.clone());
+            std::thread::Builder::new().name("ui loader".into()).spawn(move || {
+                loop {
+                    let mut w = shared.work.lock().unwrap_or_else(PoisonError::into_inner);
+                    let (key, held) = loop {
+                        if w.closed {
+                            return;
+                        }
+                        if let Some(job) = w.queue.pop_front() {
+                            break job;
+                        }
+                        w = shared.wake.wait(w).unwrap_or_else(PoisonError::into_inner);
+                    };
+                    drop(w);
+                    let made = std::panic::AssertUnwindSafe(|| make_ready(fs.as_ref(), &key, held, &shared.found));
+                    let _ = std::panic::catch_unwind(made);
+                    shared.work.lock().unwrap_or_else(PoisonError::into_inner).done.insert(key);
+                }
+            })?;
+        }
+        Ok(loader)
+    }
+
+    pub fn is_current(&self, fs: &dyn FileSource) -> bool {
+        self.inputs == Inputs::now(fs)
+    }
+
+    /// Whether a load is ready; asked for if it isn't yet. (`wanted`: a menu waits for it, before those made ready
+    /// beforehand.)
+    pub fn ready(&mut self, key: &str, wanted: bool, held: impl FnOnce() -> HashSet<String>) -> bool {
+        let now = std::time::Instant::now();
+        let mut w = self.shared.work.lock().unwrap_or_else(PoisonError::into_inner);
+        if w.done.contains(key) {
+            return true;
+        }
+        match self.asked.get_mut(key) {
+            None => {
+                let job = (key.to_string(), held());
+                if wanted {
+                    // (behind the others waited for, ahead of the rest)
+                    let at = w.queue.iter().position(|(k, _)| self.asked.get(k).is_none_or(|a| !a.1));
+                    let at = at.unwrap_or(w.queue.len());
+                    w.queue.insert(at, job);
+                } else {
+                    w.queue.push_back(job);
+                }
+                self.asked.insert(key.to_string(), (now, wanted));
+                self.shared.wake.notify_one();
+                false
+            }
+            Some(a) if wanted && !a.1 => {
+                *a = (now, true);
+                if let Some(at) = w.queue.iter().position(|(k, _)| k == key)
+                    && let Some(job) = w.queue.remove(at)
+                {
+                    w.queue.push_front(job);
+                }
+                false
+            }
+            Some(a) => a.0.elapsed() > LOAD_WAIT,
+        }
+    }
+
+    pub fn take_movie(&self, file: &str) -> Option<Movie> {
+        self.shared.found.lock().unwrap_or_else(PoisonError::into_inner).movies.remove(file)
+    }
+
+    pub fn take_image(&self, path: &str) -> Option<ImageData> {
+        self.shared.found.lock().unwrap_or_else(PoisonError::into_inner).images.remove(path)
+    }
+
+    pub fn take_icon(&self, key: &str) -> Option<Icon> {
+        self.shared.found.lock().unwrap_or_else(PoisonError::into_inner).icons.remove(key)
+    }
+}
+
+/// An equipment icon made ready: its baked picture, or the game's and that made finer.
+pub enum Icon {
+    Baked(ssx_core::icon_studio::RenderedIcon),
+    Game(ImageData, Option<(u64, ImageData)>),
+}
+
+fn make_ready(fs: &dyn FileSource, key: &str, held: HashSet<String>, out: &Mutex<Found>) {
+    if !key.contains("equipmenticons/") {
+        return walk_from(fs, key.to_string(), &mut Walk { seen: held, walked: 0 }, out);
+    }
+    let icon = match ssx_core::icon_studio::baked(&ssx_core::icon_studio::icon_name(key)) {
+        Some(b) => Icon::Baked(b),
+        None => {
+            let Some(img) = decode(fs, &icon_file(key)) else { return };
+            let finer = icon_finer(&img);
+            Icon::Game(img, finer)
+        }
+    };
+    out.lock().unwrap_or_else(PoisonError::into_inner).icons.insert(key.to_string(), icon);
+}
+
 impl Ahead {
     pub fn start(fs: Arc<dyn FileSource>, mut files: Vec<String>) -> std::io::Result<Self> {
         files.truncate(MAX_FILES);
@@ -79,6 +216,7 @@ pub struct MoviesAhead {
 struct Found {
     movies: HashMap<String, Movie>,
     images: HashMap<String, ImageData>,
+    icons: HashMap<String, Icon>,
 }
 
 impl MoviesAhead {
@@ -94,6 +232,11 @@ impl MoviesAhead {
 
     pub fn is_current(&self, fs: &dyn FileSource) -> bool {
         self.inputs == Inputs::now(fs)
+    }
+
+    pub fn has_movie(&self, file: &str) -> bool {
+        let found = self.found.lock().unwrap_or_else(PoisonError::into_inner);
+        found.movies.contains_key(file) || found.images.contains_key(file)
     }
 
     pub fn take_movie(&self, file: &str) -> Option<Movie> {
@@ -126,6 +269,7 @@ fn walk_from(fs: &dyn FileSource, key: String, walk: &mut Walk, out: &Mutex<Foun
         walk.walked += 1;
         let file = format!("{FE_ROOT}{key}");
         if let Some(img) = decode(fs, &file) {
+            let img = sharpen_button_icon(img);
             out.lock().unwrap_or_else(PoisonError::into_inner).images.insert(file, img);
             continue;
         }
@@ -138,6 +282,7 @@ fn walk_from(fs: &dyn FileSource, key: String, walk: &mut Walk, out: &Mutex<Foun
                 Tag::ExternalImage(e) => {
                     let Some(path) = image::resolve_external(fs, &dir, &e.file_name) else { continue };
                     if let Ok(img) = image::load(fs, &path) {
+                        let img = sharpen_button_icon(img);
                         out.lock().unwrap_or_else(PoisonError::into_inner).images.entry(path).or_insert(img);
                     }
                 }

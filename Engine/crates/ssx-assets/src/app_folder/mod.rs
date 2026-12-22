@@ -167,7 +167,9 @@ pub fn current() -> &'static Result<AppFolder, AppFolderError> {
     RESOLVED.get_or_init(|| {
         let env = |k: &str| std::env::var_os(k);
         let folder = resolve(&Inputs { env: &env, program_dir: program_dir(), system: System::this() })?;
-        if dev::on() { dev::resolve(folder) } else { Ok(folder) }
+        let folder = if dev::on() { dev::resolve(folder)? } else { folder };
+        ssx_core::set_app_dir(&folder.path);
+        Ok(folder)
     })
 }
 

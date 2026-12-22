@@ -42,6 +42,7 @@ pub struct AudioDevice {
     seen: (u64, Instant),
     reporter: stats::Reporter,
     capture: Option<PathBuf>,
+    stereo: bool,
     opens: u32,
     failure: Option<String>,
     delay_line_at: Option<Instant>,
@@ -167,8 +168,15 @@ fn build(
     Ok(stream)
 }
 
-fn surround_order(host: &str, channels: u16) -> Option<[usize; ssx_assets::sfx::output::DAC_CHANNELS]> {
-    if usize::from(channels) < ssx_assets::sfx::output::DAC_CHANNELS {
+// PORT(choice): Stereo Output (off by default) folds the game's 5.1 to stereo on a device of more channels too: a
+// virtual surround device (a headset's driver, a sound enhancer) folds it again in its own way. The console's 5.1 or
+// stereo follows its dashboard's setting.
+fn stereo_asked() -> bool {
+    std::env::var("SSX_STEREO").is_ok_and(|v| v == "on")
+}
+
+fn surround_order(host: &str, channels: u16, stereo: bool) -> Option<[usize; ssx_assets::sfx::output::DAC_CHANNELS]> {
+    if stereo || usize::from(channels) < ssx_assets::sfx::output::DAC_CHANNELS {
         return None;
     }
     match host {
@@ -182,6 +190,7 @@ fn open_device(
     output: &Output,
     shared: &Arc<Shared>,
     capture: Option<&PathBuf>,
+    stereo: bool,
 ) -> Result<(cpal::Stream, String), String> {
     let host = cpal::default_host();
     let mut devices: Vec<cpal::Device> = host.default_output_device().into_iter().collect();
@@ -206,7 +215,7 @@ fn open_device(
                 channels: usize::from(config.channels),
                 buffer: 0,
                 period: asked,
-                surround: surround_order(host.id().name(), config.channels),
+                surround: surround_order(host.id().name(), config.channels, stereo),
             };
             let feed = DeviceFeed::new(output, device_format, capture.map(PathBuf::as_path));
             match build(device, &config, format, feed, shared.clone()) {
@@ -217,7 +226,7 @@ fn open_device(
                         format!("converted from the mixer's {RATE} Hz")
                     };
                     let buffer = if asked > 0 { format!("{asked} frames asked") } else { "the device's own".into() };
-                    let channels = if surround_order(host.id().name(), config.channels).is_some() {
+                    let channels = if surround_order(host.id().name(), config.channels, stereo).is_some() {
                         "the game's 5.1"
                     } else {
                         "the stereo fold"
@@ -256,6 +265,7 @@ impl AudioDevice {
             seen: (0, Instant::now()),
             reporter: stats::Reporter::default(),
             capture,
+            stereo: stereo_asked(),
             opens: 0,
             failure: None,
             delay_line_at: None,
@@ -281,8 +291,11 @@ impl AudioDevice {
         self.seen = (0, Instant::now());
         let capture = self.capture_path();
         let spec = std::env::var("SSX_AUDIO_DEVICE").ok().filter(|v| !v.is_empty());
+        let stereo = self.stereo;
         let sim = |spec: SimSpec, output: &Output, capture: Option<&PathBuf>| {
-            let feed = DeviceFeed::new(output, spec.format(), capture.map(PathBuf::as_path));
+            let mut format = spec.format();
+            format.surround = format.surround.filter(|_| !stereo);
+            let feed = DeviceFeed::new(output, format, capture.map(PathBuf::as_path));
             SimDevice::start(spec, feed).map(|d| Stream::Sim { _device: d }).map_err(|e| e.to_string())
         };
         let parsed = spec.as_deref().map(SimSpec::parse);
@@ -295,7 +308,7 @@ impl AudioDevice {
                 self.real = false;
                 Err(format!("SSX_AUDIO_DEVICE={}: not a simulated device", spec.unwrap_or_default()))
             }
-            None => open_device(&self.output, &self.shared, capture.as_ref())
+            None => open_device(&self.output, &self.shared, capture.as_ref(), stereo)
                 .map(|(s, line)| (Stream::Device { _stream: s }, line)),
         };
         match opened {
@@ -377,5 +390,21 @@ pub fn watch(mut device: ResMut<AudioDevice>) {
         }
         d.open();
         d.retry_at = Some(Instant::now() + RETRY);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stereo_output_folds_the_surround_devices() {
+        for (host, order) in [("Wasapi", IN_ORDER), ("CoreAudio", IN_ORDER), ("Alsa", ALSA_ORDER)] {
+            for channels in [6, 8] {
+                assert_eq!(surround_order(host, channels, false), Some(order), "{host} {channels}");
+                assert_eq!(surround_order(host, channels, true), None, "{host} {channels}");
+            }
+            assert_eq!(surround_order(host, 2, false), None, "{host}");
+        }
     }
 }

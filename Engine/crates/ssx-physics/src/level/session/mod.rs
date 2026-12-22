@@ -311,6 +311,17 @@ impl Session {
         self.buffer.is_active()
     }
 
+    // PORT(choice): a single-player package's rewind switches as they are now, taken each frame so a switch changed
+    // during a run counts at once: Unlimited Rewind turned on, and the held speed. Unlimited turned off and the
+    // history's length wait for the next run (the count's flags and the ring are set up at its start). The console
+    // has no packages.
+    pub fn apply_live_rewind_switches(&mut self, sw: &ssx_assets::career::switches::RuleSwitches) {
+        if sw.unlimited_rewinds && self.manager.live_rule.is_none() {
+            self.manager.set_live_rule(LiveRewindRule::Unlimited);
+        }
+        self.manager.held_speed = sw.rewind_held_speed.get();
+    }
+
     pub fn apply_rewind_switches(
         &mut self,
         sw: &ssx_assets::career::switches::RuleSwitches,

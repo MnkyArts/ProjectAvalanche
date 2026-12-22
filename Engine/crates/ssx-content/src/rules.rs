@@ -43,12 +43,36 @@ impl HeldSpeed {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GearKept {
+    pub wingsuit: bool,
+    pub ice_axe: bool,
+    pub armour: bool,
+    pub solar: bool,
+    pub oxygen: bool,
+    pub head_lamp: bool,
+    pub pulse_goggles: bool,
+}
+
+impl GearKept {
+    pub const NONE: GearKept = GearKept {
+        wingsuit: false,
+        ice_axe: false,
+        armour: false,
+        solar: false,
+        oxygen: false,
+        head_lamp: false,
+        pulse_goggles: false,
+    };
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RuleSwitches {
     pub credits_never_spent: bool,
     pub mods_kept: bool,
     pub store_rarity_floor: i64,
     pub gear_never_wears: bool,
+    pub gear: GearKept,
     pub unlimited_rewinds: bool,
     pub rewind_history_s: i64,
     pub rewind_held_speed: HeldSpeed,
@@ -83,7 +107,7 @@ pub struct Rule {
     pub sim: bool,
 }
 
-pub const NAMES: [&str; 8] = [
+pub const NAMES: [&str; 15] = [
     "credits.neverSpent",
     "mods.kept",
     "store.rarityFloor",
@@ -92,11 +116,18 @@ pub const NAMES: [&str; 8] = [
     "rewinds.history",
     "rewinds.heldSpeed",
     "rider.onFoot",
+    "gear.neverWears.wingsuit",
+    "gear.neverWears.iceAxe",
+    "gear.neverWears.armor",
+    "gear.neverWears.solar",
+    "gear.neverWears.oxygen",
+    "gear.neverWears.headlamp",
+    "gear.neverWears.pulseGoggles",
 ];
 
 const FLAG: &str = "true or false";
 
-pub const RULES: [Rule; 8] = [
+pub const RULES: [Rule; 15] = [
     Rule { name: NAMES[0], kind: RuleKind::Flag, wanted: FLAG, sim: false },
     Rule { name: NAMES[1], kind: RuleKind::Flag, wanted: FLAG, sim: false },
     Rule { name: NAMES[2], kind: RuleKind::Whole, wanted: "an integer from 0 to 4", sim: false },
@@ -105,6 +136,13 @@ pub const RULES: [Rule; 8] = [
     Rule { name: NAMES[5], kind: RuleKind::Whole, wanted: "a whole number of seconds from 15 to 600", sim: true },
     Rule { name: NAMES[6], kind: RuleKind::Real, wanted: "a number from 0.25 to 40", sim: true },
     Rule { name: NAMES[7], kind: RuleKind::Flag, wanted: FLAG, sim: true },
+    Rule { name: NAMES[8], kind: RuleKind::Flag, wanted: FLAG, sim: true },
+    Rule { name: NAMES[9], kind: RuleKind::Flag, wanted: FLAG, sim: true },
+    Rule { name: NAMES[10], kind: RuleKind::Flag, wanted: FLAG, sim: true },
+    Rule { name: NAMES[11], kind: RuleKind::Flag, wanted: FLAG, sim: true },
+    Rule { name: NAMES[12], kind: RuleKind::Flag, wanted: FLAG, sim: true },
+    Rule { name: NAMES[13], kind: RuleKind::Flag, wanted: FLAG, sim: true },
+    Rule { name: NAMES[14], kind: RuleKind::Flag, wanted: FLAG, sim: true },
 ];
 
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
@@ -127,6 +165,7 @@ impl RuleSwitches {
         mods_kept: false,
         store_rarity_floor: 0,
         gear_never_wears: false,
+        gear: GearKept::NONE,
         unlimited_rewinds: false,
         rewind_history_s: REWIND_HISTORY_GAME_S,
         rewind_held_speed: HeldSpeed::GAME,
@@ -150,6 +189,19 @@ impl RuleSwitches {
     pub fn rewind_snapshots(&self) -> usize {
         let s = self.rewind_history_s.clamp(REWIND_HISTORY_GAME_S, REWIND_HISTORY_MAX_S);
         (s.unsigned_abs() * REWIND_SNAPSHOTS_PER_S) as usize
+    }
+
+    pub fn gear_kept(&self) -> GearKept {
+        let all = self.gear_never_wears;
+        GearKept {
+            wingsuit: all || self.gear.wingsuit,
+            ice_axe: all || self.gear.ice_axe,
+            armour: all || self.gear.armour,
+            solar: self.gear.solar,
+            oxygen: all || self.gear.oxygen,
+            head_lamp: all || self.gear.head_lamp,
+            pulse_goggles: all || self.gear.pulse_goggles,
+        }
     }
 
     pub fn spent(&self, cost: i64) -> i64 {
@@ -191,6 +243,13 @@ impl RuleSwitches {
             "rewinds.history" => RuleValue::Int(self.rewind_history_s),
             "rewinds.heldSpeed" => RuleValue::Number(self.rewind_held_speed.as_f64()),
             "rider.onFoot" => RuleValue::Bool(self.on_foot),
+            "gear.neverWears.wingsuit" => RuleValue::Bool(self.gear.wingsuit),
+            "gear.neverWears.iceAxe" => RuleValue::Bool(self.gear.ice_axe),
+            "gear.neverWears.armor" => RuleValue::Bool(self.gear.armour),
+            "gear.neverWears.solar" => RuleValue::Bool(self.gear.solar),
+            "gear.neverWears.oxygen" => RuleValue::Bool(self.gear.oxygen),
+            "gear.neverWears.headlamp" => RuleValue::Bool(self.gear.head_lamp),
+            "gear.neverWears.pulseGoggles" => RuleValue::Bool(self.gear.pulse_goggles),
             _ => return None,
         })
     }
@@ -213,6 +272,13 @@ impl RuleSwitches {
             ("gear.neverWears", RuleValue::Bool(b)) => s.gear_never_wears = b,
             ("rewinds.unlimited", RuleValue::Bool(b)) => s.unlimited_rewinds = b,
             ("rider.onFoot", RuleValue::Bool(b)) => s.on_foot = b,
+            ("gear.neverWears.wingsuit", RuleValue::Bool(b)) => s.gear.wingsuit = b,
+            ("gear.neverWears.iceAxe", RuleValue::Bool(b)) => s.gear.ice_axe = b,
+            ("gear.neverWears.armor", RuleValue::Bool(b)) => s.gear.armour = b,
+            ("gear.neverWears.solar", RuleValue::Bool(b)) => s.gear.solar = b,
+            ("gear.neverWears.oxygen", RuleValue::Bool(b)) => s.gear.oxygen = b,
+            ("gear.neverWears.headlamp", RuleValue::Bool(b)) => s.gear.head_lamp = b,
+            ("gear.neverWears.pulseGoggles", RuleValue::Bool(b)) => s.gear.pulse_goggles = b,
             _ => return Err(wrong()),
         }
         Ok(s)

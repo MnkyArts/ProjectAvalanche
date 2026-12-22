@@ -1,0 +1,5 @@
+The controller button pictures the menus draw with the Enhanced Menus mod (ssx-ui's draw/buttons/xbox and
+draw/buttons/ps) are cut from Zacksly's "Xbox Series Button Icons and Controls" and "PS5 Button Icons and Controls"
+(https://zacksly.itch.io), licensed under the Creative Commons Attribution 3.0 Unported License
+(https://creativecommons.org/licenses/by/3.0/). Changed: cut from their sheets into one picture a button, and the
+D-pad's both-ways pictures made from its one-way ones.

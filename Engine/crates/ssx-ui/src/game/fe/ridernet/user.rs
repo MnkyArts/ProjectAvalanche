@@ -8,6 +8,39 @@ use crate::game::values::UiValues;
 pub struct UserData {
     pub drop_info_shown: bool,
     pub adjust: i64,
+    pub endless: bool,
+}
+
+const ENDLESS: char = '\u{221E}';
+
+fn endless_shown(fe: &FrontEnd) -> bool {
+    let drawn = || fe.ava.glyphs.as_ref().is_some_and(|g| g.contains(&ENDLESS)) || crate::fallback::draws(ENDLESS);
+    fe.user.endless && drawn()
+}
+
+// PORT(choice): while a package's `credits.neverSpent` is on, the bank is shown as an infinity sign where the menus'
+// font or a fallback draws one; the profile's credits, the bank's value (0x228) and the price a purchase shows beside
+// it stay as they are. The console has no packages.
+fn bank_text(fe: &FrontEnd, loc: &mut Localization, bank: i64) -> String {
+    if endless_shown(fe) {
+        loc.with_currency_symbol(ENDLESS.encode_utf8(&mut [0; 4]))
+    } else {
+        loc.currency(bank, true)
+    }
+}
+
+/// The credits gained or spent, shown beside the bank. Beside the infinity sign a gain has a plus, and after a run
+/// room before it: that screen's movie centres it at a place it takes from the bank text's length, which the sign is
+/// too short for, so the spaces grow with the amount and it starts at the same place (the equipment screens' movie
+/// leaves enough).
+fn adjustment_text(fe: &FrontEnd, loc: &mut Localization, adjust: i64, sign: bool) -> String {
+    use crate::game::fe::screens::id::{EQUIPMENT, EQUIPMENT_INVENTORY};
+    let text = loc.currency(adjust, true);
+    match fe.screen {
+        _ if !sign || adjust <= 0 => text,
+        EQUIPMENT | EQUIPMENT_INVENTORY => format!("+{text}"),
+        _ => format!("{}+{text}", " ".repeat((2 * text.chars().count()).saturating_sub(4))),
+    }
 }
 
 pub const DP_DIMMER: &str = "dp_dimmer_state";
@@ -48,6 +81,10 @@ pub fn dimmer_object(cx: &mut Ctx, action: i32, state: &str) -> Value {
 
 pub fn update(fe: &mut FrontEnd, env: &mut FeEnv) {
     let v = &mut *env.values;
+    let endless = ssx_assets::career::switches::current().credits_never_spent;
+    if std::mem::replace(&mut fe.user.endless, endless) != endless {
+        fe.publish.push("dp_user_data".into());
+    }
     let adjust = v.int(0x93);
     if [0x228u16, 0x22B, 0x22F].iter().any(|&i| v.is_dirty(i)) || adjust != 0 {
         fe.publish.push("dp_user_data".into());
@@ -88,12 +125,15 @@ pub fn build(fe: &mut FrontEnd, cx: &mut Ctx, values: &UiValues, loc: &mut Local
     let adjust = fe.user.adjust;
     let bank = i64::from(values.int(0x228)) - adjust;
     let status = values.int(0x22F);
+    let sign = endless_shown(fe);
+    let adjustment = adjustment_text(fe, loc, adjust, sign);
+    let (balance, new_balance) = (bank_text(fe, loc, bank), bank_text(fe, loc, bank + adjust));
     for (k, v) in [
         ("imageurl", Value::str(values.str(0x22C))),
         ("username", Value::str(values.str(0x22B))),
-        ("bankBalance", Value::str(&loc.currency(bank, true))),
-        ("bankAdjustment", Value::str(&loc.currency(adjust, true))),
-        ("newBankBalance", Value::str(&loc.currency(bank + adjust, true))),
+        ("bankBalance", Value::str(&balance)),
+        ("bankAdjustment", Value::str(&adjustment)),
+        ("newBankBalance", Value::str(&new_balance)),
         ("isBankAdjustmentPositive", Value::Bool(adjust >= 0)),
         ("isBankAdjustmentEnabled", Value::Bool(adjust != 0)),
         ("onlinestatus", Value::str(&loc.text(&format!("TXT_ONLINE_STATUS_{status}")))),

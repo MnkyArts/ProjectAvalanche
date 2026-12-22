@@ -89,7 +89,7 @@ pub fn generated_name(db: &CareerDb, loc: &mut Localization, g: &GenLook) -> Str
         0 => {
             let rider = db.riders.iter().find(|r| r.key == g.charlock).map(|r| loc.text(&r.title)).unwrap_or_default();
             let character = loc.format("TXT_SUIT_CHARACTER", &[&rider]);
-            let id = |k: u32| db.descriptions.iter().find(|d| d.key == k).map_or(0, |d| d.id);
+            let id = |k: u32| super::described(&db.descriptions, k).map_or(0, |d| d.id);
             let version = (id(g.descriptions[0]) & 0xFFF_FFFF) * 16 + id(g.descriptions[1]) + 1;
             let version = loc.format("TXT_SUIT_VERSION", &[&version.to_string()]);
             let mut key = format!("TXT_GEN_NAME_FORMAT_SUIT{format}");
@@ -172,6 +172,7 @@ impl Inventory {
             });
         }
         let r = profile.generated.get(&key)?;
+        let cem = ssx_core::rider_showcase::enabled();
         Some(Record {
             owned: true,
             cost: r.cost,
@@ -184,7 +185,17 @@ impl Inventory {
             kind: r.kind,
             name: match profile.made_of_row(key) {
                 Some((_, m)) => m.title.clone(),
-                None => name(&GenLook::of_row(r)),
+                // (the Custom Event Menus mod: a board bought with its type (and glow) picked: its own name, saying so)
+                // (a board's only: a name left by a sold board whose key went to another kind of item isn't this one's)
+                // (the mods' menus only: off, the game's names)
+                None => ssx_core::board_glow::name(key, 1).filter(|_| r.kind == 1 && cem).unwrap_or_else(|| {
+                    let name = name(&GenLook::of_row(r));
+                    // (a custom suit: "Custom" in its name, before its "Glowing Suit" or "Suit")
+                    match ssx_core::custom_suits::owned(key, 1).filter(|_| r.kind == 0 && cem) {
+                        Some(look) => ssx_core::custom_suits::custom_name(&name, look.glow.is_some()),
+                        None => name,
+                    }
+                }),
             },
             slot: r.slot,
             stats: r.stats,
@@ -200,6 +211,13 @@ impl Inventory {
         key: u32,
         src: u8,
     ) -> Option<Record> {
+        // (the Custom Event Menus mod: one of the shop's items (not owned): its record as the shop made it)
+        if src == 1
+            && key >= super::SHOP_KEY
+            && let Some(r) = self.shop_records.get((key - super::SHOP_KEY) as usize).filter(|r| r.key == key)
+        {
+            return Some(r.clone());
+        }
         if src == 1 { self.generated_record(db, profile, loc, key) } else { self.fixed_record(db, profile, loc, key) }
     }
 

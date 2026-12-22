@@ -67,6 +67,11 @@ pub struct RiderAnimation {
     bind_records: Vec<JointRecord>,
     player_speed: f32,
     posed: u64,
+    /// The menus' showcase: the rider's own standing loop (from its race intro), its bind pose and how far into it
+    /// the view is (seconds); None: the level start's idle.
+    stand: Option<(ssx_assets::rig_anim::RigClip, RigPose, f32)>,
+    /// (and how high the level start's idle has the feet: the loop's are brought to it, the card framed for it)
+    stand_feet: Option<f32>,
     foot: Option<Box<OnFoot>>,
 }
 
@@ -91,27 +96,15 @@ impl RiderAnimation {
         character: &ssx_assets::character::Character,
         name: &str,
     ) -> anyhow::Result<LoadedAnimation> {
-        use anyhow::Context;
-        use ssx_assets::rig_anim::{RIG_BUNDLE, float_dofs, has_bundle};
+        use ssx_assets::rig_anim::{RIG_BUNDLE, has_bundle};
         let mut problems = Vec::new();
-        let (rig, bind, _) =
-            ssx_assets::anim_rigops::extend_character_rig(big_root, &character.rig, &character.bind_pose())?;
-        rig.find("AITrajectory").context("the rig has no AITrajectory node")?;
-        let floats = float_dofs(big_root)?;
-        let rigamate = match RigamateRig::load(big_root, &rig, &bind, name) {
-            Ok((r, p)) => {
-                problems.extend(p);
-                Some(r)
-            }
-            Err(e) => {
-                problems.push(format!("rigamate not loaded: {e:#}"));
-                None
-            }
-        };
+        let RigSetup { rig, bind, rigamate, problems: found } = rig_setup(big_root, character, name)?;
+        problems.extend(found);
+        let floats = cached_floats(big_root)?;
         let own = format!("{name}.cba");
         let bundles: Vec<&str> =
             if has_bundle(big_root, &own) { vec![RIG_BUNDLE, own.as_str()] } else { vec![RIG_BUNDLE] };
-        let db = ssx_assets::anim_db::AssetDb::load(big_root, &bundles)?;
+        let db = cached_db(big_root, &bundles)?;
         let animator = Animator::new(&db, ssx_physics::graph::RIDER_GRAPH_ROOT, &rig, bind.clone(), &floats)?;
         let legs = LegRigOps::new(&rig, &floats);
         if legs.is_none() {
@@ -187,6 +180,8 @@ impl RiderAnimation {
             prev: bind.clone(),
             render: Vec::new(),
             bind_records,
+            stand: None,
+            stand_feet: None,
             curr: bind,
             player_speed: 0.0,
             posed: 0,
@@ -205,6 +200,34 @@ impl RiderAnimation {
             && f.poser.is_none()
         {
             f.poser = Some(super::foot::FootPoser::new(big_root, &self.rig, &f.bind, f.fit));
+        }
+    }
+
+    /// The menus' showcase: the rider stands in this loop (its own, from its race intro) in place of the level
+    /// start's idle.
+    pub fn set_stand(&mut self, clip: ssx_assets::rig_anim::RigClip) {
+        self.stand = Some((clip, self.graph.pose().clone(), 0.0));
+    }
+
+    fn feet_y(&self, r: &[JointRecord]) -> Option<f32> {
+        ["LeftFoot", "RightFoot"]
+            .iter()
+            .filter_map(|n| self.rig.find(n).and_then(|i| r.get(i)).map(|j| j.p.y))
+            .reduce(f32::min)
+    }
+
+    pub fn has_stand(&self) -> bool {
+        self.stand.is_some()
+    }
+
+    /// How far into its standing loop the rider is (seconds; counted on past its end, round again).
+    pub fn stand_time(&self) -> Option<f32> {
+        self.stand.as_ref().map(|s| s.2)
+    }
+
+    pub fn set_stand_time(&mut self, t: f32) {
+        if let Some(s) = &mut self.stand {
+            s.2 = t;
         }
     }
 
@@ -300,6 +323,44 @@ impl RiderAnimation {
             }
         }
         true
+    }
+
+    /// A port addition (the menus' 3-D rider showcase): the level start's idle stepped by `dt`, as joint records
+    /// with the rider's feet at the origin; None without the level start's animation.
+    pub fn idle_records(&mut self, dt: f32) -> Option<Vec<JointRecord>> {
+        if self.stand.is_some() && self.stand_feet.is_none() {
+            let idle = self.graph.idle_pose(0.0).map(|mut p| {
+                self.rig_ops.apply_pose(&self.rig, &mut p);
+                world_records(&self.rig, &p.nodes, Vec3::ZERO)
+            });
+            self.stand_feet = Some(idle.as_deref().and_then(|r| self.feet_y(r)).unwrap_or(-0.85));
+        }
+        let mut pose = match &mut self.stand {
+            Some((clip, bind, t)) => {
+                // (dt in ticks, 60 a second)
+                *t += dt / 60.0;
+                let mut pose = bind.clone();
+                clip.sample_pose_into(clip.frame_at(*t, true), &mut pose);
+                pose
+            }
+            None => self.graph.idle_pose(dt)?,
+        };
+        if pose.nodes.len() != self.rig.nodes.len() {
+            return None;
+        }
+        // (the passes a ride's pose gets too: each character's own proportions, its legs)
+        self.rig_ops.apply_pose(&self.rig, &mut pose);
+        let mut records = world_records(&self.rig, &pose.nodes, Vec3::ZERO);
+        if self.stand.is_some() {
+            // (an intro's loop stands where its scene put the rider: its feet brought to where the level start's
+            // idle has them, which the card is framed for)
+            if let (Some(now), Some(bind)) = (self.feet_y(&records), self.stand_feet) {
+                for r in &mut records {
+                    r.p.y += bind - now;
+                }
+            }
+        }
+        Some(records)
     }
 
     pub fn posed(&self) -> (&RigPose, &SceneGraph, Option<[ssx_assets::anim_rigops::Effector; 2]>) {
@@ -404,4 +465,91 @@ mod tests {
         let w = world_records(&rig, &three, Vec3::ZERO);
         assert!((w[2].p - (w[1].p + Vec3::new(0.0, -2.0, 0.0))).length() < 1e-5, "{w:?}");
     }
+}
+
+/// A rider's rig with its helper joints, and the pass that moves them.
+#[derive(Clone)]
+struct RigSetup {
+    rig: SceneGraph,
+    bind: Vec<Srt>,
+    rigamate: Option<RigamateRig>,
+    problems: Vec<String>,
+}
+
+/// A rider's rig set up (kept, for the menus' riders that share theirs: the same in every gear).
+fn rig_setup(
+    big_root: &std::path::Path,
+    character: &ssx_assets::character::Character,
+    name: &str,
+) -> anyhow::Result<RigSetup> {
+    use anyhow::Context;
+    type Kept = Vec<((std::path::PathBuf, String, SceneGraph, Vec<Srt>), RigSetup)>;
+    static KEPT: std::sync::Mutex<Kept> = std::sync::Mutex::new(Vec::new());
+    let from = character.bind_pose();
+    let sharing = ssx_assets::rig_anim::is_sharing();
+    if sharing
+        && let Ok(kept) = KEPT.lock()
+        && let Some((_, s)) =
+            kept.iter().find(|((b, n, r, p), _)| b == big_root && n == name && *p == from && *r == character.rig)
+    {
+        return Ok(s.clone());
+    }
+    let (rig, bind, _) = ssx_assets::anim_rigops::extend_character_rig(big_root, &character.rig, &from)?;
+    rig.find("AITrajectory").context("the rig has no AITrajectory node")?;
+    let (rigamate, problems) = match RigamateRig::load(big_root, &rig, &bind, name) {
+        Ok((r, p)) => (Some(r), p),
+        Err(e) => (None, vec![format!("rigamate not loaded: {e:#}")]),
+    };
+    let setup = RigSetup { rig, bind, rigamate, problems };
+    if sharing && let Ok(mut kept) = KEPT.lock() {
+        // (a few riders')
+        if kept.len() >= 6 {
+            kept.remove(0);
+        }
+        kept.push(((big_root.to_path_buf(), name.to_string(), character.rig.clone(), from), setup.clone()));
+    }
+    Ok(setup)
+}
+
+/// A port addition: the animation bundles as read (by the game's data folder and the bundles' names), kept, so the
+/// menus' riders (loaded again for each suit or board hovered) don't read and parse them again each time.
+fn cached_db(
+    big_root: &std::path::Path,
+    bundles: &[&str],
+) -> anyhow::Result<std::sync::Arc<ssx_assets::anim_db::AssetDb>> {
+    type Kept = Vec<((std::path::PathBuf, Vec<String>), std::sync::Arc<ssx_assets::anim_db::AssetDb>)>;
+    static KEPT: std::sync::Mutex<Kept> = std::sync::Mutex::new(Vec::new());
+    // (kept only for the menus' riders that share theirs (`rig_anim::sharing`): a run's read as upstream)
+    if !ssx_assets::rig_anim::is_sharing() {
+        return Ok(std::sync::Arc::new(ssx_assets::anim_db::AssetDb::load(big_root, bundles)?));
+    }
+    let key = (big_root.to_path_buf(), bundles.iter().map(|b| (*b).to_string()).collect::<Vec<_>>());
+    if let Some(db) = KEPT.lock().ok().and_then(|k| k.iter().find(|e| e.0 == key).map(|e| e.1.clone())) {
+        return Ok(db);
+    }
+    let db = std::sync::Arc::new(ssx_assets::anim_db::AssetDb::load(big_root, bundles)?);
+    if let Ok(mut k) = KEPT.lock() {
+        // (a few: the shared bundle with each rider's own)
+        if k.len() >= 6 {
+            k.remove(0);
+        }
+        k.push((key, db.clone()));
+    }
+    Ok(db)
+}
+
+/// The rig's float channels' names as read, kept (as the bundles).
+fn cached_floats(big_root: &std::path::Path) -> anyhow::Result<Vec<String>> {
+    static KEPT: std::sync::Mutex<Vec<(std::path::PathBuf, Vec<String>)>> = std::sync::Mutex::new(Vec::new());
+    if !ssx_assets::rig_anim::is_sharing() {
+        return ssx_assets::rig_anim::float_dofs(big_root);
+    }
+    if let Some(f) = KEPT.lock().ok().and_then(|k| k.iter().find(|e| e.0 == big_root).map(|e| e.1.clone())) {
+        return Ok(f);
+    }
+    let f = ssx_assets::rig_anim::float_dofs(big_root)?;
+    if let Ok(mut k) = KEPT.lock() {
+        k.push((big_root.to_path_buf(), f.clone()));
+    }
+    Ok(f)
 }

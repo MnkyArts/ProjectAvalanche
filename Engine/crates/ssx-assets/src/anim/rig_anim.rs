@@ -271,6 +271,97 @@ pub fn load_clips(big_root: &Path, rig: &SceneGraph, bind: &[Srt], names: &[&str
     Ok(out)
 }
 
+thread_local! {
+    static SHARING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// A port addition: while `f` runs, the riders loaded on this thread share what's the same in every gear (their clips,
+/// bound to the rig, and the rig itself), read once for each rider: the menus' riders, one loaded for each suit or
+/// board of a list. (A run's riders each have their own: they play at once, each clip's unpacked blocks its own.)
+pub fn sharing<T>(f: impl FnOnce() -> T) -> T {
+    struct Back(bool);
+    impl Drop for Back {
+        fn drop(&mut self) {
+            SHARING.with(|s| s.set(self.0));
+        }
+    }
+    let _back = Back(SHARING.with(|s| s.replace(true)));
+    f()
+}
+
+pub fn is_sharing() -> bool {
+    SHARING.with(std::cell::Cell::get)
+}
+
+/// The clips and the faces' clips after them, kept for the riders that share theirs (see `sharing`).
+pub fn clips_with_faces(
+    db: &crate::anim_db::AssetDb,
+    rig: &SceneGraph,
+    clips: &[(ssx_formats::ant::Guid, String)],
+    face_clips: &[(ssx_formats::ant::Guid, String)],
+) -> Result<Arc<LoadedClips>> {
+    struct Kept {
+        root: std::path::PathBuf,
+        bundles: Vec<String>,
+        rig: SceneGraph,
+        clips: [Vec<(ssx_formats::ant::Guid, String)>; 2],
+        loaded: Arc<LoadedClips>,
+    }
+    static KEPT: Mutex<Vec<Kept>> = Mutex::new(Vec::new());
+    /// (a few riders', each with its ride's, its level start's and its rewind's)
+    const MOST: usize = 12;
+    if !is_sharing() {
+        return Ok(Arc::new(read_with_faces(db, rig, clips, face_clips)?));
+    }
+    let same = |k: &Kept| {
+        k.root == db.data_root()
+            && k.bundles.iter().eq(db.streams.iter().map(|(n, _)| n))
+            && k.clips[0] == clips
+            && k.clips[1] == face_clips
+            && k.rig == *rig
+    };
+    if let Ok(mut kept) = KEPT.lock()
+        && let Some(at) = kept.iter().position(same)
+    {
+        let k = kept.remove(at);
+        let loaded = k.loaded.clone();
+        kept.push(k);
+        return Ok(loaded);
+    }
+    let loaded = Arc::new(read_with_faces(db, rig, clips, face_clips)?);
+    if let Ok(mut kept) = KEPT.lock()
+        && !kept.iter().any(same)
+    {
+        if kept.len() >= MOST {
+            kept.remove(0);
+        }
+        kept.push(Kept {
+            root: db.data_root().to_path_buf(),
+            bundles: db.streams.iter().map(|(n, _)| n.clone()).collect(),
+            rig: rig.clone(),
+            clips: [clips.to_vec(), face_clips.to_vec()],
+            loaded: loaded.clone(),
+        });
+    }
+    Ok(loaded)
+}
+
+fn read_with_faces(
+    db: &crate::anim_db::AssetDb,
+    rig: &SceneGraph,
+    clips: &[(ssx_formats::ant::Guid, String)],
+    face_clips: &[(ssx_formats::ant::Guid, String)],
+) -> Result<LoadedClips> {
+    let (mut clips, mut index, mut problems) = load_clips_db(db, rig, clips)?;
+    if !face_clips.is_empty() {
+        let (face, at, failed) = load_face_clips_db(db, rig, face_clips)?;
+        index.extend(at.into_iter().map(|(g, i)| (g, i + clips.len())));
+        clips.extend(face);
+        problems.extend(failed);
+    }
+    Ok((clips, index, problems))
+}
+
 pub type LoadedClips = (Vec<RigClip>, HashMap<ssx_formats::ant::Guid, usize>, Vec<String>);
 
 pub fn load_clips_db(

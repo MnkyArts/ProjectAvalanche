@@ -40,7 +40,7 @@ pub fn entries(fe: &FrontEnd) -> Vec<super::scene::GlobeEntry> {
     fe.globe_scene.as_ref().map(|s| s.entries(STAGE, STAGE.0 / STAGE.1, &Flow(fe))).unwrap_or_default()
 }
 
-pub(super) struct Flow<'a>(&'a FrontEnd);
+pub(super) struct Flow<'a>(pub(super) &'a FrontEnd);
 
 pub(super) fn node_shown(fe: &FrontEnd, key: u32) -> bool {
     use super::scene::GlobeFlow;
@@ -134,6 +134,30 @@ pub fn scene_update(fe: &mut FrontEnd, env: &mut FeEnv, dt: f64) {
         Some(3) => scene.set_focus(range, false),
         _ => {}
     }
+    // (a port mod: the d-pad (or the arrow keys) on the ranges' globe: the next range that way, the globe turned to it)
+    let pad = (scene.dpad, scene.dpad_y);
+    let mut dpad_pick = None;
+    if ssx_core::rider_showcase::enabled()
+        && pad != (0.0, 0.0)
+        && scene.level == Some(3)
+        && fe.globe.input
+        && range_screen_of(fe.screen)
+    {
+        scene.dpad = 0.0;
+        scene.dpad_y = 0.0;
+        dpad_pick = dpad_range(&scene, &Flow(fe), pad);
+        match dpad_pick {
+            Some(k) => {
+                scene.follow_focus = true;
+                scene.focus = k;
+                let mut sounds = std::mem::take(&mut scene.sounds);
+                scene.audio.highlight(1, &mut sounds);
+                scene.sounds = sounds;
+            }
+            // (none that way: back to the range it's on, if the stick or the mouse turned the globe off it)
+            None => scene.follow_focus = true,
+        }
+    }
     let dispatches = scene.dispatches;
     let ev = scene.update(dt as f32, fe.screen, fe.globe.input, &Flow(fe));
     for (kind, seconds, delay) in std::mem::take(&mut scene.fades) {
@@ -154,6 +178,10 @@ pub fn scene_update(fe: &mut FrontEnd, env: &mut FeEnv, dt: f64) {
     }
     if let Some(r) = ev.recommendation {
         env.values.set_bool(0xC6, r);
+    }
+    if let Some(r) = dpad_pick {
+        fe.note(format!("globe: the d-pad selects range {r:#x}"));
+        focus_range(fe, r);
     }
     if let Some(r) = ev.range {
         fe.note(format!("globe: the stick selects range {r:#x}"));
@@ -200,6 +228,178 @@ pub(super) fn focus_range(fe: &mut FrontEnd, range: u32) {
     focus_peak(fe, peak);
 }
 
+fn range_screen_of(screen: u32) -> bool {
+    matches!(screen, 0xC | 0x42 | 0xF)
+}
+
+/// A port mod: the range the d-pad picks on the ranges' globe, `pad` its direction on the screen (x right, y down):
+/// of the mode's ranges, the nearest (round the globe, not just the side shown) whose way from the one in focus, as
+/// the screen shows the globe turned to it, is within about 70 degrees of the d-pad's (the nearer to straight that way,
+/// the better); none if none is.
+fn dpad_range(s: &super::scene::GlobeScene, flow: &Flow<'_>, pad: (f32, f32)) -> Option<u32> {
+    use super::scene::{Camera, GlobeFlow, globe_rotation, mmul, node_direction, qmat, transform};
+    let focus = s.data.range(s.focus)?;
+    let (lat, lon) = (focus.lon_lat[1].to_radians(), focus.lon_lat[0].to_radians());
+    let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let unit = |a: [f32; 3]| {
+        let l = dot(a, a).sqrt().max(1e-9);
+        [a[0] / l, a[1] / l, a[2] / l]
+    };
+    let sub = |a: [f32; 3], b: [f32; 3]| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    // (the globe as it'll be, turned to the range in focus (as the camera follows it))
+    let pitch = lat.clamp(-super::scene::PITCH_CLAMP, super::scene::PITCH_CLAMP);
+    let mut yaw = -lon;
+    if yaw < 0.0 {
+        yaw += std::f32::consts::TAU;
+    }
+    let cam = Camera::from_shot(&s.shots.current);
+    let vp = mmul(&cam.view(), &cam.projection(STAGE.0 / STAGE.1));
+    let wvp = mmul(&qmat(globe_rotation(pitch, yaw)), &vp);
+    let r = s.data.globe.radius.max(1.0);
+    let screen = |d: [f32; 3]| {
+        let c = transform([d[0] * r, d[1] * r, d[2] * r], &wvp);
+        let w = if c[3].abs() < 1e-9 { 1e-9 } else { c[3] };
+        ((c[0] / w + 1.0) * STAGE.0 * 0.5, (1.0 - c[1] / w) * STAGE.1 * 0.5)
+    };
+    // (a point on the side of the globe shown: nearer the camera than the globe's middle)
+    let middle_z = {
+        let c = transform([0.0; 3], &vp);
+        c[2] / if c[3].abs() < 1e-9 { 1e-9 } else { c[3] }
+    };
+    let shown = |d: [f32; 3]| {
+        let c = transform([d[0] * r, d[1] * r, d[2] * r], &wvp);
+        let z = c[2] / if c[3].abs() < 1e-9 { 1e-9 } else { c[3] };
+        z < middle_z && !z.is_nan()
+    };
+    // (east and north at the focus, and how the screen shows them)
+    let f = unit(node_direction(lat, lon));
+    let step = 0.01;
+    let east = unit(sub(unit(node_direction(lat, lon + step)), f));
+    let north = unit(sub(unit(node_direction(lat + step, lon)), f));
+    let at = screen(f);
+    let towards = |d: [f32; 3]| {
+        let p = screen(unit([f[0] + d[0] * step, f[1] + d[1] * step, f[2] + d[2] * step]));
+        ((p.0 - at.0) / step, (p.1 - at.1) / step)
+    };
+    let (e, n) = (towards(east), towards(north));
+    let pl = (pad.0 * pad.0 + pad.1 * pad.1).sqrt().max(1e-6);
+    let want = (pad.0 / pl, pad.1 / pl);
+    let mut best: Option<(f32, u32)> = None;
+    for range in &s.data.ranges {
+        if range.key == s.focus || !flow.range_valid(range.key) {
+            continue;
+        }
+        let c = unit(node_direction(range.lon_lat[1].to_radians(), range.lon_lat[0].to_radians()));
+        let cos_d = dot(f, c).clamp(-1.0, 1.0);
+        let dist = cos_d.acos();
+        // (its way from the focus: where the screen shows it, on the side of the globe shown (as it's seen: right
+        // near the poles too, where east and north turn quickly); else along the globe, its part across the focus's
+        // east and north)
+        let v = if shown(c) {
+            let p = screen(c);
+            (p.0 - at.0, p.1 - at.1)
+        } else {
+            let t = sub(c, [f[0] * cos_d, f[1] * cos_d, f[2] * cos_d]);
+            let (te, tn) = (dot(t, east), dot(t, north));
+            (e.0 * te + n.0 * tn, e.1 * te + n.1 * tn)
+        };
+        let vl = (v.0 * v.0 + v.1 * v.1).sqrt();
+        if vl < 1e-6 {
+            continue;
+        }
+        let cos_a = (v.0 * want.0 + v.1 * want.1) / vl;
+        // (within about 70 degrees of the d-pad's way)
+        if cos_a < 0.34 {
+            continue;
+        }
+        // (nearer first; off the d-pad's way counts as farther)
+        let score = dist * (1.0 + 2.0 * (1.0 - cos_a));
+        if best.is_none_or(|b| score < b.0) {
+            best = Some((score, range.key));
+        }
+    }
+    best.map(|b| b.1)
+}
+
+/// A port addition (the mouse on the globe): the screens of ranges, whose globe the mouse turns and picks on (and
+/// the keyboard's Space / Enter and Backspace choose and go back).
+pub fn range_screen(fe: &FrontEnd) -> bool {
+    fe.globe_scene.is_some() && matches!(fe.screen, 0xC | 0x42 | 0xF)
+}
+
+/// A port addition: the screens of a peak's drops, where the mouse picks a drop and the keyboard works too.
+pub fn drop_screen(fe: &FrontEnd) -> bool {
+    fe.globe_scene.is_some() && matches!(fe.screen, 0xE | 0x44 | 0x11)
+}
+
+/// The mouse on a peak's drops: the drop under it highlighted (as the stick's pick makes it). Whether it is now.
+pub fn pointer_drop(fe: &mut FrontEnd, env: &mut FeEnv, key: u32) -> bool {
+    if !drop_screen(fe) {
+        return false;
+    }
+    let Some(mut scene) = fe.globe_scene.take() else { return false };
+    let picked = scene.pointer_drop(key, &Flow(fe));
+    let now = scene.drop_focus == key;
+    let sounds = std::mem::take(&mut scene.sounds);
+    fe.globe_scene = Some(scene);
+    if let Some(recommended) = picked {
+        for id in sounds {
+            fe.play_sound(id);
+        }
+        env.values.set_bool(0xC6, recommended);
+        fe.note(format!("globe: the pointer selects drop {key:#x}"));
+        fe.globe.drop = key;
+        remember(fe, 2, key);
+        drop_chosen(fe, env, key);
+    } else if let Some(s) = fe.globe_scene.as_mut() {
+        s.sounds = sounds;
+    }
+    now
+}
+
+/// The mouse on the ranges' globe: the range under it highlighted (the selection, as the stick's pick makes it),
+/// without turning the globe to it. Whether it can be (a range of this mode).
+pub fn pointer_focus(fe: &mut FrontEnd, key: u32) -> bool {
+    if !range_screen(fe) || !range_valid(fe, key) {
+        return false;
+    }
+    if scene_range(fe) == key {
+        return true;
+    }
+    let mut sounds = Vec::new();
+    if let Some(s) = fe.globe_scene.as_mut() {
+        s.follow_focus = false;
+        s.focus = key;
+        s.audio.highlight(1, &mut sounds);
+    }
+    for id in sounds {
+        fe.play_sound(id);
+    }
+    fe.note(format!("globe: the pointer selects range {key:#x}"));
+    focus_range(fe, key);
+    true
+}
+
+/// The globe pulled by the mouse (left button held): turned as if its surface follows the pointer, by `dx`, `dy`
+/// stage pixels.
+pub fn pointer_drag(fe: &mut FrontEnd, dx: f32, dy: f32) {
+    if !range_screen(fe) {
+        return;
+    }
+    let Some(s) = fe.globe_scene.as_mut() else { return };
+    // (about the globe's drawn radius in stage pixels: a pixel's drag turns it a pixel's arc)
+    const PER_PIXEL: f32 = 1.0 / 300.0;
+    s.follow_focus = false;
+    s.yaw.x += dx * PER_PIXEL;
+    s.yaw.v = 0.0;
+    s.yaw.target = s.yaw.x;
+    s.pitch.x = (s.pitch.x + dy * PER_PIXEL).clamp(-super::scene::PITCH_CLAMP, super::scene::PITCH_CLAMP);
+    s.pitch.v = 0.0;
+    s.pitch.target = s.pitch.x;
+    s.wrap_yaw();
+    s.yaw.target = s.yaw.x;
+}
+
 pub fn stick(fe: &mut FrontEnd, x: f32, y: f32) {
     if let Some(s) = fe.globe_scene.as_mut() {
         s.stick = (x.clamp(-1.0, 1.0), y.clamp(-1.0, 1.0));
@@ -214,6 +414,10 @@ impl FrontEnd {
     }
 
     pub fn globe_frame(&self, aspect: f32) -> Option<super::scene::GlobeFrame> {
+        // (the globe's markers drawn where the globe is in the frame drawn: taken with it (fe::globe::markers))
+        if ssx_core::rider_showcase::enabled() {
+            super::markers::now(&entries(self));
+        }
         if !self.scene_made {
             return None;
         }

@@ -38,7 +38,11 @@ pub(super) fn outro_fade(
 
 pub(super) fn world_render(
     ride: Option<Res<Ride>>,
-    mut cameras: Query<&mut RenderLayers, crate::model_view::GameCamera3d>,
+    // (the equipment icons' and the portraits' studio cameras see their own layer only)
+    mut cameras: Query<
+        &mut RenderLayers,
+        (crate::model_view::GameCamera3d, Without<crate::shell::game_mode::icon_studio::IconStudioCamera>),
+    >,
 ) {
     let hidden = ride.is_some_and(|r| r.world_hidden);
     let want = if hidden {
@@ -86,6 +90,11 @@ pub(super) fn shade_rider(
         && let Some(v) = ride.session.controllers.as_ref().and_then(|c| c.fx.render_attribute("dynamicGlowMult"))
     {
         shading.glow = v[1];
+    }
+    // (a glowing suit (or the player's own with a glow): its glowing parts lit all run, as on the equipment screen)
+    // (the Enhanced Menus mod's: only with it)
+    if ssx_core::rider_showcase::enabled() && ssx_core::custom_suits::player_glowing() {
+        shading.glow = shading.glow.max(1.0);
     }
     shading.apply(ride.render.traj, &mut materials);
 }

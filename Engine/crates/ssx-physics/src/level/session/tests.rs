@@ -1302,6 +1302,22 @@ fn the_rewind_switches_size_the_rings_at_the_rides_start() {
 }
 
 #[test]
+fn the_rewind_switches_changed_during_the_ride_count_at_once() {
+    use ssx_assets::career::switches::{RuleSwitches, RuleValue};
+    let mut x = Session::default();
+    x.apply_rewind_switches(&RuleSwitches::OFF, None).expect("the game's ring");
+    let sw = RuleSwitches { unlimited_rewinds: true, ..RuleSwitches::OFF }
+        .with("rewinds.heldSpeed", RuleValue::Number(6.0))
+        .expect("a speed the switch takes");
+    x.apply_live_rewind_switches(&sw);
+    assert_eq!((x.manager.held_speed, x.manager.live_rule), (6.0, Some(LiveRewindRule::Unlimited)));
+    x.apply_live_rewind_switches(&RuleSwitches::OFF);
+    assert_eq!(x.manager.held_speed, 1.0);
+    assert_eq!(x.manager.live_rule, Some(LiveRewindRule::Unlimited), "off again at the next ride's start");
+    assert_eq!(x.buffer.snapshots(), 450, "the history's length too");
+}
+
+#[test]
 fn the_rings_reserved_before_the_ride_are_taken_once() {
     use ssx_assets::career::switches::RuleSwitches;
     let sw = RuleSwitches::OFF.with_rewind_history(600).expect("a history the switch takes");

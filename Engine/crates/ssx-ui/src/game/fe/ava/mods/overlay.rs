@@ -104,8 +104,14 @@ fn slots(cx: &mut Ctx) -> Vec<Slot> {
         for (item, cell) in crate::game::pointer::menu_cell_clips(cx, menu) {
             let Ok(k) = usize::try_from(item) else { continue };
             let names = |n: &str| matches!(n, "mcPicture" | "mcSwatch" | "mcCell" | "mcTilePicture");
+            let label_end = if tiles { None } else { label_end(cx, cell) };
             for (name, slot) in find_all(cx, cell, names) {
-                if let Some(rect) = rect_of(cx, slot) {
+                if let Some(mut rect) = rect_of(cx, slot) {
+                    // PORT(choice): a row's picture sits just after its label (a row picture is a still of
+                    // what the row names), not before it.
+                    if let (Some(end), "mcPicture") = (label_end, name.as_str()) {
+                        rect[0] = end + PICTURE_GAP * rect[3] / PICTURE_HEIGHT;
+                    }
                     out.push(Slot { name, rect, cell: Some((tiles, k)) });
                 }
             }
@@ -117,6 +123,23 @@ fn slots(cx: &mut Ctx) -> Vec<Slot> {
         }
     }
     out
+}
+
+const PICTURE_GAP: f32 = 12.0;
+const PICTURE_HEIGHT: f32 = 30.0;
+
+/// Where the text of a row's label (`txtLabelPic`, the label of a row with a picture) ends, in stage pixels.
+fn label_end(cx: &Ctx, cell: InstanceId) -> Option<f32> {
+    let (_, id) = find_all(cx, cell, |n| n == "txtLabelPic").into_iter().next()?;
+    let rect = rect_of(cx, id)?;
+    let t = cx.player.get(id)?.text()?;
+    let local = (t.bounds.x1 - t.bounds.x0) / TWIPS_PER_PIXEL;
+    if local <= 0.0 || t.layout.text_width <= 0.0 {
+        return None;
+    }
+    let scale = rect[2] / local;
+    let text = (t.layout.text_width / TWIPS_PER_PIXEL + 4.0).min(local);
+    Some(rect[0] + text * scale)
 }
 
 fn union(a: Rect, b: Rect) -> Rect {

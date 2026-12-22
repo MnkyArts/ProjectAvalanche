@@ -23,7 +23,7 @@ pub const RIGHT_TRIGGER: usize = 13;
 pub const LEFT_STICK_CLICK: usize = 14;
 pub const RIGHT_STICK_CLICK: usize = 15;
 
-const MAP: [Option<Button>; BUTTONS] = [
+pub const SLOTS: [Option<Button>; BUTTONS] = [
     Some(Button::DpadLeft),
     Some(Button::DpadUp),
     Some(Button::DpadRight),
@@ -46,7 +46,7 @@ pub fn button_slot(b: Button) -> Option<usize> {
     match b {
         Button::Ras => Some(RIGHT_STICK_CLICK),
         Button::Disconnect => None,
-        b => MAP.iter().position(|m| *m == Some(b)),
+        b => SLOTS.iter().position(|m| *m == Some(b)),
     }
 }
 
@@ -231,7 +231,7 @@ fn post_changes(cur: &PadValues, last: &PadValues, device: u8, search: bool, out
         let (c, l) = (cur.buttons[s], last.buttons[s]);
         let down = c >= 0.5 && l < 0.5;
         let up = c <= 0.5 && l > 0.5;
-        let button = match (MAP[s], s) {
+        let button = match (SLOTS[s], s) {
             (Some(b), _) => Some(b),
             (None, RIGHT_STICK_CLICK) if search => Some(Button::Ras),
             _ => None,

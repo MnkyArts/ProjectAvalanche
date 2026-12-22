@@ -298,6 +298,7 @@ impl Heap {
             o.children(&mut children);
             stack.extend_from_slice(&children);
         }
+        let sweep = ssx_core::lag::part(|| "sweep");
         let mut freed = 0;
         for (i, s) in self.slots.iter_mut().enumerate() {
             match s {
@@ -310,6 +311,7 @@ impl Heap {
                 None => {}
             }
         }
+        drop(sweep);
         self.since_gc = 0;
         freed
     }

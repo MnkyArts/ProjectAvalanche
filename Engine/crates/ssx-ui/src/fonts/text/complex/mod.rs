@@ -161,6 +161,7 @@ pub fn paragraph(f: &Field<'_>, para: &Paragraph, char_base: u32, doc: &mut Doc)
                     entry: u32::MAX,
                     dx: pen + g.dx,
                     dy: g.dy,
+                    nudge: [0.0; 2],
                     missing,
                     faux_bold,
                     faux_italic,

@@ -1,4 +1,5 @@
 mod check;
+mod convert;
 pub(super) mod still;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -12,7 +13,7 @@ use ssx_assets::content::runtime::Generated;
 use ssx_content::ContentId;
 use ssx_content::runtime::OverrideFrom;
 use ssx_content::texture::Texture;
-use ssx_content::user::{FOLDER, FileKind, UserFolder, extensions};
+use ssx_content::user::{FOLDER, FileKind, UserFolder};
 use ssx_script::host::game::GameFrame;
 use ssx_script::host::game::files::{FilesOrders, FilesRoots, PickOrder, Picked};
 use ssx_ui::image::ImageData;
@@ -323,7 +324,7 @@ fn filter_name(kind: FileKind) -> &'static str {
     match kind {
         FileKind::Image => "Pictures (PNG, JPEG)",
         FileKind::Audio => "Sound (OGG, FLAC, WAV, MP3, M4A)",
-        FileKind::Movie => "Movies (WebM: AV1 and Vorbis)",
+        FileKind::Movie => "Videos (WebM; MP4, MOV, MKV and others converted with ffmpeg)",
     }
 }
 
@@ -336,7 +337,16 @@ fn start(
     order: PickOrder,
     window: Option<&RawHandleWrapper>,
 ) -> Result<Receiver<PickResult>, String> {
-    let mut dialog = rfd::FileDialog::new().add_filter(filter_name(order.kind), extensions(order.kind));
+    let mut dialog = rfd::FileDialog::new();
+    if let Some(also) = order.also {
+        // (the Enhanced Menus game update: one dialog for two kinds, both offered together first)
+        let both: Vec<&str> =
+            check::picked_extensions(order.kind).into_iter().chain(check::picked_extensions(also)).collect();
+        dialog = dialog
+            .add_filter(format!("{} and {}", order.kind.name(), also.name()), &both)
+            .add_filter(filter_name(also), &check::picked_extensions(also));
+    }
+    dialog = dialog.add_filter(filter_name(order.kind), &check::picked_extensions(order.kind));
     if !order.title.is_empty() {
         dialog = dialog.set_title(format!("{}: {}", order.package, order.title));
     } else {
@@ -363,7 +373,15 @@ fn start(
         .spawn(move || {
             let result = match dialog.pick_file() {
                 None => Err("the player chose no file".into()),
-                Some(path) => check::take(&root, &order.package, order.kind, &path),
+                Some(path) => {
+                    let ext =
+                        path.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
+                    let kind = match order.also {
+                        Some(also) if check::picked_extensions(also).contains(&ext.as_str()) => also,
+                        _ => order.kind,
+                    };
+                    check::take(&root, &order.package, kind, &path)
+                }
             };
             let _ = tx.send(result);
         })

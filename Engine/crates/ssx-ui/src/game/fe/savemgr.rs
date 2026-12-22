@@ -1,9 +1,14 @@
 use std::collections::VecDeque;
 
 use super::menus::saveload;
-use super::{FeEnv, FrontEnd};
+use super::{FeEnv, FrontEnd, screens};
 
 pub const POPUP_DISABLE_INPUT: u16 = 0x1C0;
+
+/// How long after a package's last write to the profile it is saved (s): one save for a change of every rider.
+const PACKAGE_SETTLE: f32 = 0.5;
+/// The least time between two saves of packages' writes (s).
+const PACKAGE_EVERY: f32 = 5.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Group {
@@ -18,6 +23,7 @@ pub enum SaveEnd {
     Results,
     Ghosts,
     LeadGhosts,
+    Package,
 }
 
 impl SaveEnd {
@@ -28,6 +34,7 @@ impl SaveEnd {
             SaveEnd::Results => "results",
             SaveEnd::Ghosts => "the ghosts group's save",
             SaveEnd::LeadGhosts => "the sign-in's new ghosts group",
+            SaveEnd::Package => "a package's change",
         }
     }
 }
@@ -124,6 +131,12 @@ enum Event {
     SignedIn(i32),
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+struct PackageSave {
+    settle: Option<f32>,
+    wait: f32,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct SaveManager {
     jobs: Vec<Job>,
@@ -139,6 +152,7 @@ pub struct SaveManager {
     listeners: Listeners,
     nav_idle: bool,
     events: Vec<Event>,
+    package: PackageSave,
 }
 
 impl SaveManager {
@@ -147,9 +161,29 @@ impl SaveManager {
             SaveEnd::Ghosts => Kind::Ghosts,
             SaveEnd::LeadGhosts => Kind::Task { of: None, group: Group::Ghosts },
             SaveEnd::SignIn => Kind::Profile { write: false },
-            SaveEnd::FeManager | SaveEnd::Results => Kind::Profile { write: true },
+            SaveEnd::FeManager | SaveEnd::Results | SaveEnd::Package => Kind::Profile { write: true },
         };
         self.push(kind, end);
+    }
+
+    /// A package wrote the profile: `package_update` saves it.
+    pub fn package_wrote(&mut self) {
+        self.package.settle = Some(PACKAGE_SETTLE);
+    }
+
+    // PORT(choice): the console has no packages. Their writes (credits, a rider's level) are saved a moment after the
+    // last one, as a change of the game's own is by its screen: kept in memory they were lost if the game was closed
+    // before a save of its own (a run's results, the equipment screen's, the settings'). It locks no input and tells no
+    // listener. `held` puts it off: a run, and the equipment screen, which holds an event's fee and saves at its end.
+    fn package_update(&mut self, dt: f32, held: bool) {
+        self.package.wait = (self.package.wait - dt).max(0.0);
+        let Some(left) = self.package.settle.as_mut() else { return };
+        *left = (*left - dt).max(0.0);
+        if *left > 0.0 || self.package.wait > 0.0 || held || self.busy() {
+            return;
+        }
+        self.package = PackageSave { settle: None, wait: PACKAGE_EVERY };
+        self.request(SaveEnd::Package);
     }
 
     fn push(&mut self, kind: Kind, end: SaveEnd) {
@@ -471,7 +505,9 @@ impl SaveFlow {
     }
 }
 
-pub fn update(fe: &mut FrontEnd, env: &mut FeEnv) {
+pub fn update(fe: &mut FrontEnd, env: &mut FeEnv, dt: f32) {
+    let held = fe.in_drop || matches!(fe.screen, screens::id::EQUIPMENT | screens::id::EQUIPMENT_INVENTORY);
+    fe.savemgr.package_update(dt, held);
     for e in fe.savemgr.step(env.nav_idle) {
         match e {
             Event::Icon(on) => fe.busy.set_saving(env, on),
@@ -516,6 +552,7 @@ fn ended(fe: &mut FrontEnd, env: &mut FeEnv, end: SaveEnd) {
         }
         SaveEnd::SignIn => super::flow::sign_in_save_ended(fe, env),
         SaveEnd::Results => fe.note("the results' save ended (0x8251B9A0)"),
+        SaveEnd::Package => fe.note("the save of a package's change ended"),
         SaveEnd::Ghosts => fe.note("the ghosts group's save ended (0x82556FB0)"),
         SaveEnd::LeadGhosts => saveload::lead_ghosts_saved(fe),
     }
@@ -568,6 +605,31 @@ mod tests {
             assert_eq!(seen, vec![(13, Event::Icon(false)), (15, Event::End(end))]);
             assert!(!m.busy());
         }
+    }
+
+    #[test]
+    fn a_packages_writes_are_saved_once_they_settle() {
+        let mut m = SaveManager::default();
+        let dt = 0.1;
+        for _ in 0..3 {
+            m.package_wrote();
+            m.package_update(dt, false);
+        }
+        assert!(!m.busy(), "still being written");
+        (0..10).for_each(|_| m.package_update(dt, true));
+        assert!(!m.busy(), "held during a run and on the equipment screen");
+        m.package_update(dt, false);
+        assert_eq!(m.jobs.iter().map(|j| j.end).collect::<Vec<_>>(), [SaveEnd::Package], "one save for them all");
+        let (asked, _) = until_asked(&mut m, 0);
+        assert_eq!(m.take_write(), Some(Group::Profile));
+        m.written(true);
+        assert!(run(&mut m, asked, 6).iter().any(|(_, e)| *e == Event::End(SaveEnd::Package)));
+        assert!(!m.busy());
+        m.package_wrote();
+        (0..40).for_each(|_| m.package_update(dt, false));
+        assert!(!m.busy(), "not again within a few seconds");
+        (0..20).for_each(|_| m.package_update(dt, false));
+        assert!(m.busy());
     }
 
     #[test]

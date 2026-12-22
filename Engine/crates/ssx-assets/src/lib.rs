@@ -54,7 +54,7 @@ pub use effects::{
     texture_slots, track_particles,
 };
 #[cfg(feature = "pipeline")]
-pub use landscape::{lod, subdiv, terrain, terrain_material, terrain_vertex};
+pub use landscape::{lod, seams, subdiv, terrain, terrain_material, terrain_vertex};
 #[cfg(feature = "pipeline")]
 pub use soundtrack::{
     music, music_script, musicbox, pathfinder, pathfinder_events, remix, remix_runtime, score, track_override,

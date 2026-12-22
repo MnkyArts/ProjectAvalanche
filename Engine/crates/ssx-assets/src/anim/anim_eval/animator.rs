@@ -2,8 +2,8 @@ use super::*;
 
 pub struct Animator {
     pub graph: Graph,
-    clips: Vec<RigClip>,
-    clip_index: HashMap<ssx_formats::ant::Guid, usize>,
+    /// (the clips, and each one's place by its id)
+    bound: std::sync::Arc<crate::rig_anim::LoadedClips>,
     pub bind: RigPose,
     pub rig: crate::anim_pose::PoseRig,
     root: Box<dyn Controller>,
@@ -47,14 +47,8 @@ impl Animator {
         bind: Vec<crate::character::Srt>,
         floats: &[String],
     ) -> anyhow::Result<Self> {
-        let (mut clips, mut clip_index, mut problems) = crate::rig_anim::load_clips_db(db, rig, &graph.clip_guids())?;
         let face = graph.clips_on(crate::rig_anim::FACE_POSER);
-        if !face.is_empty() {
-            let (face, index, failed) = crate::rig_anim::load_face_clips_db(db, rig, &face)?;
-            clip_index.extend(index.into_iter().map(|(g, i)| (g, i + clips.len())));
-            clips.extend(face);
-            problems.extend(failed);
-        }
+        let bound = crate::rig_anim::clips_with_faces(db, rig, &graph.clip_guids(), &face)?;
         let (_, all) = db
             .streams
             .iter()
@@ -71,17 +65,18 @@ impl Animator {
         let gs = GameState::new(&graph);
         let root = {
             let env =
-                Env { g: &graph, clips: &clips, clip_index: &clip_index, bind: &bind, rig: &pose_rig, physics: None };
+                Env { g: &graph, clips: &bound.0, clip_index: &bound.1, bind: &bind, rig: &pose_rig, physics: None };
             instantiate(&env, &gs, root_id)
         };
-        Ok(Self { graph, clips, clip_index, bind, rig: pose_rig, root, root_id, gs, problems, physics: None })
+        let problems = bound.2.clone();
+        Ok(Self { graph, bound, bind, rig: pose_rig, root, root_id, gs, problems, physics: None })
     }
 
     pub(super) fn env(&self) -> Env<'_> {
         Env {
             g: &self.graph,
-            clips: &self.clips,
-            clip_index: &self.clip_index,
+            clips: &self.bound.0,
+            clip_index: &self.bound.1,
             bind: &self.bind,
             rig: &self.rig,
             physics: self.physics.as_ref(),
@@ -91,8 +86,8 @@ impl Animator {
     pub fn exit(&mut self) {
         let env = Env {
             g: &self.graph,
-            clips: &self.clips,
-            clip_index: &self.clip_index,
+            clips: &self.bound.0,
+            clip_index: &self.bound.1,
             bind: &self.bind,
             rig: &self.rig,
             physics: self.physics.as_ref(),
@@ -110,11 +105,11 @@ impl Animator {
     }
 
     pub fn clip_count(&self) -> usize {
-        self.clips.len()
+        self.bound.0.len()
     }
 
     pub fn package_clips(&self) -> Vec<(&str, &str)> {
-        self.clips.iter().filter_map(|c| c.package().map(|m| (c.name.as_str(), m.source.as_str()))).collect()
+        self.bound.0.iter().filter_map(|c| c.package().map(|m| (c.name.as_str(), m.source.as_str()))).collect()
     }
 
     pub fn reset(&mut self) {
@@ -132,8 +127,8 @@ impl Animator {
     pub fn set_time(&mut self, t: f32) {
         let env = Env {
             g: &self.graph,
-            clips: &self.clips,
-            clip_index: &self.clip_index,
+            clips: &self.bound.0,
+            clip_index: &self.bound.1,
             bind: &self.bind,
             rig: &self.rig,
             physics: self.physics.as_ref(),
@@ -167,8 +162,8 @@ impl Animator {
     pub fn update(&mut self, dt: f32) {
         let env = Env {
             g: &self.graph,
-            clips: &self.clips,
-            clip_index: &self.clip_index,
+            clips: &self.bound.0,
+            clip_index: &self.bound.1,
             bind: &self.bind,
             rig: &self.rig,
             physics: self.physics.as_ref(),

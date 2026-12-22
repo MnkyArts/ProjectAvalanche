@@ -278,9 +278,21 @@ impl Launcher {
         )
         .words("sound audio sfx")
         .enabled(s.sfx);
+        let stereo = Row::new(
+            Key::StereoOutput,
+            "Stereo output",
+            "For a headset or sound program that shows Windows surround speakers it doesn't have",
+            Control::Switch(s.stereo),
+        )
+        .original(!s.stereo)
+        .words("sound audio surround 5.1 7.1 headphones speakers");
         Table::new(
             AUDIO_LEAD,
-            vec![Group::new("Music", vec![music, music_volume]), Group::new("Sound effects", vec![sfx, sfx_volume])],
+            vec![
+                Group::new("Music", vec![music, music_volume]),
+                Group::new("Sound effects", vec![sfx, sfx_volume]),
+                Group::new("Output", vec![stereo]),
+            ],
         )
     }
 }
@@ -537,6 +549,7 @@ impl Launcher {
             Key::MusicVolume => s.music_volume = volume(s.music_volume, input).unwrap_or(s.music_volume),
             Key::SoundEffects => s.sfx = switched(input).unwrap_or(s.sfx),
             Key::EffectsVolume => s.sfx_volume = volume(s.sfx_volume, input).unwrap_or(s.sfx_volume),
+            Key::StereoOutput => s.stereo = switched(input).unwrap_or(s.stereo),
             Key::ControlsShow => {
                 if let Input::Pick(i) = input {
                     self.redesign.controls_keyboard = *i == 1;

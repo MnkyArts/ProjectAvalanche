@@ -80,6 +80,7 @@ pub(super) fn may_write(fe: &FrontEnd, by: &str) -> Result<(), PackageError> {
 pub(super) fn wrote(fe: &mut FrontEnd, by: &str) {
     if fe.profile.package_record.add(by).is_ok() {
         fe.profile.package_wrote = true;
+        fe.savemgr.package_wrote();
     }
 }
 

@@ -73,7 +73,7 @@ impl OutputMix {
             sfx.script_song = self.music.as_ref().is_some_and(|m| m.script_song());
             sfx.mixer.set_music(self.music.is_some() || self.music_tail.is_some());
             let script = [&self.music, &self.music_tail].into_iter().flatten().any(|m| m.script_part());
-            sfx.mixer.set_script_music(script);
+            sfx.set_script_music(script);
             sfx.mixer.sources.music = self.music.take();
             sfx.mixer.sources.music_tail = self.music_tail.take();
             sfx.mixer.sources.music_rate = self.music_rate;

@@ -53,6 +53,7 @@ fn entries(root: &Path, package: &str, kind: &str) -> Vec<String> {
     let mut v: Vec<String> = std::fs::read_dir(root.join(package).join(kind))
         .map(|r| r.map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect())
         .unwrap_or_default();
+    v.retain(|n| n != ".titles.tsv"); // (the names the files had, kept beside them)
     v.sort();
     v
 }
@@ -115,4 +116,94 @@ fn hostile_picks_are_refused_and_leave_nothing() {
     for kind in ["image", "audio", "movie"] {
         assert_eq!(entries(&root.0, "p", kind), Vec::<String>::new(), "{kind}");
     }
+}
+
+/// The Enhanced Menus game update: an MP4 (H.264) picked as a movie is converted with ffmpeg to AV1 in WebM.
+/// (Skipped where ffmpeg isn't installed.)
+#[test]
+fn a_picked_mp4_is_converted_to_an_av1_webm() {
+    let Some(ffmpeg) = super::super::convert::find_ffmpeg() else {
+        ssx_core::eprintln!("no ffmpeg: skipped");
+        return;
+    };
+    let src = Dir::new("msrc");
+    let mp4 = src.0.join("My Clip.mp4");
+    let made = std::process::Command::new(ffmpeg)
+        .args([
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=size=320x180:rate=30:duration=2",
+        ])
+        .args(["-c:v", "libx264", "-pix_fmt", "yuv420p"])
+        .arg(&mp4)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    // (taking it needs the game's movie checker beside the program, which a test hasn't: the converted file itself)
+    let webm = super::super::convert::to_webm(&mp4).unwrap();
+    let bytes = std::fs::read(&webm).unwrap();
+    let _ = std::fs::remove_file(&webm);
+    assert!(bytes.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]), "not a WebM");
+    assert!(bytes.windows(5).any(|w| w == b"V_AV1"), "not AV1");
+    assert!(std::fs::exists(&mp4).unwrap(), "the picked file is kept");
+    // Taken as a pick is, where the game's movie checker is beside the program.
+    if ssx_movie::isolate::program().is_ok() {
+        let root = Dir::new("mroot");
+        assert_eq!(take(&root.0, "bg", FileKind::Movie, &mp4), Ok((FileKind::Movie, "my_clip".to_string())));
+        assert_eq!(entries(&root.0, "bg", "movie"), ["my_clip.webm"]);
+    }
+}
+
+/// The Enhanced Menus game update: no ffmpeg installed, the first conversion downloads one into the app folder (its
+/// SHA-256 checked) and converts with it. Ignored: it downloads about 120 MB. Run it with no ffmpeg to find: a scratch
+/// `PROJECT_AVALANCHE_HOME`, `LOCALAPPDATA` (winget's links) and a `PATH` without ffmpeg.
+#[test]
+#[ignore = "downloads ffmpeg (about 120 MB)"]
+fn ffmpeg_is_downloaded_when_none_is_found() {
+    use super::super::convert::{downloaded_ffmpeg, ffmpeg_or_download, to_webm};
+    let ffmpeg = ffmpeg_or_download().unwrap();
+    assert_eq!(ffmpeg, downloaded_ffmpeg(), "an ffmpeg was found: this test needs none installed");
+    let src = Dir::new("dsrc");
+    let mp4 = src.0.join("clip.mp4");
+    let made = std::process::Command::new(&ffmpeg)
+        .args([
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=size=320x180:rate=30:duration=2",
+        ])
+        .args(["-c:v", "mpeg4"])
+        .arg(&mp4)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let webm = to_webm(&mp4).unwrap();
+    let bytes = std::fs::read(&webm).unwrap();
+    let _ = std::fs::remove_file(&webm);
+    assert!(bytes.windows(5).any(|w| w == b"V_AV1"), "not AV1");
+    // (the second time: found, not downloaded again)
+    assert_eq!(ffmpeg_or_download().unwrap(), ffmpeg);
+}
+
+/// The Enhanced Menus game update: a picture wider than the game's 4096 (an ultrawide wallpaper) is scaled down to
+/// fit, its shape kept, rather than refused.
+#[test]
+fn an_oversized_picture_is_scaled_down_to_fit() {
+    let (src, root) = (Dir::new("wsrc"), Dir::new("wroot"));
+    let wide = src.file("Ultrawide.png", &png_rgba(5120, 1440));
+    assert_eq!(take(&root.0, "bg", FileKind::Image, &wide), Ok((FileKind::Image, "ultrawide".to_string())));
+    assert_eq!(entries(&root.0, "bg", "image"), ["ultrawide.png"]);
+    let (w, h) = image::image_dimensions(root.0.join("bg").join("image").join("ultrawide.png")).unwrap();
+    assert_eq!((w, h), (4096, 1152));
+    let fits = src.file("fits.png", &png_rgba(4096, 16));
+    assert_eq!(take(&root.0, "bg", FileKind::Image, &fits), Ok((FileKind::Image, "fits".to_string())));
 }

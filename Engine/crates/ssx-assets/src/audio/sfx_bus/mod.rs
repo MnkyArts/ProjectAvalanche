@@ -4,6 +4,7 @@ mod director;
 mod plugins;
 mod process;
 mod script_music;
+mod song_level;
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -436,6 +437,7 @@ pub struct Graph {
     profile: Option<std::collections::HashMap<String, (u64, u64)>>,
     rest: bool,
     songs: Option<Vec<Vec<f32>>>,
+    song_level: song_level::SongLevel,
 }
 
 type Meter = std::collections::BTreeMap<String, (f64, usize, usize)>;
@@ -478,6 +480,7 @@ impl Graph {
             profile: std::env::var("SSX_SFX_PROFILE").is_ok_and(|v| v == "1").then(Default::default),
             rest: !std::env::var("SSX_SFX_REST").is_ok_and(|v| matches!(v.as_str(), "off" | "0")),
             songs: None,
+            song_level: song_level::SongLevel::new(),
         };
         g.dac = g.accumulator(DAC, 1, 6);
         for m in &set.global.modules {

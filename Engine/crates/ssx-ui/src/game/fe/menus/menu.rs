@@ -31,8 +31,17 @@ pub struct MainMenu {
     pub index: i32,
     pub locked: bool,
     pub active: bool,
+    /// A port addition: the item last picked (its advance action), focused again when the menu comes back.
     pub last: Option<&'static str>,
+    /// A port addition: the main menu is the screen up (from its activation to its deactivation), for mods.
+    pub shown: bool,
+    /// A port addition: the screens open over the main menus (the options, the maps...), by provider, for mods.
+    pub covered_by: std::collections::BTreeSet<String>,
 }
+
+/// A port addition: the providers of screens shown over the hub or the main menu (which stay active under them).
+pub const COVERING: &[&str] =
+    &["avaoptions", "avamaps", "avacredits", "avakeyboard", "settings", "credits", "music", "activityfeed", "badges"];
 
 pub fn write_progress(fe: &FrontEnd, env: &mut FeEnv) {
     let cpro = fe.profile.attribs.get(&u32::from_be_bytes(*b"CPRO")).copied().unwrap_or(0);
@@ -64,6 +73,7 @@ pub fn activate(fe: &mut FrontEnd, env: &mut FeEnv) {
     write_progress(fe, env);
     build_list(fe, env);
     fe.menu.active = true;
+    fe.menu.shown = true;
     fe.publish.extend(["dp_debug_menu".into(), "dp_debug_menu_index".into(), "dp_sponsored_events_data".into()]);
     env.nav_events.push("backgroundcontainer_disable".into());
 }
@@ -224,11 +234,34 @@ pub fn action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str) {
 
 pub fn build(fe: &FrontEnd, cx: &mut Ctx, dp: &str) -> Option<Value> {
     match dp {
-        "dp_debug_menu" => Some(items_value(cx, &fe.menu.items)),
+        "dp_debug_menu" => {
+            fit_last_row(cx, &fe.menu.items);
+            Some(items_value(cx, &fe.menu.items))
+        }
         "dp_debug_menu_index" => Some(Value::Number(f64::from(fe.menu.index))),
         _ => Some(no_sponsored_events(cx)),
     }
 }
+
+// TODO(guess): a port choice — the main menu's panel (MainMenu.RepositionElements, views/mainmenu.gfx) is sized as
+// `(items - 1) * DEFAULT_HEIGHT + RIDERNET_HEIGHT`: the disc's last row is always the 60-high RiderNet cell. When a
+// package hides that item the last row is a full 80-high one, so `RIDERNET_HEIGHT` is set to `DEFAULT_HEIGHT` for the
+// panel to fit it (and back to 60 with the RiderNet cell); settle: none (the disc always has the RiderNet row).
+fn fit_last_row(cx: &mut Ctx, items: &[MenuItem]) {
+    let class = crate::game::port::view::global_path(cx, "components.MainMenuCell");
+    if class.is_nullish() {
+        return;
+    }
+    let last = if items.last().is_some_and(|it| it.rider_net) {
+        Value::Number(RIDERNET_ROW)
+    } else {
+        cx.get_member(&class, "DEFAULT_HEIGHT").unwrap_or(Value::Number(FULL_ROW))
+    };
+    let _ = cx.set_member(&class, "RIDERNET_HEIGHT", last);
+}
+
+const RIDERNET_ROW: f64 = 60.0;
+const FULL_ROW: f64 = 80.0;
 
 pub fn items_value(cx: &mut Ctx, items: &[MenuItem]) -> Value {
     let mut out = Vec::new();

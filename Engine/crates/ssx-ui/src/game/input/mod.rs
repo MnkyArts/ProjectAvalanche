@@ -81,6 +81,15 @@ impl InputProvider {
         self.queue.push((i, device));
     }
 
+    /// Takes `button`'s presses (and their releases) out of the queue; whether there was a press.
+    pub fn take_presses(&mut self, button: Button) -> bool {
+        let pressed = self.queue.iter().any(|(Input::Button { button: b, down }, _)| *b == button && *down);
+        if pressed {
+            self.queue.retain(|(Input::Button { button: b, .. }, _)| *b != button);
+        }
+        pressed
+    }
+
     pub fn last_press_device(&self) -> Option<u8> {
         self.queue.iter().rev().find(|(Input::Button { down, .. }, _)| *down).map(|(_, d)| *d)
     }

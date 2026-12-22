@@ -91,11 +91,24 @@ fn drop_starts_read(db: &Db, track: &str) -> Result<Vec<(DropStart, bool)>> {
         }
         let mut starts = start_instances(db, &drop_scene_instances(db, key)?)?;
         starts.extend(track_starts.iter().cloned());
+        if track.starts_with("test_") {
+            starts.truncate(1);
+        }
         let (mut slots, origin) = start_slots(key, starts)?;
         if let Some(p) = db.routed_starts.get(&key).filter(|_| origin) {
             slots = vec![*p];
         }
         out.push((DropStart { drop_key: key, slots, terrain_files }, origin));
+    }
+    // A port mod (the test peak): the developers' test tracks (`test_*`) put their start on one drop only, or on the
+    // track; a drop of one without a start uses another drop's.
+    if track.starts_with("test_")
+        && let Some(slots) = out.iter().find(|(_, origin)| !origin).map(|(s, _)| s.slots.clone())
+    {
+        for (start, origin) in out.iter_mut().filter(|(_, origin)| *origin) {
+            start.slots = slots.clone();
+            *origin = false;
+        }
     }
     Ok(out)
 }

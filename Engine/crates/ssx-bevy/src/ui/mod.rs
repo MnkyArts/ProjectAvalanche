@@ -515,17 +515,81 @@ pub(crate) fn build_frame(
 }
 
 fn build(s: &mut UiSceneState, size: UVec2, dt: f64, overlay: Option<OverlayInput>) -> Built {
+    let _lag = ssx_core::lag::part(|| "ui build");
     let t0 = std::time::Instant::now();
+    // (the Enhanced Menus mod's menu changes: only with it (`rider_showcase::enabled`), else the menus as upstream)
+    let showcase = ssx_core::rider_showcase::enabled();
+    // (the suit window's View More button: its clips back where the menus have them while the menus run)
+    if showcase {
+        ssx_ui::render::view_more_restore(&mut s.player);
+    }
     if s.playing {
         match s.vm.as_mut() {
-            Some(vm) => drop(vm.advance(&mut s.lib, &mut s.player, dt)),
+            Some(vm) => {
+                let _lag = ssx_core::lag::part(|| "vm advance");
+                let _ = vm.advance(&mut s.lib, &mut s.player, dt);
+            }
             None => drop(s.player.tick(&s.lib, dt)),
+        }
+    }
+    // (the shop button's icon: its picture in the library)
+    if showcase {
+        ssx_ui::render::ensure_shop_icon(&mut s.lib);
+    }
+    // (the equipment's icons rendered from their 3-D models, in the originals' places)
+    if ssx_core::icon_studio::enabled() {
+        let _lag = ssx_core::lag::part(|| "rendered icons");
+        s.lib.apply_rendered_icons();
+    }
+    // (the test peak: Y "Switch Event" beside Freeride on its drop screen)
+    if let Some(vm) = s.vm.as_mut() {
+        let show = ssx_assets::content::data::dev_peak::drop_screen();
+        let mut cx = vm.ctx(&mut s.lib, &mut s.player);
+        ssx_ui::render::test_peak_callout(&mut cx, show);
+        if showcase {
+            // (the suit window's gear list five wide: View More in a column of its own)
+            ssx_ui::render::wide_gear_grid(&mut cx);
+            // (the options' highlight let go while the shop button has it)
+            ssx_ui::render::shop_menu_sync(&mut cx);
+        }
+    }
+    // (the 3D Rider Select mod: the rider list laid out in a row across the window, each card known by the rider the
+    // list's menu has put in it)
+    if showcase && let Some(vm) = s.vm.as_mut() {
+        let mut cx = vm.ctx(&mut s.lib, &mut s.player);
+        ssx_ui::render::read_rider_menu(&mut cx);
+        // (logged as it changes)
+        static SEEN: std::sync::Mutex<(usize, usize)> = std::sync::Mutex::new((0, 0));
+        let counts = ssx_ui::render::rider_menu_counts();
+        if let Ok(mut seen) = SEEN.lock()
+            && *seen != counts
+        {
+            *seen = counts;
+            info!("rider list: the menu has {} cards for {} riders", counts.0, counts.1);
+        }
+    }
+    if showcase {
+        ssx_ui::render::relayout_rider_list(&s.lib, &mut s.player, (size.x, size.y), s.scale_mode);
+        ssx_ui::render::relayout_view_more(&s.lib, &mut s.player);
+        ssx_ui::render::relayout_stat_numbers(&mut s.lib, &mut s.player);
+        if let Some(note) = ssx_ui::render::take_view_more_note() {
+            info!("{note}");
+        }
+        if let Some(note) = ssx_ui::render::take_gear_debug_note() {
+            info!("{note}");
+        }
+        if let Some(note) = ssx_ui::render::take_gear_options_note() {
+            info!("{note}");
+        }
+        if let Some(note) = ssx_ui::render::take_event_tab_note() {
+            info!("{note}");
         }
     }
     if s.window_hidden {
         s.last_cpu = t0.elapsed();
         return Built { frame: None, overlay_cpu: None };
     }
+    let lag_list = ssx_core::lag::part(|| "list");
     let mut list = if s.hidden {
         RenderList { viewport: (size.x, size.y), ..Default::default() }
     } else {
@@ -564,6 +628,8 @@ fn build(s: &mut UiSceneState, size: UVec2, dt: f64, overlay: Option<OverlayInpu
     if s.glyph_atlas.as_ref().is_none_or(|a| a.generation != atlas.generation) {
         s.glyph_atlas = Some(Arc::new(atlas.clone()));
     }
+    drop(lag_list);
+    let _lag = ssx_core::lag::part(|| "flatten");
     let mut frame = flatten(&s.lib, &list, s.glyph_atlas.clone(), &extra);
     frame.clear = s.clear.or(hidden_beside.then_some([0.0; 3]));
     frame.stack = s.stack;
@@ -584,6 +650,7 @@ fn finish_frame(
     if !scene.0.pending() {
         return;
     }
+    let _lag = ssx_core::lag::part(|| "wait ui build");
     scene.0.settle();
     let Some(built) = scene.0.take_done() else { return };
     if let (Some(mut o), Some(cpu)) = (overlay, built.overlay_cpu) {

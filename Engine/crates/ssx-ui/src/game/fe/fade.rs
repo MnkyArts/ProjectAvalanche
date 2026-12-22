@@ -3,6 +3,10 @@ use super::FrontEnd;
 pub const LEVEL_START_IN_S: f32 = 1.0;
 pub const LOOP_IN_S: f32 = 1.5;
 pub const LOOP_IN_DELAY_S: f32 = 0.5;
+/// PORT(choice): the fade in from the black held between a pre-launch movie and the loading screen.
+pub const LAUNCH_COVER_IN_S: f32 = 0.2;
+/// (after the loading screen has been drawn: the equipment screen lingers a frame or two after the change)
+pub const LAUNCH_COVER_DELAY_S: f32 = 0.15;
 
 pub const FADE_OUT: i32 = 2;
 pub const FADE_IN: i32 = 3;
@@ -15,11 +19,13 @@ pub struct Fader {
     pub alpha: f32,
     pub grey: f32,
     pub direction: i32,
+    /// PORT(choice): a fade of the port's own to black (the game's are to white), till it has faded back in.
+    pub dark: bool,
 }
 
 impl Default for Fader {
     fn default() -> Self {
-        Fader { delay: 0.0, duration: 0.0, remaining: 0.0, alpha: 0.0, grey: 1.0, direction: 2 }
+        Fader { delay: 0.0, duration: 0.0, remaining: 0.0, alpha: 0.0, grey: 1.0, direction: 2, dark: false }
     }
 }
 
@@ -54,6 +60,7 @@ impl Fader {
                 self.grey = 1.0;
                 self.alpha = 0.0;
                 self.direction = 2;
+                self.dark = false;
             }
         } else {
             self.remaining = (self.remaining - dt).max(0.0);
@@ -68,7 +75,7 @@ impl Fader {
     }
 
     pub fn presentation(&self) -> [f32; 2] {
-        [self.alpha, self.grey]
+        [self.alpha, if self.dark { 0.0 } else { self.grey }]
     }
 }
 

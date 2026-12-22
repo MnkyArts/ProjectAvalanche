@@ -27,10 +27,10 @@
       "children": [
         {"instance": "mcCell", "alpha": 0, "rect": {"width": 736, "height": 34, "color": "#000000"}},
         {"instance": "mcHighlight", "symbol": "Highlight", "y": -1.75},
-        {"instance": "mcPicture", "x": 7, "y": 2, "alpha": 0, "rect": {"width": 30, "height": 30, "color": "#000000"}},
+        {"instance": "mcPicture", "x": 10, "y": 2, "alpha": 0, "rect": {"width": 54, "height": 30, "color": "#000000"}},
         {"instance": "mcSwatch", "x": 396, "y": 6, "alpha": 0, "rect": {"width": 36, "height": 22, "color": "#000000"}},
-        {"instance": "txtLabelPic", "x": 40, "y": 7, "text": {"font": "DIN Engschrift Std", "size": 20,
-          "color": "#c3fdf9", "width": 346, "height": 30}},
+        {"instance": "txtLabelPic", "x": 10, "y": 7, "text": {"font": "DIN Engschrift Std", "size": 20,
+          "color": "#c3fdf9", "width": 310, "height": 30}},
         {"instance": "txtHeader", "x": 10, "y": 7, "text": {"font": "DIN Engschrift Std", "size": 20,
           "color": "#1b8299", "width": 716, "height": 30}},
         {"instance": "txtLabel", "x": 10, "y": 7, "text": {"font": "DIN Engschrift Std", "size": 20,

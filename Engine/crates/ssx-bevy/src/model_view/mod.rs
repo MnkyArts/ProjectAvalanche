@@ -2,7 +2,7 @@ mod caps;
 mod dress;
 pub(crate) mod gpu;
 mod light;
-mod load;
+pub(crate) mod load;
 pub mod preview;
 mod recipes;
 mod render;

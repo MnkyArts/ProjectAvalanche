@@ -238,6 +238,7 @@ pub(super) fn init(
                 (5, sampler(SamplerBindingType::Filtering)),
                 (6, texture_2d(float)),
                 (7, texture_3d(float)),
+                (8, texture_2d(float)),
             ),
         ),
     );
@@ -481,7 +482,13 @@ pub(super) fn init(
             dst_factor: BlendFactor::OneMinusSrcAlpha,
             operation: BlendOperation::Add,
         },
-        alpha: BlendComponent::OVER,
+        // PORT(choice): the LDR alpha is how much of the player's own background shows (fs_tonemap); a wave covers
+        // it as a cloud does.
+        alpha: BlendComponent {
+            src_factor: BlendFactor::Zero,
+            dst_factor: BlendFactor::OneMinusSrcAlpha,
+            operation: BlendOperation::Add,
+        },
     };
     let wave = wave_pipeline("ssx_globe_waves", LDR_FORMAT, wave_blend);
     let depth_filter = full(

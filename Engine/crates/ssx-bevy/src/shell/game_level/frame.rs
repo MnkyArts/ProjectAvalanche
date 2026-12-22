@@ -88,6 +88,11 @@ pub fn level_frame(
     } else {
         exchange_stats(ui, &mut ride.session.stats);
     }
+    if !l.live {
+        let sw = ssx_assets::career::switches::session().switches;
+        ride.state.gear_kept_now = Some(sw.gear_kept());
+        ride.session.apply_live_rewind_switches(&sw);
+    }
     sync_named_flags(l, &mut ride, ui);
     for id in [ssx_ui::game::values::id::READY, ssx_ui::game::values::id::RACE_STARTED] {
         ride.session.set_ui_flag(id, ui.values.bool(id));

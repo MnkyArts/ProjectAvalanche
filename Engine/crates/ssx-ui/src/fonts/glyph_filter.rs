@@ -4,7 +4,7 @@ use ssx_formats::gfx::text::Font;
 
 use crate::display::TextFilter;
 use crate::faux::{Faux, faux_records};
-use crate::glyph::{MAX_SLOT_HEIGHT, Rasterized, SIZE_CLASSES, SLOT_PADDING, Slot, outline_cells, paths, table_bounds};
+use crate::glyph::{Rasterized, SIZE_CLASSES, SLOT_PADDING, Slot, max_slot_height, outline_cells, paths, table_bounds};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct GlyphFilter {
@@ -88,7 +88,7 @@ impl TextFieldParam {
 pub fn shadow_size(screen: f32) -> u16 {
     let n = screen.max(0.0).floor() as u32;
     let class = if n < 256 { SIZE_CLASSES[SIZE_CLASSES.iter().position(|&c| c >= n).unwrap_or(26)] } else { 255 };
-    let s = (class as f32).min((MAX_SLOT_HEIGHT - 2 * SLOT_PADDING) as f32);
+    let s = (class as f32).min((max_slot_height() - 2 * SLOT_PADDING) as f32);
     (s * 16.0).floor() as u16
 }
 
@@ -199,7 +199,7 @@ pub fn rasterize_filtered(
         None => plain,
     };
     let (y0, y1) = if b[1] < b[3] { (b[1], b[3]) } else { (0.0, 0.0) };
-    let max_h = (MAX_SLOT_HEIGHT - 2 * SLOT_PADDING) as f32;
+    let max_h = (max_slot_height() - 2 * SLOT_PADDING) as f32;
     let tall = y1.mul_add(k, by) - y0.mul_add(k, -by);
     let mut scale = 1.0;
     if tall >= max_h {
@@ -292,14 +292,16 @@ mod tests {
     }
 
     #[test]
-    fn the_shadow_size_is_the_class_of_the_height_at_most_44() {
+    fn the_shadow_size_is_the_class_of_the_height_at_most_the_slot() {
         let px = |h: f32| f32::from(shadow_size(h)) / 16.0;
+        // (at most the slot less its padding: the game's 44 (188 with the Enhanced Menus mod's 192 slot))
+        let most = (max_slot_height() - 2 * SLOT_PADDING) as f32;
         assert_eq!(px(20.9), 22.0);
         assert_eq!(px(26.0), 26.0);
         assert_eq!(px(36.5), 36.0);
         assert_eq!(px(40.5), 40.0);
-        assert_eq!(px(41.0), 44.0);
-        assert_eq!(px(300.0), 44.0);
+        assert_eq!(px(41.0), 45.0f32.min(most));
+        assert_eq!(px(300.0), most);
     }
 
     #[test]
@@ -343,7 +345,8 @@ mod tests {
         assert_eq!((g1.x0, g1.y0), (g0.x0 - 3, g0.y0 - 3));
         let mass = |g: &crate::glyph::GlyphRaster| g.alpha.iter().map(|&v| u64::from(v)).sum::<u64>() as f64;
         assert!((mass(&g1) / mass(&g0) - 1.0).abs() < 0.02, "{} {}", mass(&g0), mass(&g1));
-        let (_, s2) = raster(rasterize_filtered(&f, 0, 64 * 16, &blur, 0.05, 64.0, &mut rows));
+        // (taller than the slot holds: 300 px against the slot's 48 (192 with the Enhanced Menus mod on))
+        let (_, s2) = raster(rasterize_filtered(&f, 0, 300 * 16, &blur, 0.05, 300.0, &mut rows));
         assert!(s2 > 1.0, "{s2}");
     }
 }

@@ -28,6 +28,7 @@ ssx-files = { workspace = true, features = ["formats"] }
 ssx-movie.workspace = true
 ssx-discord.workspace = true
 ssx-formats.workspace = true
+sha2.workspace = true
 ssx-lua.workspace = true
 bevy = { workspace = true, features = ["default"] }
 winit.workspace = true
@@ -40,6 +41,8 @@ ssx-ui.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 wgpu = { version = "30.0.1", default-features = false }
+# (the icon and portrait studios: reading and writing their pictures)
+image = { workspace = true, features = ["png", "jpeg", "webp", "bmp", "tga", "tiff"] }
 naga.workspace = true
 wgpu-naga-bridge = "30.0.1"
 wesl.workspace = true

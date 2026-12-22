@@ -8,7 +8,12 @@ pub use super::glyph_cache::{AtlasRect, CachedGlyph, GlyphAtlas, GlyphCache, Ras
 use crate::geom::Mat2d;
 
 pub const TEXTURE_SIZE: u32 = 1024;
-pub const MAX_SLOT_HEIGHT: u32 = 48;
+// PORT(choice) (the Custom Event Menus mod): with the Enhanced Menus mod on, glyphs up to 192 pixels tall are drawn
+// smoothed from the cache (the game's 48 left big menu text at high resolutions to the unsmoothed outlines: jagged);
+// without it the game's 48. (The switch is set at startup, before any glyph is cached.)
+pub fn max_slot_height() -> u32 {
+    if ssx_core::rider_showcase::enabled() { 192 } else { 48 }
+}
 pub const SLOT_PADDING: u32 = 2;
 pub const MAX_RASTER_SCALE: f32 = 1.0;
 pub const SIZE_CLASSES: [u32; 27] =
@@ -26,7 +31,7 @@ pub fn snapped_size(screen: f32) -> u16 {
     let m = n + n.div_ceil(4);
     let mut s =
         if m < 256 { SIZE_CLASSES[SIZE_CLASSES.iter().position(|&c| c >= m).unwrap_or(26)] } else { 255 } as f32;
-    let max_h = (MAX_SLOT_HEIGHT - 2 * SLOT_PADDING) as f32;
+    let max_h = (max_slot_height() - 2 * SLOT_PADDING) as f32;
     if s <= MAX_RASTER_SCALE * max_h && max_h < s {
         s = max_h;
     }
@@ -460,7 +465,7 @@ pub fn rasterize_glyph(font: &Font, index: usize, size: u16, faux: Faux) -> Rast
     };
     let (lo, hi) = (((f64::from(b[1]) * s) as f32).floor(), ((f64::from(b[3]) * s) as f32).ceil());
     let h = if hi <= lo { 0.0 } else { hi - lo };
-    if h as u32 + 2 * SLOT_PADDING >= MAX_SLOT_HEIGHT {
+    if h as u32 + 2 * SLOT_PADDING >= max_slot_height() {
         return Rasterized::TooTall;
     }
     let ras = outline_cells(&paths, s);
@@ -501,7 +506,7 @@ pub(crate) struct Slot {
 impl Slot {
     pub(crate) fn new(ras: &Rasterizer, pad: (i32, i32)) -> Slot {
         let w = (ras.max.0 - ras.min.0 + 1 + 2 * pad.0) as u32;
-        let h = ((ras.max.1 - ras.min.1 + 1 + 2 * pad.1) as u32).min(MAX_SLOT_HEIGHT);
+        let h = ((ras.max.1 - ras.min.1 + 1 + 2 * pad.1) as u32).min(max_slot_height());
         let mut texels = vec![0u8; (w * h) as usize];
         for row in 0..=(ras.max.1 - ras.min.1) {
             if h as i32 <= row + pad.1 {
@@ -584,8 +589,10 @@ mod tests {
     #[test]
     fn a_glyph_too_tall_for_a_slot_is_a_vector_glyph() {
         let f = box_font(512, 1024);
-        assert!(matches!(rasterize_glyph(&f, 0, 43 * 16, Faux::default()), Rasterized::Raster(_)));
-        assert_eq!(rasterize_glyph(&f, 0, 44 * 16, Faux::default()), Rasterized::TooTall);
+        // (the slot is `max_slot_height()` tall, its padding included: the game's 48 (192 with Enhanced Menus on))
+        let last = (max_slot_height() - 2 * SLOT_PADDING - 1) as u16;
+        assert!(matches!(rasterize_glyph(&f, 0, last * 16, Faux::default()), Rasterized::Raster(_)));
+        assert_eq!(rasterize_glyph(&f, 0, (last + 1) * 16, Faux::default()), Rasterized::TooTall);
         let empty = Font { glyphs: vec![Shape::default()], ..box_font(1, 1) };
         assert_eq!(rasterize_glyph(&empty, 0, 26 * 16, Faux::default()), Rasterized::Empty);
     }

@@ -195,7 +195,7 @@ impl MaterialFiles {
                     && let Some(fx) = Some(m.effect.as_str()).filter(|e| !e.is_empty())
                     && let Ok(b) = crate::render::fx_states::param_default(fx, "hologlitchMaxBloomDiffuse")
                 {
-                    p.holo_bloom = Vec4::new(b[0], b[1], b[2], 0.0);
+                    p.holo_bloom = Vec4::new(b[0], b[1], b[2], p.holo_bloom.w);
                 }
                 if c == CharacterShading::Board {
                     p.board = Vec4::new(
@@ -482,6 +482,7 @@ impl MaterialSpec {
                 hook: drawn,
                 hook_wanted: self.hook.map(|h| (h, self.hook_key.clone())),
                 hook_epoch: drawn.map_or(0, crate::render::hooks::runtime::epoch),
+                ldr_tonemap: crate::render::objects::material::LDR_TONEMAP_BUFFER,
             },
         }
     }

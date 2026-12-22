@@ -29,6 +29,7 @@ pub enum Key {
     MusicVolume,
     SoundEffects,
     EffectsVolume,
+    StereoOutput,
     ControlsShow,
     Binding(u8, u8),
     Pads,

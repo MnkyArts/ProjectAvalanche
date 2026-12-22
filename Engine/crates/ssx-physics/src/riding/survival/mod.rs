@@ -349,7 +349,7 @@ pub struct RunFlags {
     pub started: bool,
     pub finished: bool,
     pub nis: bool,
-    pub gear_never_wears: bool,
+    pub kept: ssx_assets::career::switches::GearKept,
 }
 
 impl RunFlags {

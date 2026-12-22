@@ -83,6 +83,15 @@ pub fn engages(name: &str) -> bool {
     bindable_at(name, 2).is_some() && !MENU_INPUTS.contains(&name) && name != WAY_OUT
 }
 
+// PORT(choice): a stick's click opens a package's menu as a key of its own does, on its press or its release (a package
+// that tells one click from both at once has to wait for the release), since a pad has no button the menus leave free.
+// It stays one of `MENU_INPUTS`: the game's menus still get it. The console has no packages.
+pub const STICK_CLICKS: &[&str] = &["pad_ls", "pad_rs"];
+
+pub fn answers(name: &str, down: bool) -> bool {
+    STICK_CLICKS.contains(&name) || (down && engages(name))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,6 +123,8 @@ mod tests {
             assert_eq!(level_of(k), Some(2), "{k}");
         }
         assert!(!MENU_INPUTS.contains(&WAY_OUT) && !engages(WAY_OUT));
+        assert!(STICK_CLICKS.iter().all(|k| MENU_INPUTS.contains(k) && answers(k, true) && answers(k, false)));
+        assert!(answers("f5", true) && !answers("f5", false) && !answers("pad_a", true) && !answers(WAY_OUT, true));
         let engaging: Vec<&str> = BINDABLE_2.iter().copied().filter(|k| engages(k)).collect();
         let mut want: Vec<&str> = BINDABLE.to_vec();
         want.extend(["del", "g", "h", "i", "j", "k", "l", "n", "r", "t", "f1"]);

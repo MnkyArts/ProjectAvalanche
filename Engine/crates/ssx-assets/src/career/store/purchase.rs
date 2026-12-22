@@ -81,6 +81,19 @@ impl Profile {
         Ok(e.cost)
     }
 
+    /// The Custom Event Menus mod's shop: an item of a chosen design (`Store::design`) bought: paid for and kept.
+    pub fn buy_design(&mut self, item: &StoreItem) -> Result<u32, PurchaseError> {
+        self.pay(item.cost)?;
+        let mut row = GeneratedItem::from_offer(item);
+        let equip_id = self.next_equip_id();
+        row.equip_id = equip_id;
+        self.generated.insert(equip_id, row);
+        if item.kind == KIND_GEAR && item.slot >= 0 {
+            self.add_gear_type(item.slot);
+        }
+        Ok(equip_id)
+    }
+
     pub fn add_gear_type(&mut self, slot: i64) {
         let f = self.attribs.entry(ATTRIB_FLAGS).or_insert(0);
         *f |= gear_type_bit(slot);

@@ -5,17 +5,22 @@ use ssx_formats::attrib::fnv1;
 
 use crate::game::loc::Localization;
 
+pub mod board_designs;
 mod drop_info;
 mod equip;
+pub mod event_loadouts;
+pub mod favorites;
 mod generated;
 mod lists;
 mod order;
 mod score;
+mod shop;
 
 pub use drop_info::*;
 pub use equip::*;
 pub use generated::*;
-pub use lists::level_purchase_description;
+pub use lists::{is_mystery, level_purchase_description};
+pub use shop::*;
 
 pub const KINDS: usize = 5;
 pub const RIDER: i64 = 5;
@@ -75,7 +80,37 @@ pub struct UiItem {
     pub src: u8,
     pub flags: u32,
     pub stats: [(i64, i64); 3],
+    /// A port addition: each stat's number as it counts (a mod's its share of the stat's most, as the game commits
+    /// it: `ssx_physics::gear::committed_value`); none, the stats' own.
+    pub shown: Option<[i64; 3]>,
+    /// Its perk (the stat its perk text names).
     pub perk: Option<i64>,
+}
+
+/// A port addition: shorter names for some of the gear's and mods' stats (as the game's English has them, any case:
+/// the new name in the same case).
+const STAT_RENAMES: [(&str, &str); 9] = [
+    ("air speed", "Speed"),
+    ("health recovery", "Recovery"),
+    ("cold protection", "Insulation"),
+    ("solar efficiency", "Efficiency"),
+    ("tank size", "Capacity"),
+    ("oxygen quality", "Quality"),
+    ("beam width", "Diameter"),
+    ("beam distance", "Distance"),
+    ("battery life", "Battery"),
+];
+
+/// A stat's name (`TXT_EQUIPSCREEN_STAT<stat>_LONG`), some renamed (`STAT_RENAMES`).
+pub fn stat_name(loc: &mut Localization, stat: i64) -> String {
+    let text = loc.text(&format!("TXT_EQUIPSCREEN_STAT{stat}_LONG"));
+    // (the mods' menus only: the game's own names otherwise)
+    if !ssx_core::rider_showcase::enabled() {
+        return text;
+    }
+    let plain = text.trim();
+    let Some(&(_, new)) = STAT_RENAMES.iter().find(|(old, _)| plain.eq_ignore_ascii_case(old)) else { return text };
+    if plain.chars().any(char::is_lowercase) { new.to_string() } else { new.to_uppercase() }
 }
 
 impl UiItem {
@@ -104,6 +139,8 @@ pub struct Inventory {
     pub level_limit: i64,
     pub last_drop: u32,
     pub recommend_first: bool,
+    /// The kind of event (its mode) the loadout is for (a port addition: each kind of event keeps its own loadout).
+    pub event_type: Option<String>,
     pub gear_by_perk: bool,
     pub new_items: [Vec<(u32, u8)>; KINDS + 1],
     pub owned_list: Vec<UiItem>,
@@ -116,6 +153,38 @@ pub struct Inventory {
     pub bio: RiderBio,
     pub boosts: Vec<crate::game::values::BoostEntry>,
     pub boosts_marked: bool,
+    /// The Custom Event Menus mod: the shop's list's items as records (the item at `SHOP_KEY + i`), so one hovered
+    /// can be worn on the 3D rider meanwhile, as an owned one is.
+    pub shop_records: Vec<Record>,
+}
+
+/// A description by its key: found by an index of the list kept from the last time (a list of hundreds of items goes
+/// through the thousands of descriptions several times for each).
+pub(crate) fn described(
+    list: &[ssx_assets::career::data::Description],
+    key: u32,
+) -> Option<&ssx_assets::career::data::Description> {
+    type Index = (usize, usize, std::collections::HashMap<u32, usize>);
+    thread_local! {
+        static KEPT: std::cell::RefCell<Vec<Index>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+    let at = KEPT.with_borrow_mut(|kept| {
+        let id = (list.as_ptr() as usize, list.len());
+        let i = kept.iter().position(|k| (k.0, k.1) == id).unwrap_or_else(|| {
+            if kept.len() >= 4 {
+                kept.remove(0);
+            }
+            let mut index = std::collections::HashMap::with_capacity(list.len());
+            for (i, d) in list.iter().enumerate() {
+                index.entry(d.key).or_insert(i);
+            }
+            kept.push((id.0, id.1, index));
+            kept.len() - 1
+        });
+        kept[i].2.get(&key).copied()
+    });
+    // (another list where that one was: looked through)
+    at.and_then(|i| list.get(i)).filter(|d| d.key == key).or_else(|| list.iter().find(|d| d.key == key))
 }
 
 impl Inventory {
@@ -146,6 +215,7 @@ impl Inventory {
             level_limit: -1,
             last_drop: 0,
             recommend_first: true,
+            event_type: None,
             gear_by_perk: false,
             new_items: Default::default(),
             owned_list: Vec::new(),
@@ -158,6 +228,7 @@ impl Inventory {
             bio: RiderBio::default(),
             boosts: Vec::new(),
             boosts_marked: false,
+            shop_records: Vec::new(),
         }
     }
 
@@ -178,6 +249,8 @@ impl Inventory {
     pub fn store_context(&self, db: &CareerDb, profile: &Profile, drop: Option<&DropInfo>) -> StoreContext {
         StoreContext {
             rider: self.rider,
+            // A mod's levels past the game's (`setMaxLevel`) stock the shops at the rider's own level: the game's
+            // highest gear designs, with stats that keep scaling (`store::generate::level_row`).
             level: Self::rider_level(db, profile, self.rider).0,
             gear_types: profile.gear_types(),
             equipped_gear: self.worn_gear,
@@ -186,6 +259,8 @@ impl Inventory {
             blocked: drop.map_or([false; KINDS], DropInfo::forced_kinds),
             geotags_online: false,
             rarity_floor: ssx_assets::career::switches::current().store_rarity_floor,
+            // (the mods' menus only (-1: no event's stats favoured, the game's stock))
+            event_type: if ssx_core::rider_showcase::enabled() { drop.map_or(-1, |d| d.event_type) } else { -1 },
         }
     }
 

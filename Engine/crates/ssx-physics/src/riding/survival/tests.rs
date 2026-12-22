@@ -1,12 +1,13 @@
 use super::*;
 use crate::death::{DeathState, Vitals};
 use crate::testutil::{survival, tuning};
+use ssx_assets::career::switches::{GearKept, RuleSwitches};
 
 fn props() -> ResolvedCharacterProperties {
     ResolvedCharacterProperties::resolve(&tuning().cp_max).expect("test properties")
 }
 
-const RUN: RunFlags = RunFlags { started: true, finished: false, nis: false, gear_never_wears: false };
+const RUN: RunFlags = RunFlags { started: true, finished: false, nis: false, kept: GearKept::NONE };
 
 #[test]
 fn impact_damage_is_quantised_and_capped() {
@@ -131,7 +132,7 @@ fn batteries_spring_and_loadout() {
 #[test]
 fn gear_that_never_wears_keeps_its_values() {
     let (t, r, d) = (survival(), props(), DropSurvival::default());
-    let never = RunFlags { gear_never_wears: true, ..RUN };
+    let never = RunFlags { kept: RuleSwitches { gear_never_wears: true, ..RuleSwitches::OFF }.gear_kept(), ..RUN };
     let mut s = SurvivalState::default();
     s.init_outputs(&t, &r);
     s.ticks_since_impact_damage = 8.0;
@@ -152,4 +153,73 @@ fn gear_that_never_wears_keeps_its_values() {
     o.oxygen_pad.use_oxygen = true;
     o.update_oxygen(&t, &r, &d, never, 30.0, false, 0.0, 2.0);
     assert!(o.oxygen > before && o.oxygen_tank == 1.0 && o.oxygen_use_requested);
+}
+
+fn worn(kept: GearKept) -> [f32; 6] {
+    let (t, r, d) = (survival(), props(), DropSurvival::default());
+    let f = RunFlags { kept, ..RUN };
+    let mut s = SurvivalState { low_oxygen: true, shade: 0.0, ..Default::default() };
+    s.init_outputs(&t, &r);
+    s.oxygen_pad.use_oxygen = true;
+    s.ticks_since_impact_damage = 8.0;
+    let hit = ImpactInputs { this_frame: true, speed: 2.0, ..ImpactInputs::default() };
+    s.update_health(&t, &r, &d, f, hit, 2.0);
+    s.ice_axe_wear(&t, &r, f, 1.0, 2.0);
+    s.update_temperature(&t, &r, &d, f, 0.0, 2.0);
+    s.update_oxygen(&t, &r, &d, f, 30.0, false, 0.0, 2.0);
+    s.update_batteries(&t, &r, f, 2.0);
+    [s.ice_axe_effectiveness, s.armour, s.temperature, s.oxygen_tank, s.head_lamp_battery, s.pulse_goggles_battery]
+}
+
+#[test]
+fn each_piece_of_gear_kept_leaves_the_others_to_wear() {
+    assert!(worn(GearKept::NONE).iter().all(|&v| v < 1.0), "all worn: {:?}", worn(GearKept::NONE));
+    let ones = [
+        GearKept { ice_axe: true, ..GearKept::NONE },
+        GearKept { armour: true, ..GearKept::NONE },
+        GearKept { solar: true, ..GearKept::NONE },
+        GearKept { oxygen: true, ..GearKept::NONE },
+        GearKept { head_lamp: true, ..GearKept::NONE },
+        GearKept { pulse_goggles: true, ..GearKept::NONE },
+    ];
+    for (i, kept) in ones.into_iter().enumerate() {
+        for (j, v) in worn(kept).into_iter().enumerate() {
+            assert_eq!(v == 1.0, i == j, "{kept:?}: {j} at {v}");
+        }
+    }
+}
+
+#[test]
+fn gear_switched_on_after_it_ran_out_is_full_again() {
+    let mut r = props();
+    let empty = SurvivalState {
+        armour: 0.0,
+        ice_axe_effectiveness: 0.0,
+        oxygen_tank: 0.0,
+        head_lamp_battery: 0.0,
+        pulse_goggles_battery: 0.0,
+        temperature: 0.2,
+        total_temperature_loss: 0.8,
+        ..Default::default()
+    };
+    let all = GearKept {
+        wingsuit: true,
+        ice_axe: true,
+        armour: true,
+        solar: true,
+        oxygen: true,
+        head_lamp: true,
+        pulse_goggles: true,
+    };
+    let mut s = empty;
+    s.refill(&GearKept::NONE, &r);
+    assert_eq!(s, empty);
+    s.refill(&all, &r);
+    let h = s.hud();
+    assert_eq!((h.armour, h.ice_axe_effectiveness, h.oxygen_tank), (1.0, 1.0, 1.0));
+    assert_eq!((h.head_lamp_battery, h.pulse_goggles_battery, h.temperature), (1.0, 1.0, 1.0));
+    (r.physical_damage_modifier, r.temperature_gain_modifier) = (0.0, 0.0);
+    let mut s = empty;
+    s.refill(&all, &r);
+    assert_eq!((s.armour, s.temperature), (0.0, 0.2), "no armour or solar panel worn: none given");
 }

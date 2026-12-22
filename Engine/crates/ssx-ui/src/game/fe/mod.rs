@@ -505,6 +505,7 @@ impl FrontEnd {
         if let Some(id) = screen_sound(self.screen, screen) {
             self.play_sound(id);
         }
+        crate::render::screen_swap(self.screen, screen);
         self.set_screen(screen);
         globe::scene_screen(self, env);
         env.nav_events.push(event.to_string());
@@ -530,6 +531,10 @@ impl FrontEnd {
     pub fn update(&mut self, env: &mut FeEnv, dt: f64) {
         self.time += dt;
         self.updates += 1;
+        ssx_assets::content::data::dev_peak::set_drop_screen(globe::test_peak_drop_screen(self));
+        crate::draw::render::set_test_peak_path(globe::test_peak_path(self));
+        crate::draw::render::LOADING_SCREEN
+            .store(self.screen == screens::id::LOADING, std::sync::atomic::Ordering::Relaxed);
         scripts::update(self, env.loc, dt as f32);
         self.globe.advance_free = !self.globe_scene.as_ref().is_some_and(|s| s.entity_busy());
         let fe = !self.movie_queued();
@@ -541,7 +546,7 @@ impl FrontEnd {
             user::update(self, env);
         }
         flow::update(self, env, dt);
-        savemgr::update(self, env);
+        savemgr::update(self, env, dt as f32);
         self.reader_lock = self.input_lock;
         notify::now_playing_update(self, env.loc, dt as f32);
         if fe {
@@ -568,6 +573,13 @@ impl FrontEnd {
         ava::maps::update(self, env);
         ava::mods::update(self, env);
         flow::level_start_update(self, env);
+        // (the launch's black cover lifted once the equipment screen is left: the loading screen, or back)
+        if self.equipment.launch_cover
+            && (self.screen != screens::id::EQUIPMENT || self.equipment.state != equipment::state::ADVANCE)
+        {
+            self.equipment.launch_cover = false;
+            self.fade_message(fade::FADE_IN, fade::LAUNCH_COVER_IN_S, fade::LAUNCH_COVER_DELAY_S);
+        }
         if !self.fader_by_ride {
             self.fader.step(dt as f32);
         }

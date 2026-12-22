@@ -25,6 +25,7 @@ struct Post {
     bounds: vec4<f32>,
     debug: vec4<f32>,
     sizes: vec4<u32>,
+    atmos: array<vec4<f32>, 3>,
 }
 
 struct Exposure {
@@ -142,6 +143,7 @@ fn reduce(@builtin(local_invocation_index) li: u32) {
 @group(0) @binding(5) var linear_clamp: sampler;
 @group(0) @binding(6) var bloom_tex: texture_2d<f32>;
 @group(0) @binding(7) var lut: texture_3d<f32>;
+@group(0) @binding(8) var own_tex: texture_2d<f32>;
 
 @fragment
 fn fs_threshold(in: FullOut) -> @location(0) vec4<f32> {
@@ -173,12 +175,19 @@ fn fs_blur_v(in: FullOut) -> @location(0) vec4<f32> {
 
 @fragment
 fn fs_tonemap(in: FullOut) -> @location(0) vec4<f32> {
-    let q = max(textureLoad(src, vec2<i32>(floor(in.position.xy)), 0).rgb, vec3<f32>(0.0));
+    let px = textureLoad(src, vec2<i32>(floor(in.position.xy)), 0);
+    let q = max(px.rgb, vec3<f32>(0.0));
+    // The alpha out is how much of the player's own picture shows here (see fs_composite); without one (u.atmos[2].w
+    // 0: no Enhanced Menus background) 1, as upstream.
+    var own = 1.0;
+    if (u.atmos[2].w > 0.0) {
+        own = 1.0 - saturate(px.a);
+    }
     if (u.debug.x > 0.0) {
-        return vec4<f32>(clamp(q * u.debug.x, vec3<f32>(0.0), vec3<f32>(1.0)), 1.0);
+        return vec4<f32>(clamp(q * u.debug.x, vec3<f32>(0.0), vec3<f32>(1.0)), own);
     }
     let tm = hable(q * q * exposure_in.exposure) * u.hable_b.z;
-    return vec4<f32>(sqrt(clamp(tm, vec3<f32>(0.0), vec3<f32>(1.0))), 1.0);
+    return vec4<f32>(sqrt(clamp(tm, vec3<f32>(0.0), vec3<f32>(1.0))), own);
 }
 
 const EDGE_SHARPNESS: f32 = 8.0;
@@ -234,11 +243,63 @@ fn fs_fxaa(in: FullOut) -> @location(0) vec4<f32> {
     return r;
 }
 
+fn own_picture(in: FullOut) -> vec3<f32> {
+    let frame = vec2<f32>(u.sizes.xy);
+    let movie = vec2<f32>(textureDimensions(own_tex));
+    let covered = movie * max(frame.x / movie.x, frame.y / movie.y);
+    let uv = (in.uv - 0.5) * frame / covered + 0.5;
+    return textureSampleLevel(own_tex, linear_clamp, uv, 0.0).rgb;
+}
+
+// PORT(choice): over a background of the player's own the globe gets a blue atmosphere (the game's frost halo is
+// left off there): the disc brightening toward its edge, a bright limb, and a haze thinning out past it, screened
+// over the frame in display colour (u.atmos: from a pixel to the outline's plane, in its radii, `globe_on_screen`;
+// all 0 draws none).
+const ATMOS_COLOUR: vec3<f32> = vec3<f32>(0.24, 0.6, 1.0);
+const ATMOS_LIMB: f32 = 1.0;
+const ATMOS_RIM_FROM: f32 = 0.8;
+const ATMOS_RIM_POWER: f32 = 2.2;
+const ATMOS_LIMB_WIDTH: f32 = 0.022;
+const ATMOS_HAZE: f32 = 0.38;
+const ATMOS_HAZE_WIDTH: f32 = 0.11;
+
+fn atmosphere(in: FullOut, c: vec3<f32>) -> vec3<f32> {
+    if (u.atmos[0].w <= 0.0) {
+        return c;
+    }
+    let p = vec3<f32>(in.position.xy, 1.0);
+    let q = vec3<f32>(dot(u.atmos[0].xyz, p), dot(u.atmos[1].xyz, p), dot(u.atmos[2].xyz, p));
+    if (q.z <= 0.0) {
+        return c;
+    }
+    let d = length(q.xy / q.z);
+    var a = 0.0;
+    if (d < 1.0) {
+        a = ATMOS_LIMB * pow(smoothstep(ATMOS_RIM_FROM, 1.0, d), ATMOS_RIM_POWER);
+    } else {
+        let out_by = d - 1.0;
+        a = ATMOS_LIMB * exp(-out_by / ATMOS_LIMB_WIDTH) * (1.0 - ATMOS_HAZE) + ATMOS_HAZE * exp(-out_by / ATMOS_HAZE_WIDTH);
+    }
+    let glow = ATMOS_COLOUR * saturate(a);
+    return vec3<f32>(1.0) - (vec3<f32>(1.0) - saturate(c)) * (vec3<f32>(1.0) - glow);
+}
+
 @fragment
 fn fs_composite(in: FullOut) -> @location(0) vec4<f32> {
-    let base = textureLoad(src, vec2<i32>(floor(in.position.xy)), 0).rgb;
+    let px = textureLoad(src, vec2<i32>(floor(in.position.xy)), 0);
+    let base = px.rgb;
+    // PORT(choice): the Enhanced Menus custom background is shown at its own colours: where the frame is the
+    // player's picture (alpha from fs_tonemap), the graded colour gives way to the picture itself.
+    var own = 0.0;
+    if (u.atmos[2].w > 0.0) {
+        own = saturate(px.a);
+    }
     if (u.debug.x > 0.0) {
         return vec4<f32>(to_linear(base), 1.0);
+    }
+    if (own >= 1.0) {
+        let p = clamp(atmosphere(in, own_picture(in)) * u.bounds.z + u.bounds.w, vec3<f32>(0.0), vec3<f32>(1.0));
+        return vec4<f32>(to_linear(p), 1.0);
     }
     var lin = base * base;
     if (u.bloom.z != 0.0) {
@@ -253,7 +314,13 @@ fn fs_composite(in: FullOut) -> @location(0) vec4<f32> {
         let t = saturate((sqrt(dot(d, d)) - u.bounds.x) / (u.bounds.y - u.bounds.x));
         lin = mix(lin, u.vignette.rgb, t * t * (3.0 - 2.0 * t));
     }
-    let v = clamp(sqrt(lin) * u.bounds.z + u.bounds.w, vec3<f32>(0.0), vec3<f32>(1.0));
+    var graded = sqrt(lin);
+    if (own > 0.0) {
+        graded = mix(graded, own_picture(in), own);
+    }
+    graded = atmosphere(in, graded);
+    // (bounds.zw: the game's fade to black or white, over the player's picture as well)
+    let v = clamp(graded * u.bounds.z + u.bounds.w, vec3<f32>(0.0), vec3<f32>(1.0));
     return vec4<f32>(to_linear(v), 1.0);
 }
 

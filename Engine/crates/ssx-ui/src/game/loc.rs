@@ -52,6 +52,7 @@ impl Language {
 
 pub const PS3_SUFFIX: &str = "_PS3";
 
+#[derive(Clone)]
 pub struct Localization {
     pub language: Language,
     pub strings: LocStrings,
@@ -62,7 +63,7 @@ pub struct Localization {
     pub content: Option<std::sync::Arc<ssx_assets::content::GameContent>>,
     icons: ButtonIcons,
     ps3_wordings: std::collections::HashMap<u32, u32>,
-    worded_reads: std::sync::atomic::AtomicU64,
+    worded_reads: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl Localization {
@@ -321,9 +322,19 @@ impl Localization {
 
     pub fn currency(&mut self, v: i64, include_symbol: bool) -> String {
         let n = self.int(v);
-        if !include_symbol {
-            return n;
+        if include_symbol { self.with_currency_symbol(&n) } else { n }
+    }
+
+    pub fn currency_tight(&mut self, n: &str) -> String {
+        let symbol = self.text("TXT_DOLLAR");
+        match self.setting(11) {
+            0x33 => format!("{n}{symbol}"),
+            0x31 | 0x32 => format!("{symbol}{n}"),
+            _ => String::new(),
         }
+    }
+
+    pub fn with_currency_symbol(&mut self, n: &str) -> String {
         let symbol = self.text("TXT_DOLLAR");
         match self.setting(11) {
             0x31 => format!("{symbol} {n}"),

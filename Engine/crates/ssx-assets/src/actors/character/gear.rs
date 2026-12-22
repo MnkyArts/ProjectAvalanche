@@ -58,7 +58,7 @@ pub fn equipped_parts(
             continue;
         };
         let mut loaded = Vec::new();
-        for m in o.meshes {
+        for m in o.meshes.into_iter().filter(|m| !not_worn(name, &m.slot)) {
             match load_mesh_files(big_root, &m) {
                 Ok((geom, crsf, mesh, file)) => loaded.push((m, geom, crsf, mesh, file)),
                 Err(e) => problems.push(format!("{} ({}): {e:#}", m.mesh_name, m.slot)),

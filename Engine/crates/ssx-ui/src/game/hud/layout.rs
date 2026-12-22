@@ -92,17 +92,20 @@ pub struct Placement {
     pub opacity: u8,
     pub size: u16,
     pub rest: Option<Rest>,
+    /// The stage point it is sized about, as Enhanced Menus' own layout editor kept it (`px`, `py`, no box): drawn
+    /// just so, not limited to the stage, until the part is edited again.
+    pub pivot: Option<[f32; 2]>,
 }
 
 impl Default for Placement {
     fn default() -> Self {
-        Placement { x: 0.0, y: 0.0, opacity: 100, size: 100, rest: None }
+        Placement { x: 0.0, y: 0.0, opacity: 100, size: 100, rest: None, pivot: None }
     }
 }
 
 impl Placement {
     pub fn is_default(&self) -> bool {
-        Placement { rest: None, ..*self } == Placement::default()
+        Placement { rest: None, pivot: None, ..*self } == Placement::default()
     }
 
     pub fn alpha(&self) -> f32 {
@@ -121,6 +124,7 @@ impl Placement {
             opacity: self.opacity.min(100),
             size: self.size.clamp(SIZES.0, SIZES.1),
             rest: self.rest.and_then(|r| Rest::new(r.rect())),
+            pivot: self.pivot.filter(|c| self.rest.is_none() && c.iter().all(|v| v.is_finite() && v.abs() <= MAX_BOX)),
         }
     }
 }
@@ -155,7 +159,7 @@ impl HudLayout {
     }
 }
 
-const FIELDS: [&str; 5] = ["x", "y", "opacity", "size", "box"];
+const FIELDS: [&str; 7] = ["x", "y", "opacity", "size", "box", "px", "py"];
 
 struct Problems<'a> {
     out: &'a mut Vec<String>,
@@ -233,7 +237,10 @@ impl HudLayout {
             let y = number("y", 0.0, span);
             let opacity = number("opacity", 100.0, (0.0, 100.0));
             let size = number("size", 100.0, (f64::from(SIZES.0), f64::from(SIZES.1)));
+            let point = |field: &str| part.get(field).and_then(Json::as_f64).map(|v| v as f32);
+            let pivot = point("px").zip(point("py")).map(|(x, y)| [x, y]);
             let rest = match part.get("box") {
+                None if pivot.is_some() => None,
                 None => {
                     problems.push(format!(".{id} has no box: sized about its clip's origin"));
                     None
@@ -253,8 +260,8 @@ impl HudLayout {
                     r
                 }
             };
-            let p =
-                Placement { x: x as f32, y: y as f32, opacity: opacity.round() as u8, size: size.round() as u16, rest };
+            let (opacity, size) = (opacity.round() as u8, size.round() as u16);
+            let p = Placement { x: x as f32, y: y as f32, opacity, size, rest, pivot };
             out.set(id, p);
         }
         problems.end();
@@ -271,6 +278,10 @@ impl HudLayout {
             o.insert("size".into(), Json::from(p.size));
             if let Some(r) = p.rest {
                 o.insert("box".into(), Json::from(r.0.map(|v| v as i32).to_vec()));
+            }
+            if let Some([px, py]) = p.pivot {
+                o.insert("px".into(), Json::from(f64::from(px)));
+                o.insert("py".into(), Json::from(f64::from(py)));
             }
             m.insert((*id).to_string(), Json::Object(o));
         }

@@ -63,6 +63,7 @@ mod tests {
             entry: 0,
             dx: 0.0,
             dy: 0.0,
+            nudge: [0.0; 2],
             missing: false,
             faux_bold: false,
             faux_italic: false,

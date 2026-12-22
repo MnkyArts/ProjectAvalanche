@@ -793,7 +793,12 @@ impl IntroLoad {
 struct SfxWorld<'w, 's> {
     time: Res<'w, Time>,
     ride: Option<Res<'w, Ride>>,
-    cameras: Query<'w, 's, &'static GlobalTransform, crate::model_view::GameCamera3d>,
+    cameras: Query<
+        'w,
+        's,
+        (&'static GlobalTransform, &'static Camera, Has<crate::render::post::GamePostCamera>),
+        crate::model_view::GameCamera3d,
+    >,
     drop: Option<Res<'w, crate::audio::music::AudioDrop>>,
     camera_type: Option<Res<'w, crate::shell::game_level::CameraTypeLink>>,
     ui: Option<Res<'w, crate::shell::game_mode::GameUiRes>>,
@@ -925,7 +930,16 @@ fn drive_sfx(
             sfx.speech_time
         );
     }
-    let camera = cameras.iter().next().map(|t| (t.translation().to_array(), (*t.forward()).to_array()));
+    // The listener: the gameplay camera (a port change for mods: the first 3-D camera found was taken, and the menus'
+    // 3-D rider's camera, or the icon studio's, could be it: far from the rider, the board's, grinds' and
+    // every other placed sound faded out with the distance). The active camera the game's post runs on, else the
+    // active one drawn first, else any.
+    let listener = cameras
+        .iter()
+        .filter(|(_, c, _)| c.is_active)
+        .min_by_key(|(_, c, post)| (!post, c.order))
+        .or_else(|| cameras.iter().next());
+    let camera = listener.map(|(t, _, _)| (t.translation().to_array(), (*t.forward()).to_array()));
     let weather = particles.as_mut().and_then(|p| p.weather()).map(|w| ssx_assets::sfx::speech::game::WeatherMsg {
         wind_speed: w.wind_speed(),
         precipitation: w.precipitation(),

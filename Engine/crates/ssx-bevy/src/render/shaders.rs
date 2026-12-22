@@ -26,6 +26,7 @@ pub fn added() -> Vec<Shader> {
     let all = [
         crate::model_view::gpu::added_shaders().to_vec(),
         crate::ui::gpu::added_shaders().to_vec(),
+        crate::ui::gpu::mouse_cursor::added_shaders().to_vec(),
         crate::ui::fade::added_shaders().to_vec(),
         crate::ui::globe::render::added_shaders().to_vec(),
     ];

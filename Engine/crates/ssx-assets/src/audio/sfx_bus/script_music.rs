@@ -6,6 +6,7 @@ pub const SCRIPT_VOICE: &str = "Script_Music";
 pub const SCRIPT_SUBMIX: &str = "Script_MusicSubmix";
 pub const SCRIPT_BYPASS: &str = "Script_Music_Bypass";
 pub const SCRIPT_MASTER: &str = "Script_Music_Master_BUS";
+pub const SCRIPT_REMIX: &str = "Script ";
 
 const BYPASS_LEVEL: u8 = 14;
 const BYPASS_GAIN: f64 = 0.75;

@@ -102,7 +102,13 @@ fn a_pick_is_ordered_and_answered_with_an_id() {
     assert_eq!(lines[0], "true\ttrue");
     assert!(lines[1].starts_with("false") && lines[1].contains("a file dialog is open already"), "{}", lines[1]);
     let r = h.frame(at(16)).unwrap();
-    let order = PickOrder { request: 1, package: "img".into(), kind: FileKind::Image, title: "Your picture".into() };
+    let order = PickOrder {
+        request: 1,
+        package: "img".into(),
+        kind: FileKind::Image,
+        also: None,
+        title: "Your picture".into(),
+    };
     assert_eq!(r.orders.files.picks, [order]);
     let mut f = at(32);
     f.files.picked = vec![

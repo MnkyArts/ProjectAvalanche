@@ -26,7 +26,7 @@ pub use load::{ObjectsSource, load, load_from};
 pub use lods::{ObjectLods, placement_transform};
 use lods::{follow_bodies, respawn_objects, spawn_objects, update_object_lods};
 pub(crate) use lods::{game_object_bounds, metric_view, model_box, select_lod, size_metric};
-pub use part::{LoadedPart, load_part, part_from_mesh};
+pub use part::{BOARD_UVS, LoadedPart, load_part, part_from_mesh};
 pub use placed::{PropModelReserve, ScriptModelReserve, ScriptObjects};
 #[cfg(feature = "scripts")]
 pub use placed::{ScriptLook, ScriptModel, ScriptObjectState};

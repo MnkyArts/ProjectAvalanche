@@ -341,6 +341,12 @@ pub fn load_character_untracked(big_root: &Path, name: &str, loadout: &Loadout) 
     dressed(big_root, name, loadout, outfit, equipment.lamp_accessory)
 }
 
+/// A rider's slot whose model isn't drawn on them (its gear's light kept): Retro Kaori's head lamp (a flashlight on
+/// her head; she has no head lamp of her own). With the Enhanced Menus mod only (`rider_showcase::enabled`).
+fn not_worn(name: &str, slot: &str) -> bool {
+    ssx_core::rider_showcase::enabled() && name == "dlckaori" && slot == "headlamp"
+}
+
 fn dressed(
     big_root: &Path,
     name: &str,
@@ -351,6 +357,7 @@ fn dressed(
     if lamp_accessory {
         gear::scale_head_lamp(&mut outfit.light_nodes, loadout.head_lamp_stats);
     }
+    outfit.meshes.retain(|m| !not_worn(name, &m.slot));
     let mut items: Vec<String> = loadout.items.iter().map(|(item, id)| format!("{item:?} {id}")).collect();
     items.extend(loadout.descriptions.iter().map(|(item, key)| format!("{item:?} {key:#010x}")));
     outfit.chain +=

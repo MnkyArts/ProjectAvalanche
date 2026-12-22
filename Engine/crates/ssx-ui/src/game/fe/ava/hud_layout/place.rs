@@ -135,7 +135,16 @@ impl crate::game::GameUi {
             };
             let rest = if p.is_default() { measured } else { p.rest.or(measured) };
             let vis = RectF::new(visible.x0 - wide, visible.y0, visible.x1 - wide, visible.y1);
+            let kept = p.pivot.filter(|_| p.rest.is_none() && !p.is_default());
             let (pivot, scale, offset, drawn) = match rest {
+                _ if let Some(pivot) = kept => {
+                    let drawn = measured.map(|r| {
+                        let stage = on_stage(r.at_window(moves), &world);
+                        let d = layout::placed_box(stage, pivot, p.scale(), [p.x, p.y]);
+                        (stage, RectF::new(d.x0 + wide, d.y0, d.x1 + wide, d.y1))
+                    });
+                    (pivot, p.scale(), [p.x, p.y], drawn)
+                }
                 Some(r) => {
                     let stage = on_stage(r.at_window(moves), &world);
                     let pivot = centre(&stage);

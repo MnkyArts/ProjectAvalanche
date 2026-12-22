@@ -119,15 +119,14 @@ impl Inventory {
         let mut gear_done = false;
         for &(stat, value) in r.stat_bonuses.iter().take(4) {
             let g = ssx_assets::career::store::stat_gear_type(i64::from(stat));
-            let key = match g {
-                Some(t) => format!("TXT_GEN_EQUIP_GEAR{t}_0"),
-                None => format!("TXT_EQUIPSCREEN_STAT{stat}_LONG"),
-            };
             if g.is_some() && gear_done {
                 continue;
             }
             gear_done |= g.is_some();
-            let name = loc.text(&key);
+            let name = match g {
+                Some(t) => loc.text(&format!("TXT_GEN_EQUIP_GEAR{t}_0")),
+                None => super::stat_name(loc, i64::from(stat)),
+            };
             self.bio.perks.push((name, i64::from(value)));
         }
     }

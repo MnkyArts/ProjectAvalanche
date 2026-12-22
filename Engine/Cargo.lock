@@ -5088,6 +5088,8 @@ dependencies = [
  "num-traits",
  "png",
  "tiff",
+ "zune-core",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -9072,12 +9074,14 @@ dependencies = [
  "clap",
  "cpal",
  "half",
+ "image",
  "libc",
  "naga",
  "png",
  "rfd",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "ssx-assets",
  "ssx-content",
  "ssx-core",
@@ -9139,8 +9143,10 @@ dependencies = [
 name = "ssx-core"
 version = "0.5.0-dev"
 dependencies = [
+ "rfd",
  "tracing",
  "tracing-subscriber",
+ "trash",
 ]
 
 [[package]]

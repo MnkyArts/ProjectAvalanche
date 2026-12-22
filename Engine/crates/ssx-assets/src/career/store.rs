@@ -76,6 +76,9 @@ pub struct StoreContext {
     pub blocked: [bool; KINDS],
     pub geotags_online: bool,
     pub rarity_floor: i64,
+    /// A port addition: the kind of event the shop is opened for (the event's type, `TXT_EVENTTYPE_*`'s order: 0..=2
+    /// trick, 3..=4 survive, 5..=7 race, 8 freeride; -1 none): its offers lean towards the perks that event rewards.
+    pub event_type: i64,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -272,4 +275,4 @@ pub fn fits_rider(data: &StoreData, item: &mut StoreItem, rider: u32) -> bool {
 
 mod generate;
 pub mod made;
-pub use generate::{Roll, score};
+pub use generate::{Roll, level_row, score, typed_stats};

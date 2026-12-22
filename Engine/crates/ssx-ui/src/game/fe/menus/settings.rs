@@ -356,7 +356,10 @@ const HUD_PAGE: i32 = 4;
 const HUD_ONLINE: &str = "TXT_AVA_HUD_OFFLINE";
 
 fn listed(fe: &FrontEnd, k: usize) -> bool {
-    fe.shown("settings", ENTRIES[k]) && (k + 1 != HUD_PAGE as usize || fe.settings.from_pause)
+    // (the mods' menus: no Video Calibration)
+    (k != 2 || !ssx_core::rider_showcase::enabled())
+        && fe.shown("settings", ENTRIES[k])
+        && (k + 1 != HUD_PAGE as usize || fe.settings.from_pause)
 }
 
 pub fn build(fe: &FrontEnd, cx: &mut Ctx, values: &UiValues, loc: &mut Localization, dp: &str) -> Option<Value> {

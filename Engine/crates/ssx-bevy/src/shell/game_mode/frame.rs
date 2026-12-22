@@ -77,7 +77,36 @@ pub(super) fn shell_input(
     let capture = &mut *devices.capture;
     let place = super::capture::place(&ui, level.as_deref());
     capture.frame(way_out, super::capture::shut(&ui, s.movie.is_some()), place);
-    input_frames(&mut ui, &keys, &devices.pads, &devices.slots, start, capture);
+    // (the Enhanced Menus mod's input (its PlayStation prompts, Enter as A, its menus' added buttons) only with it;
+    // the test peak's Y on its own when only that's asked for)
+    let showcase = ssx_core::rider_showcase::enabled();
+    if showcase {
+        super::pads::note_pads(&keys, &devices.pads);
+    }
+    let m = &mut s.mod_input;
+    let menus = start == KeyboardStart::Menus && !capture.held();
+    let added = menus && (showcase || ssx_assets::content::data::dev_peak::enabled());
+    input_frames(&mut ui, &keys, &devices.pads, &devices.slots, start, capture, |ui, device, f| {
+        if added {
+            m.frame(ui, device, f);
+        }
+    });
+    if menus && showcase {
+        // (the Custom Event Menus mod: Delete on one of the player's own boards in the shop deletes it)
+        if keys.just_pressed(KeyCode::Delete)
+            && !focused
+            && let Some(fe) = ui.fe.as_mut()
+        {
+            ssx_ui::game::fe::equipment::take_shop_delete(fe);
+        }
+        // (presses put in for the player (A on Start Run as the gear steps come up: down, up onto it, A), one a frame)
+        if let Some((b, device)) = ssx_ui::game::fe::equipment::next_queued_press() {
+            ui.press(device, b);
+        }
+        s.mod_input.repeat(&mut ui, &keys, &devices.pads, focused);
+        super::mod_input::wheel_bumper(&devices.pads, &mut ui);
+        super::mod_input::glide_wheel(&keys, &devices.pads, focused, &mut ui);
+    }
     if start == KeyboardStart::Level {
         return;
     }
@@ -178,7 +207,84 @@ fn frame_clocks(time: &Time, real: &Time<Real>) -> (f64, f64) {
     (time.delta_secs_f64().min(0.1), real.delta_secs_f64())
 }
 
+/// The movies the startup and the main menu load, in their order: parsed on a thread as the game starts
+/// (`Library::parse_ahead`), so the logo intro isn't held up by them (20 to 30 ms a view, and 0.2 s of components).
+const STARTUP_MOVIES: &[&str] = &[
+    "components/panel.gfx",
+    "components/listmenu.gfx",
+    "components/scrollbar.gfx",
+    "components/highlight.gfx",
+    "components/imageloader.gfx",
+    "components/dropselector.gfx",
+    "components/buttoncallout.gfx",
+    "components/buttoncalloutbar.gfx",
+    "components/buttonwithlabel.gfx",
+    "components/button.gfx",
+    "components/hud/billboardcontainer.gfx",
+    "components/hud/billboards/tombstonebillboard.gfx",
+    "components/hud/billboards/socialbillboardge.gfx",
+    "components/eventdetails.gfx",
+    "components/paginguserslist.gfx",
+    "components/hud/billboards/socialbillboardfeed.gfx",
+    "components/hud/billboards/socialbillboardexplore.gfx",
+    "components/shadedrect.gfx",
+    "components/hud/billboards/globedropindicatorsimple.gfx",
+    "components/hud/billboards/globerangeindicator.gfx",
+    "components/hud/billboards/ghostnamebillboard.gfx",
+    "components/mainmenucell.gfx",
+    "components/gridmenu.gfx",
+    "components/listmenucelllarge.gfx",
+    "views/tutorialpausemenu.gfx",
+    "components/listmenucellbuttontext.gfx",
+    "components/buttontext.gfx",
+    "components/hud/tutorial_popup.gfx",
+    "views/esrb.gfx",
+    "views/busyiconcontainer.gfx",
+    "components/loadingicon.gfx",
+    "views/dimmer.gfx",
+    "views/backgroundcontainer.gfx",
+    "views/bootlogo.gfx",
+    "views/dockfeview.gfx",
+    "components/dockfe.gfx",
+    "components/breadcrumbs.gfx",
+    "views/activityfeedclosed.gfx",
+    "assets/button_icons/button_xbox_back.dds",
+    "assets/button_icons/button_xbox_a.dds",
+    "assets/gamertagicons/player.dds",
+];
+
+/// The menus' other screens and their buttons' pictures, made ready behind those (`Library::make_ready`).
+const MENU_MOVIES: &[&str] = &[
+    "assets/button_icons/button_xbox_b.dds",
+    "assets/button_icons/button_xbox_x.dds",
+    "assets/button_icons/button_xbox_y.dds",
+    "assets/button_icons/button_xbox_lb.dds",
+    "assets/button_icons/button_xbox_rb.dds",
+    "assets/button_icons/button_xbox_rs.dds",
+    "views/mainmenu.gfx",
+    "views/wallmenu.gfx",
+    "views/explorerange.gfx",
+    "views/explorepeak.gfx",
+    "views/exploredrop.gfx",
+    "views/equipment.gfx",
+    "views/equipmentinventory.gfx",
+    "views/equipmentloading.gfx",
+    "views/campaignrange.gfx",
+    "views/globalrange.gfx",
+    "views/globalpeak.gfx",
+    "views/globaldrop.gfx",
+    "views/settingsmenu.gfx",
+    "views/settings.gfx",
+    "views/popup.gfx",
+    "views/pausemenu.gfx",
+    "views/exploreresults.gfx",
+    "views/raceresults.gfx",
+    "views/explorepostmenu.gfx",
+];
+
+/// The globe counts as zoomed out while its radius on the screen is under this (in screen heights).
 pub(super) fn shell_step(mut shell: ResMut<Shell>, mut ui: ResMut<GameUiRes>, mut f: Frame) {
+    let _lag = ssx_core::lag::part(|| "shell_step");
     let s = &mut *shell;
     if f.closes.read().count() > 0 {
         s.ask_exit(AppExit::Success, "the window's close");
@@ -209,16 +315,27 @@ pub(super) fn shell_step(mut shell: ResMut<Shell>, mut ui: ResMut<GameUiRes>, mu
     }
     if f.ui_frame.viewport.y > 0 {
         let aspect = f.ui_frame.viewport.x as f32 / f.ui_frame.viewport.y as f32;
-        f.globe.frame = match s.stage {
+        let globe = match s.stage {
             Stage::Level => None,
             _ => ui.fe.as_ref().and_then(|fe| fe.globe_frame(aspect)),
         };
+        f.globe.frame = globe;
     }
     if let Some(window) = f.windows.iter().next()
         && let Some(scene) = f.scene.state()
     {
         let now = f.real.elapsed_secs_f64();
         super::display::display_class_frame(&mut s.display_pending, s.started, &mut ui, scene, window, now);
+    }
+    // (the menus' movies read ahead on threads: with the Enhanced Menus mod only)
+    if !s.started
+        && !s.startup_ahead
+        && ssx_core::rider_showcase::enabled()
+        && let Some(sc) = f.scene.state()
+    {
+        s.startup_ahead = true;
+        sc.lib.parse_ahead(STARTUP_MOVIES.iter().map(|m| m.to_string()));
+        sc.lib.make_ready(MENU_MOVIES);
     }
     let drawn = f.ready.0 && f.ui_frame.viewport.x > 0;
     s.ready_frames = if drawn { s.ready_frames + 1 } else { 0 };
@@ -247,6 +364,7 @@ pub(super) fn shell_step(mut shell: ResMut<Shell>, mut ui: ResMut<GameUiRes>, mu
     }
     let (dt, movie_dt) = frame_clocks(&f.time, &f.real);
     if !f.level.as_ref().is_some_and(|l| l.takes_input()) && s.exiting.is_none() {
+        let _lag = ssx_core::lag::part(|| "presses");
         let shots = s.host.frame(&mut ui, dt);
         if !shots.is_empty() {
             s.pending_shots = shots;
@@ -372,6 +490,9 @@ pub(super) fn shell_step(mut shell: ResMut<Shell>, mut ui: ResMut<GameUiRes>, mu
     }
     let t0 = Instant::now();
     if let Some(vm) = sc.vm.as_mut() {
+        let _lag = ssx_core::lag::part(|| "ui.update");
+        // (loads made ready on threads in the menus: with the Enhanced Menus mod only, else all at once as upstream)
+        sc.lib.load_async = s.stage == Stage::Menus && ssx_core::rider_showcase::enabled();
         ui.update(vm, &mut sc.lib, &mut sc.player, dt);
     }
     // camera is open over the pause (`game_level::photo`; its PORT(choice) is at `game_level::photo::Bounds::about`)
@@ -520,6 +641,13 @@ pub(super) fn shell_step(mut shell: ResMut<Shell>, mut ui: ResMut<GameUiRes>, mu
         if fe.ava.intro.holds_music() {
             audio.intro_holds_music();
         }
+        #[cfg(feature = "scripts")]
+        audio.starting(
+            fe.ava.intro.holds_music()
+                || (fe.ava.intro.on
+                    && fe.ava.intro.phase() == ssx_ui::game::fe::ava::intro::Phase::Waiting
+                    && fe.frame_state == ssx_ui::game::fe::frame_state::FrameState::Startup),
+        );
         audio.frame(fe.screen, kind, ui.values.bool(0x30), nis, ui.fe_audio_wind(), s.host.time * 1000.0);
         audio.watch_ui(|id| ui.values.bool(id));
         audio.results(ui.values.bool(0x1ED), ui.values.bool(0x1D7));

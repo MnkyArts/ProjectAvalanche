@@ -134,10 +134,14 @@ pub fn incomplete_text(state: &State, text: &mut dyn FnMut(&str, &[&str]) -> Str
 }
 
 fn note_data_folder(root: Res<SessionRoot>) {
-    let data = data_folder(&root.0);
-    match ssx_assets::folder::state(data) {
+    // (on a thread of its own: every file is looked at, a second or two the game's first picture waited for)
+    let data = data_folder(&root.0).to_path_buf();
+    let note = move || match ssx_assets::folder::state(&data) {
         state if state.is_complete() => info!("game data: {} is {state}", data.display()),
-        state => warn!("game data: {}", ssx_assets::folder::Incomplete { data: data.to_path_buf(), state }),
+        state => warn!("game data: {}", ssx_assets::folder::Incomplete { data: data.clone(), state }),
+    };
+    if let Err(e) = std::thread::Builder::new().name("data check".into()).spawn(note) {
+        warn!("game data: not checked: {e}");
     }
 }
 

@@ -56,7 +56,7 @@ impl Remix {
                         }
                     }
                 }
-                let (slot, input) = g.add_core_voice(&v.name, v.unk_level, &plugins);
+                let (slot, input) = g.add_core_voice(&format!("{}{}", self.prefix, v.name), v.unk_level, &plugins);
                 let mut link = VoiceLink { slot, ..VoiceLink::default() };
                 if let Some(acc) = input {
                     let h = self.handle(acc);

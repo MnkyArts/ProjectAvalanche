@@ -398,7 +398,9 @@ impl HudFeed {
         v.set_bool(id::TRICK_IS_DUPLICATE, self.record.duplicate);
         v.set_str(id::TRICK_GRAB_NAME, name);
         v.set_float(id::COMBO_CURRENT_TIMER_PERCENTAGE, sc.combo_pct);
-        v.set_float(id::WINGSUIT_USAGE, s.wingsuit.use_percentage);
+        // (the wingsuit kept by a package's rule: the flight's clock stops at its peak, and the bar shows it full)
+        let usage = if s.gear_kept_now.is_some_and(|k| k.wingsuit) { 0.0 } else { s.wingsuit.use_percentage };
+        v.set_float(id::WINGSUIT_USAGE, usage);
         v.set_bool(id::WINGSUIT_ACTIVE, s.wingsuit.signal && state == EventState::Running);
         let h = s.survival.hud();
         v.set_float(id::ARMOUR, h.armour);

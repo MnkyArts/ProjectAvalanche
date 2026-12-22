@@ -384,6 +384,81 @@ impl Drop for Writer {
 }
 
 pub mod succession;
+/// PORT(choice): the Enhanced Menus game update: mods that became one (Cheat Menu, Custom Music Player and Custom Menu
+/// Background are now parts of Enhanced Menus) keep what they had stored. While `into` has no storage file of its own,
+/// each of `from`'s stored keys (and its bound controls) is copied into it, a key `into` already has staying as it is,
+/// with each string's `<old package>:` (its own files' ids, "custom-music:user/audio/...") now `into`'s. The old
+/// packages' folders are left as they were. Returns the number of keys copied, and why any were not.
+pub fn merge_packages(root: &Path, into: &str, from: &[&str]) -> Result<(usize, Vec<String>), String> {
+    let caps = super::limits::StorageCaps::CLIENT;
+    let (mut copied, mut notes) = (0, Vec::new());
+    for file in [StoreFile::Storage, StoreFile::Actions] {
+        if root.join(into).join(file.name()).exists() {
+            continue;
+        }
+        let olds: Vec<&str> = from.iter().copied().filter(|p| root.join(p).join(file.name()).is_file()).collect();
+        if olds.is_empty() {
+            continue;
+        }
+        let mut target = Store::open_file(root, into, file, &caps);
+        if let Some(why) = &target.unavailable {
+            return Err(format!("{into}: {why}"));
+        }
+        for old in olds {
+            let source = Store::open_file(root, old, file, &caps);
+            if let Some(why) = &source.unavailable {
+                notes.push(format!("{old}: {why}"));
+                continue;
+            }
+            let prefix = format!("{old}:");
+            for key in source.key_names() {
+                if target.map.contains_key(key) {
+                    continue;
+                }
+                let Some(mut v) = source.get(key) else { continue };
+                renamed(&mut v, prefix.as_bytes(), format!("{into}:").as_bytes());
+                match target.set(key, Some(&v), &caps) {
+                    Ok(()) => copied += 1,
+                    Err(why) => notes.push(format!("{old}/{key}: {why}")),
+                }
+            }
+        }
+        if target.dirty {
+            let (dir, bytes) = target.snapshot().ok_or("the merged storage cannot be written")?;
+            write_file(&dir, file, &bytes).map_err(|e| format!("{into}/{}: {e}", file.name()))?;
+        }
+    }
+    Ok((copied, notes))
+}
+
+/// Each string in `v` (and in its tables) with `from` in it gets `to` in its place.
+fn renamed(v: &mut NetValue, from: &[u8], to: &[u8]) {
+    match v {
+        NetValue::String(s) => {
+            if s.windows(from.len()).any(|w| w == from) {
+                let mut out = Vec::with_capacity(s.len());
+                let mut i = 0;
+                while i < s.len() {
+                    if s[i..].starts_with(from) {
+                        out.extend_from_slice(to);
+                        i += from.len();
+                    } else {
+                        out.push(s[i]);
+                        i += 1;
+                    }
+                }
+                *s = out;
+            }
+        }
+        NetValue::Table(t) => {
+            for (k, x) in t {
+                renamed(k, from, to);
+                renamed(x, from, to);
+            }
+        }
+        _ => {}
+    }
+}
 
 #[cfg(test)]
 mod tests;

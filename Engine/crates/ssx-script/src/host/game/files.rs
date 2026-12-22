@@ -37,6 +37,9 @@ pub struct PickOrder {
     pub request: u64,
     pub package: String,
     pub kind: FileKind,
+    /// A second kind the dialog offers too (`options.also`, the Enhanced Menus game update): the picked file's
+    /// extension says which it is.
+    pub also: Option<FileKind>,
     pub title: String,
 }
 

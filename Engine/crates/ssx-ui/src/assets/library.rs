@@ -9,7 +9,7 @@ use ssx_formats::gfx::text::{EditText, Font, StaticText};
 use ssx_formats::gfx::types::Rgba;
 use ssx_formats::gfx::{Movie, Tag, TagRecord};
 
-use super::ahead::{self, Ahead, MoviesAhead};
+use super::ahead::{self, Ahead, Icon, Loader, MoviesAhead};
 use crate::fs::{FE_ROOT, FileSource, PackageOrigin, contained, normalise};
 use crate::geom::RectF;
 use crate::image::{self, ImageData};
@@ -156,6 +156,10 @@ pub struct Library {
     fs: Arc<dyn FileSource>,
     ahead: Option<Ahead>,
     movies_ahead: Option<MoviesAhead>,
+    /// The menus' loads made ready on threads (`movie_ready`), while `load_async` is on.
+    loader: Option<Loader>,
+    /// A movie's or a picture's load waits till it's been made ready, the frames going on meanwhile (the menus).
+    pub load_async: bool,
     movies: Vec<MovieDef>,
     by_path: HashMap<String, MovieId>,
     builders: HashMap<String, MovieBuilder>,
@@ -173,6 +177,19 @@ pub struct Library {
     import_depth: usize,
     text_images: HashMap<(Option<String>, String), Option<BitmapDef>>,
     text_image_budgets: HashMap<Option<String>, TextImageBudget>,
+    /// The equipment's icons loaded (each icon's name: its movie), for the icons rendered from the 3-D models to take
+    /// the originals' places (the HD Icons mod).
+    icon_movies: HashMap<String, MovieId>,
+    /// Icons rendered (or read from disk) before their movies were loaded (asked for ahead), oldest first: shown at
+    /// once when they are.
+    /// Each icon's picture as in the library (its image, its width and height): rendered (or read from disk) before
+    /// its movie was loaded (asked for ahead), or its movie's; a list draws an item from it while its cell loads.
+    icon_ready: HashMap<String, (ImageId, u32, u32)>,
+    /// The icons' pictures made finer (by their own pixels' key), so each is made so once.
+    icon_finer: HashMap<u64, ImageData>,
+    /// The image movie being made is a baked icon's (the HD Icons mod: shown at the game's icon size, not made finer,
+    /// not asked to be rendered).
+    baked_now: bool,
 }
 
 #[derive(Debug, Default)]
@@ -203,7 +220,17 @@ pub const MAX_TEXT_IMAGE_LOG: usize = 16;
 pub const MAX_CSS_FILE_BYTES: usize = 1 << 20;
 
 pub const MAX_IMPORT_DEPTH: usize = 16;
+/// The game's equipment icons' size (pixels): a baked icon's shown so.
+const BAKED_ICON_SIZE: (u32, u32) = (84, 48);
 pub const MAX_MOVIES: usize = 8192;
+
+// PORT(choice): a package's picture a whole number of times as large as the one it replaces is that picture drawn
+// finer: it keeps the original's place and size. The console loads its own pictures alone.
+fn times_finer(picture: (u32, u32), original: (u32, u32)) -> u32 {
+    let times = picture.0.checked_div(original.0).unwrap_or(1).max(1);
+    let whole = original.0.checked_mul(times) == Some(picture.0) && original.1.checked_mul(times) == Some(picture.1);
+    if whole { times } else { 1 }
+}
 
 fn origin_name(origin: &Option<String>) -> String {
     origin.as_deref().map_or_else(|| "the disc's movies".to_string(), |p| format!("package {p}"))
@@ -241,6 +268,8 @@ impl Library {
             fs: Arc::from(fs),
             ahead: None,
             movies_ahead: None,
+            loader: None,
+            load_async: false,
             movies: Vec::new(),
             by_path: HashMap::new(),
             builders: HashMap::new(),
@@ -258,6 +287,10 @@ impl Library {
             import_depth: 0,
             text_images: HashMap::new(),
             text_image_budgets: HashMap::new(),
+            icon_movies: HashMap::new(),
+            icon_ready: HashMap::new(),
+            icon_finer: HashMap::new(),
+            baked_now: false,
         }
     }
 
@@ -493,7 +526,7 @@ impl Library {
             }
             match image::load(self.fs.as_ref(), &source) {
                 Ok(img) => {
-                    self.images[i] = Arc::new(img);
+                    self.images[i] = Arc::new(sharpen_button_icon(img));
                     n += 1;
                 }
                 Err(e) => self.log.push(format!("reloading {source}: {e:#}")),
@@ -625,7 +658,7 @@ impl Library {
         match loaded {
             Ok(img) => {
                 let id = self.images.len();
-                self.images.push(Arc::new(img));
+                self.images.push(Arc::new(sharpen_button_icon(img)));
                 self.image_by_path.insert(path.to_string(), id);
                 Some(id)
             }
@@ -663,8 +696,71 @@ impl Library {
 
     // TODO(guess): the image movie's layout (one frame, the bitmap at depth 1 at 0, 0, the stage the image's size, 30 fps) follows Flash's loadMovie of a bitmap; settle: Scaleform's load-queue image branch.
     fn image_movie(&mut self, key: &str, file: &str, img: ImageData) -> Result<MovieId> {
+        let baked = std::mem::take(&mut self.baked_now);
         let (w, h) = (img.width, img.height);
-        let image = self.insert_image(img);
+        // A port addition: a rider portrait a mod replaces with a sharper picture (of the same shape) shows at the game's
+        // portrait size (88 x 256 pixels), its texels finer.
+        // (a baked equipment icon: the game's icon's size (84 x 48 pixels), its texels finer)
+        let shown = if baked {
+            BAKED_ICON_SIZE
+        } else if file.to_ascii_lowercase().contains("riderportraitslarge")
+            && (w, h) != (88, 256)
+            && u64::from(w) * 256 == u64::from(h) * 88
+        {
+            (88, 256)
+        } else {
+            let finer = self.fs.replaced_size(file).map_or(1, |original| times_finer((w, h), original));
+            (w / finer, h / finer)
+        };
+        // (a controller button's picture: drawn from one made finer, at its own size)
+        let img = sharpen_button_icon(img);
+        // A port addition (the HD Icons mod): the equipment's small icons drawn from a picture made finer (each texel
+        // four, smoothly, its edges sharpened): drawn larger than they are, they're smooth, not blocky, till the one
+        // rendered from the 3-D model takes their place.
+        let icon = !baked
+            && ssx_core::icon_studio::enabled()
+            && file.to_ascii_lowercase().contains("equipmenticons")
+            && w <= 256
+            && h <= 256
+            && w > 0
+            && h > 0;
+        // (one rendered already (asked for ahead): its picture at once)
+        let icon_key = if icon { Some(ssx_core::icon_studio::icon_name(key)) } else { None };
+        let waiting = icon_key.as_ref().and_then(|n| self.icon_ready.get(n).copied());
+        let ready = waiting.is_some();
+        let img = match waiting {
+            Some(_) => ImageData { width: 0, height: 0, rgba: Vec::new(), source: String::new() },
+            None if icon => {
+                // (made finer once a picture: a shop's suits share their pieces' pictures, a list's worth a scroll)
+                let k = icon_pixels(&img);
+                match self.icon_finer.get(&k) {
+                    Some(done) => done.clone(),
+                    None => {
+                        let done = finer(&img, ICON_FINER);
+                        if self.icon_finer.len() >= 512 {
+                            self.icon_finer.clear();
+                        }
+                        self.icon_finer.insert(k, done.clone());
+                        done
+                    }
+                }
+            }
+            None => img,
+        };
+        let (tw, th, image) = match waiting {
+            Some((image, w, h)) => (w, h, image),
+            None => {
+                let (w, h) = (img.width, img.height);
+                (w, h, self.insert_image(img))
+            }
+        };
+        if let Some(n) = icon_key {
+            self.icon_ready.insert(n, (image, tw, th));
+        }
+        // (a baked icon: its picture for a list to draw while its cell loads, as a rendered one's)
+        if baked {
+            self.icon_ready.insert(ssx_core::icon_studio::icon_name(key), (image, tw, th));
+        }
         let id = self.movies.len();
         let dir = file.rsplit_once('/').map_or(String::new(), |(d, _)| format!("{d}/"));
         let place = PlaceObject {
@@ -688,13 +784,13 @@ impl Library {
         };
         let frame = FrameDef { tags: vec![FrameTag::Place(Arc::new(place))], ..Default::default() };
         let mut chars = HashMap::new();
-        chars.insert(1, Character::Bitmap(BitmapDef::of_rect(image, [0, 0, w, h])));
+        chars.insert(1, Character::Bitmap(BitmapDef { image, rect: [0, 0, tw, th], size: [shown.0, shown.1] }));
         self.movies.push(MovieDef {
             path: key.to_string(),
             dir,
             version: 8,
             frame_rate: 30.0,
-            stage: RectF::new(0.0, 0.0, w as f32 * 20.0, h as f32 * 20.0),
+            stage: RectF::new(0.0, 0.0, shown.0 as f32 * 20.0, shown.1 as f32 * 20.0),
             background: None,
             swf_name: String::new(),
             root: Arc::new(TimelineDef { movie: id, id: 0, frames: vec![frame] }),
@@ -704,7 +800,60 @@ impl Library {
             scaling_grids: HashMap::new(),
         });
         self.by_path.insert(key.to_string(), id);
+        // (an equipment icon: rendered from its 3-D model, to show in its place once it's ready)
+        if icon {
+            let name = ssx_core::icon_studio::icon_name(key);
+            self.icon_movies.insert(name.clone(), id);
+            if !ready {
+                ssx_core::icon_studio::request(&name);
+            }
+        }
         Ok(id)
+    }
+
+    /// A port addition (the HD Icons mod): the equipment's icons rendered from their 3-D models since last
+    /// time, shown in the originals' places (each picture keeps its place and size on the screen, its texels finer).
+    /// How many were put in.
+    pub fn apply_rendered_icons(&mut self) -> usize {
+        let mut n = 0;
+        for icon in ssx_core::icon_studio::take_rendered() {
+            if icon.width == 0
+                || icon.height == 0
+                || icon.rgba.len() as u64 != u64::from(icon.width) * u64::from(icon.height) * 4
+            {
+                continue;
+            }
+            let source = format!("rendered icon {}", icon.name);
+            let (w, h) = (icon.width, icon.height);
+            // (asked for ahead, its movie not loaded yet: a picture of the library's, for when it is (and for a list
+            // to draw meanwhile))
+            let Some(&movie) = self.icon_movies.get(&icon.name) else {
+                let image = match self.icon_ready.get(&icon.name).copied() {
+                    Some((image, ..)) => {
+                        self.images[image] = Arc::new(ImageData { width: w, height: h, rgba: icon.rgba, source });
+                        image
+                    }
+                    None => self.insert_image(ImageData { width: w, height: h, rgba: icon.rgba, source }),
+                };
+                self.icon_ready.insert(icon.name.clone(), (image, w, h));
+                continue;
+            };
+            let Some(m) = self.movies.get_mut(movie) else { continue };
+            let Some(Character::Bitmap(b)) = m.chars.get_mut(&1) else { continue };
+            let image = b.image;
+            b.rect = [0, 0, w, h];
+            self.images[image] = Arc::new(ImageData { width: w, height: h, rgba: icon.rgba, source });
+            self.icon_ready.insert(icon.name.clone(), (image, w, h));
+            n += 1;
+        }
+        n
+    }
+
+    /// An equipment icon's picture as the library has it (its name as asked for: `griff_top_7`), if it has it: a list
+    /// draws its item from it while its cell loads.
+    pub fn icon_bitmap(&self, name: &str) -> Option<BitmapDef> {
+        let &(image, w, h) = self.icon_ready.get(name)?;
+        (w > 0 && h > 0).then(|| BitmapDef::of_rect(image, [0, 0, w, h]))
     }
 
     pub fn add_builder(&mut self, rel: &str, builder: MovieBuilder) -> Result<()> {
@@ -724,6 +873,7 @@ impl Library {
         if let Some(&id) = self.by_path.get(&key) {
             return Ok(id);
         }
+        let _lag = ssx_core::lag::part(|| format!("movie {key}"));
         if self.movies.len() >= MAX_MOVIES {
             anyhow::bail!("{key}: the library holds {MAX_MOVIES} movies already");
         }
@@ -742,7 +892,37 @@ impl Library {
             }
             return Ok(id);
         }
-        let file = format!("{FE_ROOT}{key}");
+        // (the HD Icons mod: a suit's equipment icon, `<picture>~with-<other>~glow.dds`: the same picture, a movie of
+        // its own (its rendered picture shows the suit's other half, and glows))
+        let file = icon_file(&key);
+        match self.loader.as_ref().and_then(|l| l.take_icon(&key)) {
+            Some(Icon::Baked(icon)) => {
+                let source = format!("baked icon {}", icon.name);
+                let img = ImageData { width: icon.width, height: icon.height, rgba: icon.rgba, source };
+                self.baked_now = true;
+                return self.image_movie(&key, &file, img);
+            }
+            Some(Icon::Game(img, finer)) => {
+                if let Some((k, done)) = finer {
+                    if self.icon_finer.len() >= 512 {
+                        self.icon_finer.clear();
+                    }
+                    self.icon_finer.insert(k, done);
+                }
+                return self.image_movie(&key, &file, img);
+            }
+            None => {}
+        }
+        // (the HD Icons mod: an icon baked (its rendered picture kept in the mod's folder): its picture loaded in the
+        // original's place, at once)
+        if key.contains("equipmenticons/")
+            && let Some(icon) = ssx_core::icon_studio::baked(&ssx_core::icon_studio::icon_name(&key))
+        {
+            let source = format!("baked icon {}", icon.name);
+            let img = ImageData { width: icon.width, height: icon.height, rgba: icon.rgba, source };
+            self.baked_now = true;
+            return self.image_movie(&key, &file, img);
+        }
         if let Some(img) = self.take_ahead(&file) {
             return self.image_movie(&key, &file, img);
         }
@@ -753,12 +933,63 @@ impl Library {
             let origin = self.fs.package_origin(&file);
             return self.add_movie(&key, &file, parsed, origin);
         }
+        if let Some(img) = self.take_movie_image_ahead(&file) {
+            return self.image_movie(&key, &file, img);
+        }
         let data = self.fs.read(&file).with_context(|| format!("movie {file} not found"))?;
         if !ahead::is_movie(&data) {
             return self.load_image_movie(&key, &file);
         }
         let origin = self.fs.package_origin(&file);
         self.parse_movie(&key, &file, &data, origin)
+    }
+
+    /// Whether a load can be done now without holding the frame up (`load_async`): the library has it, or it has been
+    /// made ready; else it's asked for.
+    pub fn movie_ready(&mut self, rel: &str) -> bool {
+        if !self.load_async {
+            return true;
+        }
+        let key = movie_key(rel);
+        self.ready(&key, true)
+    }
+
+    /// Loads the menus will want made ready beforehand, behind those they wait for.
+    pub fn make_ready(&mut self, rels: &[&str]) {
+        for rel in rels {
+            let key = movie_key(rel);
+            self.ready(&key, false);
+        }
+    }
+
+    fn ready(&mut self, key: &str, wanted: bool) -> bool {
+        if self.by_path.contains_key(key) || self.builders.contains_key(key) {
+            return true;
+        }
+        if let Some(a) = &self.movies_ahead
+            && a.has_movie(&format!("{FE_ROOT}{key}"))
+        {
+            return true;
+        }
+        if self.loader.as_ref().is_some_and(|l| !l.is_current(self.fs.as_ref())) {
+            self.loader = None;
+        }
+        if self.loader.is_none() {
+            match Loader::start(&self.fs) {
+                Ok(l) => self.loader = Some(l),
+                Err(e) => {
+                    self.load_async = false;
+                    self.log.push(format!("loader: no thread ({e}); each movie is loaded at once"));
+                    return true;
+                }
+            }
+        }
+        let Some(loader) = self.loader.as_mut() else { return true };
+        let (by_path, builders) = (&self.by_path, &self.builders);
+        loader.ready(key, wanted, || match key.ends_with(".gfx") {
+            true => by_path.keys().chain(builders.keys()).cloned().collect(),
+            false => Default::default(),
+        })
     }
 
     pub fn parse_ahead(&mut self, rels: impl IntoIterator<Item = String>) {
@@ -795,6 +1026,9 @@ impl Library {
     }
 
     fn take_movie_ahead(&mut self, file: &str) -> Option<Movie> {
+        if let Some(m) = self.loader.as_ref().and_then(|l| l.take_movie(file)) {
+            return Some(m);
+        }
         let ahead = self.movies_ahead.as_ref()?;
         if !ahead.is_current(self.fs.as_ref()) {
             self.movies_ahead = None;
@@ -804,6 +1038,9 @@ impl Library {
     }
 
     fn take_movie_image_ahead(&mut self, path: &str) -> Option<ImageData> {
+        if let Some(img) = self.loader.as_ref().and_then(|l| l.take_image(path)) {
+            return Some(img);
+        }
         let ahead = self.movies_ahead.as_ref()?;
         if !ahead.is_current(self.fs.as_ref()) {
             self.movies_ahead = None;
@@ -875,6 +1112,7 @@ impl Library {
         let key = key.to_string();
         let id = self.movies.len();
         let dir = file.rsplit_once('/').map_or(String::new(), |(d, _)| format!("{d}/"));
+        let lag = ssx_core::lag::part(|| format!("{key}: timeline"));
         let mut m = MovieDef {
             path: key.clone(),
             dir: dir.clone(),
@@ -889,7 +1127,10 @@ impl Library {
             imports: HashMap::new(),
             scaling_grids: HashMap::new(),
         };
-        let mut atlases: HashMap<u32, ImageId> = HashMap::new();
+        drop(lag);
+        let lag = ssx_core::lag::part(|| format!("{key}: tags"));
+        // (each sheet's picture, and how many times finer than the sheet it stands in for it is)
+        let mut atlases: HashMap<u32, (ImageId, u32)> = HashMap::new();
         for t in &parsed.tags {
             match &t.tag {
                 Tag::Shape(s) => drop(m.chars.insert(s.id, Character::Shape(Arc::new(s.clone())))),
@@ -918,16 +1159,18 @@ impl Library {
                         self.log.push(format!("{key}: image {} not found", e.file_name));
                         continue;
                     };
+                    let _lag = ssx_core::lag::part(|| format!("image {path}"));
                     let Some(img) = self.image_file(&path) else { continue };
                     let (w, h) = (self.images[img].width, self.images[img].height);
-                    if (w, h) != (u32::from(e.target_width), u32::from(e.target_height)) {
+                    let finer = times_finer((w, h), (u32::from(e.target_width), u32::from(e.target_height)));
+                    if (w / finer, h / finer) != (u32::from(e.target_width), u32::from(e.target_height)) {
                         self.log.push(format!(
                             "{key}: image {} is {w}×{h}, the tag says {}×{}",
                             e.file_name, e.target_width, e.target_height
                         ));
                     }
                     if e.id & ssx_formats::gfx::scaleform::ExternalImage::EXPORTER_IMAGE != 0 {
-                        atlases.insert(e.id, img);
+                        atlases.insert(e.id, (img, finer));
                     } else {
                         let size = [u32::from(e.target_width), u32::from(e.target_height)];
                         m.chars
@@ -937,9 +1180,11 @@ impl Library {
                 Tag::SubImage(s) => {
                     let atlas = ssx_formats::gfx::scaleform::ExternalImage::EXPORTER_IMAGE | u32::from(s.image);
                     match atlases.get(&atlas) {
-                        Some(&img) => {
+                        Some(&(image, finer)) => {
                             let rect = [s.x1, s.y1, s.x2, s.y2].map(u32::from);
-                            m.chars.insert(s.id, Character::Bitmap(BitmapDef::of_rect(img, rect)));
+                            let size = BitmapDef::of_rect(image, rect).size;
+                            let rect = rect.map(|v| v * finer);
+                            m.chars.insert(s.id, Character::Bitmap(BitmapDef { image, rect, size }));
                         }
                         None => self.log.push(format!("{key}: sub image {} of a missing atlas", s.id)),
                     }
@@ -947,6 +1192,7 @@ impl Library {
                 _ => {}
             }
         }
+        drop(lag);
         self.movies.push(m);
         self.by_path.insert(key.clone(), id);
         if let Some(o) = origin {
@@ -979,4 +1225,146 @@ impl Library {
         }
         Ok(id)
     }
+}
+
+/// How many times finer an equipment icon is drawn from (see `finer`).
+const ICON_FINER: u32 = 2;
+/// A controller button's picture's texels made this many each way (the disc's are small: drawn larger than they are,
+/// they were blocky and soft).
+const BUTTON_FINER: u32 = 4;
+
+/// A port addition: a controller button's picture (`button_icons/`, the Xbox's and the PlayStation's) made finer
+/// (smoothly, its edges sharpened), to draw at its own size clean and sharp; any other picture as it is.
+pub fn sharpen_button_icon(img: ImageData) -> ImageData {
+    // (the mods' menus only: off, the game's pictures as they are)
+    if !ssx_core::rider_showcase::enabled() {
+        return img;
+    }
+    let is_button = img.source.to_ascii_lowercase().replace('\\', "/").contains("button_icons/");
+    // (made finer already, on a loader's thread)
+    if !is_button
+        || img.source.starts_with(FINER)
+        || img.width == 0
+        || img.height == 0
+        || img.width > 256
+        || img.height > 256
+    {
+        return img;
+    }
+    let mut out = finer(&img, BUTTON_FINER);
+    out.source = format!("{FINER}{}", img.source);
+    out
+}
+
+const FINER: &str = "made finer: ";
+
+/// An equipment icon's file: for `<picture>~with-<other>~glow.dds` the picture's own, all after its first `~` left out
+/// (any other movie's: its own).
+pub(super) fn icon_file(key: &str) -> String {
+    match key.contains("equipmenticons/") {
+        true => match (key.split_once('~'), key.rsplit_once('.')) {
+            (Some((base, _)), Some((_, ext))) => format!("{FE_ROOT}{base}.{ext}"),
+            _ => format!("{FE_ROOT}{key}"),
+        },
+        false => format!("{FE_ROOT}{key}"),
+    }
+}
+
+/// An equipment icon's picture's key, by its own pixels (`icon_finer`).
+fn icon_pixels(img: &ImageData) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (img.width, img.height, &img.rgba).hash(&mut h);
+    h.finish()
+}
+
+/// An equipment icon's picture made finer, and its key, if the menus draw it so.
+pub(super) fn icon_finer(img: &ImageData) -> Option<(u64, ImageData)> {
+    let small = (1..=256).contains(&img.width) && (1..=256).contains(&img.height);
+    (small && ssx_core::icon_studio::enabled()).then(|| (icon_pixels(img), finer(img, ICON_FINER)))
+}
+
+/// A picture `k` times finer: each new texel from the 16 old ones round it (Catmull-Rom; colours weighed by their
+/// alpha, so edges don't darken), then sharpened a little (an unsharp mask), as smooth as the old picture can give.
+fn finer(img: &ImageData, k: u32) -> ImageData {
+    let (w, h) = (img.width as i64, img.height as i64);
+    let (nw, nh) = (img.width * k, img.height * k);
+    let px = |x: i64, y: i64| -> [f32; 4] {
+        let (x, y) = (x.clamp(0, w - 1), y.clamp(0, h - 1));
+        let i = ((y * w + x) * 4) as usize;
+        let a = f32::from(img.rgba[i + 3]) / 255.0;
+        [
+            f32::from(img.rgba[i]) / 255.0 * a,
+            f32::from(img.rgba[i + 1]) / 255.0 * a,
+            f32::from(img.rgba[i + 2]) / 255.0 * a,
+            a,
+        ]
+    };
+    let cubic = |t: f32| -> [f32; 4] {
+        let (t2, t3) = (t * t, t * t * t);
+        [
+            0.5 * (-t3 + 2.0 * t2 - t),
+            0.5 * (3.0 * t3 - 5.0 * t2 + 2.0),
+            0.5 * (-3.0 * t3 + 4.0 * t2 + t),
+            0.5 * (t3 - t2),
+        ]
+    };
+    let mut up = vec![[0f32; 4]; (nw * nh) as usize];
+    for y in 0..nh {
+        let sy = (y as f32 + 0.5) / k as f32 - 0.5;
+        let (y0, fy) = (sy.floor() as i64, sy - sy.floor());
+        let wy = cubic(fy);
+        for x in 0..nw {
+            let sx = (x as f32 + 0.5) / k as f32 - 0.5;
+            let (x0, fx) = (sx.floor() as i64, sx - sx.floor());
+            let wx = cubic(fx);
+            let mut c = [0f32; 4];
+            for (j, wyj) in wy.iter().enumerate() {
+                for (i, wxi) in wx.iter().enumerate() {
+                    let p = px(x0 - 1 + i as i64, y0 - 1 + j as i64);
+                    let wgt = wxi * wyj;
+                    for n in 0..4 {
+                        c[n] += p[n] * wgt;
+                    }
+                }
+            }
+            up[(y * nw + x) as usize] = c;
+        }
+    }
+    // (sharpened: the picture less a blur of it, a little)
+    let blur = |src: &[[f32; 4]], dx: i64, dy: i64| -> Vec<[f32; 4]> {
+        const W: [f32; 5] = [0.06, 0.24, 0.4, 0.24, 0.06];
+        let mut out = vec![[0f32; 4]; src.len()];
+        for y in 0..nh as i64 {
+            for x in 0..nw as i64 {
+                let mut c = [0f32; 4];
+                for (t, wt) in W.iter().enumerate() {
+                    let o = t as i64 - 2;
+                    let (sx, sy) = ((x + o * dx).clamp(0, nw as i64 - 1), (y + o * dy).clamp(0, nh as i64 - 1));
+                    let p = src[(sy * nw as i64 + sx) as usize];
+                    for n in 0..4 {
+                        c[n] += p[n] * wt;
+                    }
+                }
+                out[(y * nw as i64 + x) as usize] = c;
+            }
+        }
+        out
+    };
+    let soft = blur(&blur(&up, 1, 0), 0, 1);
+    const AMOUNT: f32 = 0.45;
+    let mut rgba = vec![0u8; (nw * nh * 4) as usize];
+    for (i, (p, b)) in up.iter().zip(&soft).enumerate() {
+        let mut c = [0f32; 4];
+        for n in 0..4 {
+            c[n] = p[n] + (p[n] - b[n]) * AMOUNT;
+        }
+        let a = c[3].clamp(0.0, 1.0);
+        let un = |v: f32| if a > 1e-4 { (v / a).clamp(0.0, 1.0) } else { 0.0 };
+        rgba[i * 4] = (un(c[0]) * 255.0).round() as u8;
+        rgba[i * 4 + 1] = (un(c[1]) * 255.0).round() as u8;
+        rgba[i * 4 + 2] = (un(c[2]) * 255.0).round() as u8;
+        rgba[i * 4 + 3] = (a * 255.0).round() as u8;
+    }
+    ImageData { width: nw, height: nh, rgba, source: img.source.clone() }
 }

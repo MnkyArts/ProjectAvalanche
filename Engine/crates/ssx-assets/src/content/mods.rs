@@ -163,6 +163,8 @@ pub struct Mounted {
     pub server_scripts: usize,
     pub settings_ui: Option<ssx_content::manifest::SettingsPage>,
     pub resource: ssx_content::manifest::Resource,
+    /// What its manifest asks for by name (`[permissions] request`).
+    pub request: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -320,6 +322,7 @@ pub fn mount_opened(registry: &mut Registry, opened: Opened) -> ModsReport {
         let server_scripts = m.scripts.server.len() + m.scripts.shared.len();
         let (name, priority, version) = (m.resource.name.clone(), m.resource.priority, m.resource.version);
         let (settings_ui, resource) = (m.settings_ui.clone(), m.resource.clone());
+        let request = m.permissions.request.clone();
         report.mounted.push(Mounted {
             folder,
             name,
@@ -331,6 +334,7 @@ pub fn mount_opened(registry: &mut Registry, opened: Opened) -> ModsReport {
             server_scripts,
             settings_ui,
             resource,
+            request,
         });
         registry.mount(Layer::ClientMods, priority, Box::new(p));
     }

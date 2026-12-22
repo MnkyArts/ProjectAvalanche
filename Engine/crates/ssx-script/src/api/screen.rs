@@ -4,7 +4,7 @@ use super::{ApiError, Args, Ctx, Need, Param, Ret, Sides, Spec, Ty};
 use crate::host::game::screen::{
     MAX_COORD, MAX_EVENT, MAX_MESSAGE, MAX_MOVIE, MAX_NAME, MAX_PATH, MAX_REASON, anchor_value,
 };
-use crate::value::ValueLimits;
+use crate::value::{NetValue, ValueLimits};
 
 const fn spec(name: &'static str, params: &'static [Param], returns: &'static [Ty], call: super::Imp) -> Spec {
     Spec { name, sides: Sides::Client, api: 2, params, rest: None, returns, needs: Need::None, call }
@@ -69,6 +69,12 @@ pub static SPECS: &[Spec] = &[
         &[p("event", EVENT), p("options", Ty::Opt(&Ty::Record("ScreenOpenOptions")))],
         &[Ty::Opt(&ID), REASON],
         open,
+    ),
+    spec(
+        "screen.setLook",
+        &[p("screen", Ty::Enum(ssx_core::screen_look::SCREENS)), p("values", Ty::Value)],
+        &[Ty::Bool, REASON],
+        set_look,
     ),
 ];
 
@@ -187,4 +193,52 @@ fn open(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
         Ok(id) => vec![Ret::Num(id as f64), Ret::Nil],
         Err(why) => refused(&why),
     })
+}
+
+// PORT(choice): a look is numbers, colours ({ red, green, blue }, 0 to 1) and tables of texts by name, at most 128, checked
+// whole: a value the screen hasn't, or out of its range, refuses the look and changes nothing.
+fn set_look(ctx: &Ctx, _: &Lua, a: Args) -> Result<Vec<Ret>, ApiError> {
+    use ssx_core::screen_look::{self, Value};
+    let screen = a.str(0).ok_or("no screen")?.to_string();
+    let no = |why: &str| Ok(vec![Ret::Bool(false), Ret::Str(crate::env::cap(why, MAX_REASON))]);
+    let values = super::copy(&a.value(1), &CALL_LIMITS)?;
+    let NetValue::Table(t) = values else { return no("the look is not a table") };
+    if t.len() > 128 {
+        return no("more than 128 values");
+    }
+    let number = |v: &NetValue| if let NetValue::Number(n) = v { Some(*n as f32) } else { None };
+    let mut look = Vec::with_capacity(t.len());
+    for (k, v) in &t {
+        let NetValue::String(k) = k else { return no("a look's values go by name") };
+        let k = String::from_utf8_lossy(k).into_owned();
+        let v = match v {
+            NetValue::Number(n) => Value::Number(*n as f32),
+            NetValue::Table(c) if c.len() == 3 => {
+                let part = |i: usize| {
+                    c.iter()
+                        .find(|(k, _)| matches!(k, NetValue::Number(n) if *n == i as f64))
+                        .and_then(|(_, v)| number(v))
+                };
+                let (Some(r), Some(g), Some(b)) = (part(1), part(2), part(3)) else {
+                    return no(&format!("{k}: a colour is {{ red, green, blue }}"));
+                };
+                Value::Colour([r, g, b])
+            }
+            NetValue::Table(c) => {
+                let text = |v: &NetValue| match v {
+                    NetValue::String(s) => Some(String::from_utf8_lossy(s).into_owned()),
+                    _ => None,
+                };
+                let names = c.iter().map(|(k, v)| Some((text(k)?, text(v)?))).collect::<Option<_>>();
+                let Some(names) = names else { return no(&format!("{k}: neither a colour nor texts by name")) };
+                Value::Names(names)
+            }
+            _ => return no(&format!("{k}: not a number, a colour or texts by name")),
+        };
+        look.push((k, v));
+    }
+    match screen_look::set(&ctx.package, &screen, &look) {
+        Ok(_) => Ok(vec![Ret::Bool(true), Ret::Nil]),
+        Err(why) => no(&why),
+    }
 }

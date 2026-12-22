@@ -24,11 +24,12 @@ pub fn server_exe() -> PathBuf {
     layout::program("avalanche-server")
 }
 
-pub const MANAGED_ENV: [&str; 9] = [
+pub const MANAGED_ENV: [&str; 10] = [
     "SSX_MUSIC",
     "SSX_MUSIC_VOLUME",
     "SSX_SFX",
     "SSX_SFX_VOLUME",
+    "SSX_STEREO",
     "SSX_PARTICLES",
     "SSX_SNOW_TRACKS",
     "SSX_LOCAL_LIGHTS",
@@ -121,6 +122,9 @@ fn env(s: &Settings) -> Vec<(String, String)> {
         set("SSX_SFX", "off");
     } else if s.sfx_volume < 1.0 {
         set("SSX_SFX_VOLUME", &format!("{:.2}", s.sfx_volume));
+    }
+    if s.stereo {
+        set("SSX_STEREO", "on");
     }
     for (on, key) in [
         (s.particles, "SSX_PARTICLES"),
@@ -276,6 +280,14 @@ mod tests {
         assert_eq!(file_name(&tool), if cfg!(windows) { "asset-viewer.exe" } else { "asset-viewer" });
         assert_eq!(tool.env, game.env);
         assert!(!tool.args.iter().any(|a| a == "--game"));
+    }
+
+    #[test]
+    fn stereo_output_is_passed_when_on() {
+        assert!(!env(&Settings::default()).iter().any(|(k, _)| k == "SSX_STEREO"));
+        let on = env(&Settings { stereo: true, ..Settings::default() });
+        assert!(on.contains(&("SSX_STEREO".to_owned(), "on".to_owned())), "{on:?}");
+        assert!(MANAGED_ENV.contains(&"SSX_STEREO"));
     }
 
     #[test]

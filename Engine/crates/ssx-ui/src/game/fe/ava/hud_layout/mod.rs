@@ -97,7 +97,7 @@ impl HudEditor {
     fn set(&mut self, p: Placement) {
         let Some(part) = self.part(self.focus).copied() else { return };
         let id = self.element().id;
-        self.draft.set(id, Placement { rest: Some(part.rest), ..p });
+        self.draft.set(id, Placement { rest: Some(part.rest), pivot: None, ..p });
     }
 
     fn limit_offset(&self, p: Placement) -> Placement {

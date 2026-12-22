@@ -34,9 +34,11 @@ mod exit;
 pub(crate) use exit::ExitWait;
 mod frame;
 mod ghosts;
+pub(crate) mod icon_studio;
 mod intro;
 mod live;
 mod maps;
+mod mod_input;
 mod mod_menus;
 mod pace;
 mod pads;
@@ -50,6 +52,7 @@ mod profile;
 #[cfg(feature = "scripts")]
 mod relaunch;
 mod save;
+mod showcase;
 mod stage;
 mod window;
 mod world;
@@ -446,6 +449,7 @@ struct Shell {
     backdrop: backdrop::BackdropMovie,
     intro: intro::IntroView,
     ready_frames: u32,
+    startup_ahead: bool,
     started: bool,
     hold: u32,
     pending_shots: Vec<String>,
@@ -455,6 +459,7 @@ struct Shell {
     test_launch: Option<(String, f64)>,
     session_launch: bool,
     launch_start_at: f64,
+    mod_input: mod_input::ModInput,
     test_map: Option<(String, f64)>,
     test_map_mode: Option<String>,
     mod_menu_sample: bool,
@@ -483,6 +488,8 @@ struct Shell {
 }
 
 const LAUNCH_BOOT_WAIT: f64 = 20.0;
+/// The equipment icons the Enhanced Menus mod ships made beforehand (in its folder).
+const ICON_PACK: &str = "icons/hd-icons.pack";
 
 pub fn run(mut a: GameArgs) -> Result<AppExit> {
     use ssx_ui::game::fe::host::parse_script;
@@ -498,6 +505,31 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
     let lang = Language::parse(&a.lang).with_context(|| format!("--lang {}", a.lang))?;
     let speech_lang = crate::audio::sfx_input::SpeechLanguage::of(Some(lang));
     let (mods, dev) = mount_mods(&a);
+    // (what the packages ask the menus for, by their manifests)
+    use ssx_core::package_features as features;
+    features::set_packages(mods.iter().flat_map(|r| &r.mounted).map(|m| {
+        let dir = ssx_assets::setup::app_dir().join(ssx_assets::content::mods::MODS_DIR).join(&m.folder);
+        (dir, m.request.clone())
+    }));
+    // (the test peak and its events are added to the game's data as it's read, so before any is)
+    use ssx_assets::content::data::dev_peak;
+    dev_peak::set_enabled(features::asked(features::TEST_PEAK));
+    if dev_peak::enabled() {
+        info!("mods: {}: the Rockies have the Test Peak and its drops", features::TEST_PEAK);
+    }
+    // (the riders in 3-D in the character select and equipment menus, the shop)
+    ssx_core::rider_showcase::set_enabled(features::asked(features::RIDER_SHOWCASE));
+    if ssx_core::rider_showcase::enabled() {
+        info!("mods: feature.riderShowcase: the riders in 3-D, the shop");
+    }
+    // (the equipment's icons rendered from the 3-D models, and drawn for the mods and geotags)
+    use ssx_core::icon_studio as icons;
+    icons::set_enabled(features::asked(features::MODEL_ICONS));
+    if icons::enabled() {
+        info!("mods: {}: the equipment's icons are rendered from the 3-D models", features::MODEL_ICONS);
+        // (the icons the mod ships made beforehand, unpacked into the baked icons once: shown from the first run)
+        icons::set_pack(features::path(features::MODEL_ICONS, ICON_PACK));
+    }
     let dlc = a.dlc_root.as_ref().map(|root| ssx_assets::content::GameContent::of(&a.big_root).mount_dlc(root));
     let id = profile::parse_id(a.profile.as_deref())?;
     let played = profile::resolve(&ssx_assets::setup::app_dir(), a.save.as_deref(), id.as_ref())?;
@@ -875,6 +907,7 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
             backdrop: backdrop::BackdropMovie::new(ssx_assets::content::GameContent::of(&a.big_root)),
             intro,
             ready_frames: 0,
+            startup_ahead: false,
             started: false,
             hold: 0,
             pending_shots: Vec::new(),
@@ -884,6 +917,7 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
             test_launch: a.launch.clone(),
             session_launch: false,
             launch_start_at: 0.0,
+            mod_input: Default::default(),
             test_map: a.launch_map.clone(),
             test_map_mode: a.launch_mode.clone(),
             mod_menu_sample: a.mod_menu_sample,
@@ -946,8 +980,12 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
         .add_systems(Update, ui_reboot.after(shell_step))
         .add_systems(Last, exit::settle_writers)
         .add_systems(Update, game_level::photo_frame.after(shell_step).after(crate::camera::chase::follow))
-        .insert_resource(UiFiles { big_root: a.big_root.clone(), classic: a.classic_front_end });
+        .insert_resource(UiFiles { big_root: a.big_root.clone(), classic: a.classic_front_end })
+        .init_resource::<showcase::ShowcaseState>()
+        .add_systems(Update, showcase::showcase_system.after(shell_step));
     perf_overlay::register(&mut app, a.perf_overlay);
+    lag_marks(&mut app);
+    icon_studio::register(&mut app);
     presence::register(&mut app, a.discord_presence);
     if let Some(scene) = a.benchmark.clone() {
         app.add_plugins(crate::shell::benchmark::record::RecordPlugin(scene))
@@ -1003,4 +1041,49 @@ fn mount_mods(
 
 fn audio_values(list: &[(u16, i32)]) -> Vec<(u32, i32)> {
     list.iter().filter(|(id, _)| (0x21..=0x2A).contains(id)).map(|&(id, v)| (u32::from(id), v)).collect()
+}
+
+/// The frame's stages timed (`SSX_LAG`).
+fn lag_marks(app: &mut App) {
+    use bevy::app::MainScheduleOrder;
+    use bevy::app::{First, Last, PostUpdate, RunFixedMainLoop};
+    use bevy::ecs::schedule::{Schedule, ScheduleLabel};
+    #[derive(ScheduleLabel, Debug, Clone, PartialEq, Eq, Hash)]
+    struct LagMark(&'static str);
+    if !ssx_core::lag::on() {
+        return;
+    }
+    fn add(app: &mut App, after: impl ScheduleLabel, name: &'static str) {
+        let label = LagMark(name);
+        app.add_schedule(Schedule::new(label.clone()));
+        app.world_mut().resource_mut::<MainScheduleOrder>().insert_after(after, label.clone());
+        app.add_systems(label, move || {
+            ssx_core::lag::mark(name);
+            if name == "First, render"
+                && let Some(l) = ssx_core::lag::frame()
+            {
+                info!("{l}");
+            }
+        });
+    }
+    use bevy::render::{Render, RenderSystems as Rs};
+    let r = app.sub_app_mut(RenderApp);
+    r.add_systems(
+        Render,
+        (
+            (|| ssx_core::lag::mark("extract")).in_set(Rs::ExtractCommands),
+            (|| ssx_core::lag::mark("r assets")).after(Rs::PrepareMeshes).before(Rs::CreateViews),
+            (|| ssx_core::lag::mark("r views")).after(Rs::CreateViews).before(Rs::Queue),
+            (|| ssx_core::lag::mark("r queue")).after(Rs::Queue).before(Rs::PhaseSort),
+            (|| ssx_core::lag::mark("r resources")).after(Rs::PrepareResources).before(Rs::PrepareBindGroups),
+            (|| ssx_core::lag::mark("r prepare")).after(Rs::Prepare).before(Rs::Render),
+            (|| ssx_core::lag::mark("r render")).after(Rs::Render).before(Rs::Cleanup),
+        ),
+    );
+    add(app, First, "First, render");
+    add(app, PreUpdate, "PreUpdate");
+    add(app, RunFixedMainLoop, "Fixed");
+    add(app, Update, "Update");
+    add(app, PostUpdate, "PostUpdate");
+    add(app, Last, "Last");
 }

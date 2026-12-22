@@ -238,6 +238,16 @@ impl GameUi {
         if reads && self.fe.as_ref().is_none_or(fe::FrontEnd::reader_reads) {
             let read = self.read_context();
             self.reader.read(read, &mut self.input);
+            // A port addition: back on a port popup with a back event (its No, OK or Cancel) raises that event (the
+            // mods' menus only: off, back does nothing on a popup, as in the game).
+            let back = self.fe.as_ref().filter(|_| ssx_core::rider_showcase::enabled());
+            let back = back.and_then(|f| f.popups.stack.last().and_then(|n| f.popups.def(n)));
+            let back = back.map(|d| d.back.clone()).filter(|e| !e.is_empty());
+            if let Some(event) = back
+                && self.input.take_presses(input::Button::DigitalTwo)
+            {
+                nav_events.push(event);
+            }
             fe::ava::hud_layout::input::pressed(self.fe.as_mut(), self.input.last_press_device());
             let mut cx = vm.ctx(lib, player);
             self.pointer_read(&mut cx);
@@ -272,6 +282,8 @@ impl GameUi {
         if let Some(fe) = self.fe.as_mut() {
             fe::ava::mods::overlay::collect(fe, &mut vm.ctx(lib, player));
         }
+        let mut cx = vm.ctx(lib, player);
+        self.full_list_read(&mut cx);
     }
 
     fn frame_state_step(&mut self) -> bool {

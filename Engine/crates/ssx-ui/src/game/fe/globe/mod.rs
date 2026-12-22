@@ -2,6 +2,7 @@ pub mod audio;
 pub mod clouds;
 pub mod levels;
 pub mod look;
+pub mod markers;
 pub mod nodes;
 pub mod panel;
 pub mod scene;
@@ -99,6 +100,8 @@ fn open_drops(fe: &FrontEnd, level: u32, node: u32) -> Vec<u32> {
             _ => peak == node,
         })
         .filter(|&(d, _, _, t)| (mode == 4 || t == mode) && (fe.profile.drop_state(d) != DropState::Locked || t == 3))
+        // (a port mod: the test peak's events of the kind not shown (Y) are left out)
+        .filter(|&(d, ..)| ssx_assets::content::data::dev_peak::shown(d))
         .map(|(d, ..)| d)
         .collect()
 }
@@ -249,12 +252,68 @@ pub fn peak_drops(fe: &FrontEnd) -> Vec<u32> {
     mode_events(fe)
         .into_iter()
         .filter(|k| fe.career.event(*k).is_some_and(|e| fe.career.peak_and_range(e).0 == fe.globe.peak))
+        .filter(|&k| ssx_assets::content::data::dev_peak::shown(k))
         .collect()
 }
 
 pub fn dpad(fe: &mut FrontEnd, x: f32) {
     if let Some(s) = fe.globe_scene.as_mut() {
         s.dpad = x.clamp(-1.0, 1.0);
+    }
+}
+
+/// The test peak's path on its drop screen (its markers' places top to bottom, then down to where the snow ends), in the
+/// drop screen's own places (`droppos.rnf`'s).
+pub fn test_peak_path(fe: &FrontEnd) -> Option<Vec<(f32, f32)>> {
+    if !test_peak_drop_screen(fe) {
+        return None;
+    }
+    let points = ssx_assets::content::data::dev_peak::path_points(&fe.career.drop_positions.entries);
+    (points.len() >= 2).then_some(points)
+}
+
+/// The test peak's markers as drawn (the screen's billboard clips, by drop): each with its place in the drop screen's
+/// places (`droppos.rnf`'s), so the path can be drawn where the screen really puts them.
+pub fn test_peak_markers(
+    fe: &FrontEnd,
+    boards: Vec<(u32, crate::display::InstanceId)>,
+) -> Vec<((f32, f32), crate::display::InstanceId, bool)> {
+    if !test_peak_drop_screen(fe) {
+        return Vec::new();
+    }
+    boards
+        .into_iter()
+        .filter(|(k, _)| ssx_assets::content::data::dev_peak::is_dev_drop(*k))
+        .map(|(k, id)| (drop_panels::drop_point(fe, k), id, k == fe.globe.drop))
+        .collect()
+}
+
+/// Whether the test peak's drop screen is up (its button bar shows Y "Switch Event").
+pub fn test_peak_drop_screen(fe: &FrontEnd) -> bool {
+    fe.screen == crate::game::fe::screens::id::EXPLORE_DROP
+        && fe.globe.peak == ssx_assets::content::data::dev_peak::PEAK
+}
+
+/// A port mod: Y on the test peak's drop screen turns its events from Trick It to Race It and back. True when the
+/// press is taken.
+pub fn take_test_peak_press(fe: &mut FrontEnd, button: crate::game::input::Button) -> bool {
+    use ssx_assets::content::data::dev_peak;
+    if button != crate::game::input::Button::DigitalThree
+        || fe.screen != crate::game::fe::screens::id::EXPLORE_DROP
+        || fe.globe.peak != dev_peak::PEAK
+    {
+        return false;
+    }
+    let race = dev_peak::toggle_race_mode();
+    fe.note(format!("test peak: {} events (Y)", if race { "Race It" } else { "Trick It" }));
+    fe.play_sound(42);
+    true
+}
+
+/// Up (-1) or down (1) on the d-pad (a port mod: the test peak's drops go down the mountain).
+pub fn dpad_y(fe: &mut FrontEnd, y: f32) {
+    if let Some(s) = fe.globe_scene.as_mut() {
+        s.dpad_y = y.clamp(-1.0, 1.0);
     }
 }
 

@@ -77,6 +77,15 @@ fn each_switch_by_its_name() {
             rewind_history_s: 300,
             rewind_held_speed: HeldSpeed::new(2.5).unwrap(),
             on_foot: true,
+            gear: GearKept {
+                wingsuit: true,
+                ice_axe: true,
+                armour: true,
+                solar: true,
+                oxygen: true,
+                head_lamp: true,
+                pulse_goggles: true,
+            },
         }
     );
     let refused = [
@@ -150,4 +159,28 @@ fn the_sim_rows_hash_a_flag_as_before_and_a_value_by_its_value() {
     let point3 = RuleSwitches::OFF.with("rewinds.heldSpeed", RuleValue::Number(0.3)).unwrap();
     assert_eq!(point3.get("rewinds.heldSpeed"), Some(RuleValue::Number(0.3)));
     assert_eq!(point3.sim_rows(), [("rewinds.heldSpeed", "rewinds.heldSpeed=0.3".to_string())]);
+}
+
+#[test]
+fn each_piece_of_gear_is_kept_by_itself() {
+    type Piece = fn(&GearKept) -> bool;
+    let pieces: [(&str, Piece); 7] = [
+        ("gear.neverWears.wingsuit", |g| g.wingsuit),
+        ("gear.neverWears.iceAxe", |g| g.ice_axe),
+        ("gear.neverWears.armor", |g| g.armour),
+        ("gear.neverWears.solar", |g| g.solar),
+        ("gear.neverWears.oxygen", |g| g.oxygen),
+        ("gear.neverWears.headlamp", |g| g.head_lamp),
+        ("gear.neverWears.pulseGoggles", |g| g.pulse_goggles),
+    ];
+    assert_eq!(RuleSwitches::OFF.gear_kept(), GearKept::NONE);
+    for (name, _) in pieces {
+        let kept = RuleSwitches::OFF.with(name, RuleValue::Bool(true)).expect(name).gear_kept();
+        for (other, on) in pieces {
+            assert_eq!(on(&kept), other == name, "{name} on: {other}");
+        }
+    }
+    let all = RuleSwitches { gear_never_wears: true, ..RuleSwitches::OFF }.gear_kept();
+    assert_eq!(all, GearKept { solar: false, ..all });
+    assert!(pieces.iter().all(|(n, on)| on(&all) != (*n == "gear.neverWears.solar")), "all that wear");
 }

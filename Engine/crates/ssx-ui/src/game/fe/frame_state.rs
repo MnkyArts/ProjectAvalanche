@@ -20,6 +20,8 @@ const BITS: [u32; BUTTONS] =
     [0x1, 0x4, 0x2, 0x8, 0x40, 0x80, 0x20, 0x10, 0x4000, 0x8000, 0x100, 0x800, 0x200, 0x1000, 0x400, 0x2000];
 const LEFT: u32 = 0x1;
 const RIGHT: u32 = 0x2;
+const UP: u32 = 0x4;
+const DOWN: u32 = 0x8;
 const A: u32 = 0x10;
 const B: u32 = 0x20;
 const X: u32 = 0x40;
@@ -293,6 +295,12 @@ pub fn step(fe: &mut FrontEnd, polled: &[PadValues; DEVICES]) -> bool {
         super::globe::stick(fe, x, y);
         if dpad != 0.0 {
             super::globe::dpad(fe, dpad);
+        }
+        // (Hidden Maps: the test peak's drops are up and down)
+        let pressed = |b: u32| fe.front_end_pads.records.records.iter().any(|r| r.connected && r.pressed & b != 0);
+        let y = f32::from(u8::from(pressed(DOWN))) - f32::from(u8::from(pressed(UP)));
+        if y != 0.0 {
+            super::globe::dpad_y(fe, y);
         }
     }
     out.clear_pads

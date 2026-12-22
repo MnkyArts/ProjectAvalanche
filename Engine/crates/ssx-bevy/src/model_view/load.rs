@@ -234,7 +234,7 @@ fn rigged(big_root: &Path, outfit: super::dress::Outfit, lod: usize, notes: &mut
     Ok((Some(Rig { graph, bind, pass }), parts, Vec::new()))
 }
 
-fn clip(big_root: &Path, rig: &SceneGraph, id: &ContentId) -> Result<RigClip, String> {
+pub(crate) fn clip(big_root: &Path, rig: &SceneGraph, id: &ContentId) -> Result<RigClip, String> {
     if id.namespace() != BASE_NAMESPACE {
         return Err(format!("{id}: a package's clip plays in place of a disc clip; name the disc's id"));
     }

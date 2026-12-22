@@ -447,8 +447,124 @@ impl Profile {
         lines
     }
 
+    /// A port addition for mods (Custom Event Menus): each retro rider (the classic riders, `dlc…`: the game's data
+    /// gives them no suit or board to start in) dressed in its signature suit (the career's suit for it), and in the
+    /// default board of the rider it's a retro version of (which its board list shows), when it wears neither a suit
+    /// nor a board. The plain suit an earlier version gave it ("#1") is taken back; a rider with no signature suit
+    /// is given that plain suit still, made as the store makes suits (its first jacket and the pants that go with it,
+    /// no perks, free). Kept in the profile (saved with it). The notes of what was given.
+    pub fn give_retro_defaults(&mut self, db: &CareerDb) -> Vec<String> {
+        use super::store::{KIND_SUIT, SLOT_SUIT_BOTTOM, SLOT_SUIT_TOP};
+        let mut lines = Vec::new();
+        for r in &db.riders {
+            let (name, portrait) = (r.name.to_lowercase(), r.portrait.to_lowercase());
+            let Some(base) = name.strip_prefix("dlc").or_else(|| portrait.strip_prefix("dlc")) else { continue };
+            let base = base.to_string();
+            let item_exists = |k: u32| db.items.iter().any(|i| i.key == k);
+            // (its default suit: the one given already, else one made now; any suits bought for it are kept as well)
+            let parts = |slot: i64| {
+                let mut v: Vec<_> =
+                    db.descriptions.iter().filter(|d| d.rider == r.key && d.slot == slot && !d.excluded).collect();
+                v.sort_by_key(|d| (d.id, d.key));
+                v
+            };
+            // (its signature suit, the career's own for it: that's its suit; the plain suit an earlier version gave it
+            // (its first design, "#1") taken back)
+            let suits = || db.items.iter().filter(|i| i.kind == KIND_SUIT && i.rider == r.key);
+            let signature = suits().find(|i| i.default).or_else(|| suits().next()).map(|i| i.key);
+            if signature.is_some() {
+                let given: Vec<u32> = self
+                    .generated
+                    .iter()
+                    .filter(|(_, g)| {
+                        g.kind == KIND_SUIT
+                            && g.charlock == r.key
+                            && (g.cost, g.rarity, g.level, g.wall_id, g.sponsor) == (0, 0, 0, -1, 0)
+                            && g.name_format == [0; 4]
+                            && g.stats.iter().all(|s| s.0 == -1)
+                    })
+                    .map(|(&k, _)| k)
+                    .collect();
+                for k in given {
+                    self.generated.remove(&k);
+                    lines.push(format!("retro riders: {}'s plain suit ({k:#x}) taken back", r.name));
+                }
+            }
+            let (tops, bottoms) = (parts(SLOT_SUIT_TOP), parts(SLOT_SUIT_BOTTOM));
+            let pair = tops.first().filter(|_| signature.is_none()).map(|top| {
+                let bottom = bottoms.iter().find(|b| b.id == top.id).or(bottoms.first()).map_or(0, |b| b.key);
+                [top.key, bottom]
+            });
+            let suit = pair.map(|descriptions| {
+                let given = self
+                    .generated
+                    .iter()
+                    .find(|(_, g)| {
+                        g.kind == KIND_SUIT
+                            && g.charlock == r.key
+                            && g.cost == 0
+                            && g.rarity == 0
+                            && g.descriptions == descriptions
+                            && g.stats.iter().all(|s| s.0 == -1)
+                    })
+                    .map(|(&k, _)| k);
+                given.unwrap_or_else(|| {
+                    let equip_id = self.next_equip_id();
+                    self.generated.insert(
+                        equip_id,
+                        GeneratedItem {
+                            equip_id,
+                            kind: KIND_SUIT,
+                            slot: SLOT_SUIT_TOP,
+                            level: 0,
+                            rarity: 0,
+                            cost: 0,
+                            charlock: r.key,
+                            descriptions,
+                            stats: [(-1, 0); 6],
+                            name_format: [0; 4],
+                            wall_id: -1,
+                            sponsor: 0,
+                        },
+                    );
+                    lines.push(format!("retro riders: {} given a default suit ({equip_id:#x})", r.name));
+                    equip_id
+                })
+            });
+            let board = fnv1(format!("board_{base}_default").as_bytes());
+            let stats = self.riders.entry(r.key).or_default();
+            let suit_ok = match stats.last_suit {
+                (k, 0) => item_exists(k),
+                (k, 1) => self.generated.contains_key(&k),
+                _ => false,
+            };
+            if !suit_ok && let Some(k) = signature {
+                stats.last_suit = (k, 0);
+                lines.push(format!("retro riders: {} dressed in its signature suit", r.name));
+            } else if !suit_ok && let Some(k) = suit {
+                stats.last_suit = (k, 1);
+                lines.push(format!("retro riders: {} dressed in its suit", r.name));
+            }
+            let board_ok = match stats.last_board {
+                (k, 0) => item_exists(k),
+                (k, 1) => self.generated.contains_key(&k),
+                _ => false,
+            };
+            if !board_ok && item_exists(board) {
+                stats.last_board = (board, 0);
+                lines.push(format!("retro riders: {} given board_{base}_default", r.name));
+            }
+        }
+        lines
+    }
+
     pub fn credits(&self) -> i64 {
         self.attribs.get(&ATTRIB_CREDITS).copied().unwrap_or(0)
+    }
+
+    /// Takes back credits paid out early (a ride's geotags, paid as they're collected and again in its total).
+    pub fn take_back_credits(&mut self, amount: i64) {
+        self.add_credits(-amount, true);
     }
 
     pub fn award_badge(&mut self, key: u32) -> bool {
@@ -496,7 +612,12 @@ impl Profile {
     }
 
     pub fn drop_state(&self, drop: u32) -> DropState {
-        self.drop_states.get(&drop).copied().unwrap_or_default()
+        match self.drop_states.get(&drop) {
+            Some(&s) => s,
+            // (a port mod: the test peak's events are open from the start)
+            None if crate::content::data::dev_peak::is_dev_drop(drop) => DropState::Unlocked,
+            None => DropState::default(),
+        }
     }
 
     pub fn range_word(&self, mode: i64, range: u32) -> u32 {

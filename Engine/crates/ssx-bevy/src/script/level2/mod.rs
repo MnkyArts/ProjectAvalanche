@@ -179,9 +179,13 @@ fn shell_of(ui: &GameUi, ride: Option<&crate::ride::Ride>, level: Option<&LevelG
         (None, id::MAIN_MENU) => "main_menu",
         _ => "menu",
     };
-    let view = (state == "menu")
-        .then(|| port_view.or_else(|| nav_event(screen).map(|e| e.trim_start_matches("go_to_").to_string())))
-        .flatten();
+    // PORT(choice): a paused ride names the port's own screen over the pause menu too (the HUD's layout screen:
+    // "avahudlayoutpause"), so scripts can stay out of its way; the pause menu itself names none.
+    let view = match state {
+        "menu" => port_view.or_else(|| nav_event(screen).map(|e| e.trim_start_matches("go_to_").to_string())),
+        "paused" => port_view,
+        _ => None,
+    };
     let event = event.filter(|_| matches!(state, "ride" | "paused" | "results"));
     ShellView { state, view, session, event }
 }

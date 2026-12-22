@@ -141,6 +141,41 @@ pub fn light_state(key: u32, preset: &LightingPreset) -> ssx_ui::game::fe::globe
     }
 }
 
+/// The Rockies' tracks, whose drops' lighting a test peak track takes (the test peak stands among them).
+const TEST_TRACK_DONORS: [&str; 5] = ["rockies0701", "rockies0702", "rockies0703", "rockies0704", "rockies0705"];
+
+/// The lighting a test peak track is lit by: the Rockies drop's (not a night's, a whiteout's or a storm's) whose sun is
+/// highest in the sky (a clear day's), if any can be read.
+fn test_track_lighting(big_root: &Path) -> Option<ssx_assets::track_lighting::Drop> {
+    let mut best: Option<(f32, ssx_assets::track_lighting::Drop)> = None;
+    for t in TEST_TRACK_DONORS {
+        let Ok(drops) = load_track_drops(big_root, t) else { continue };
+        for d in drops {
+            let n = d.lighting.name.to_ascii_lowercase();
+            if n == "default_lighting"
+                || ["night", "whiteout", "storm", "fog", "dusk", "dark"].iter().any(|w| n.contains(w))
+            {
+                continue;
+            }
+            let Some(dir) = d.lighting.vector("dirLight_Direction") else { continue };
+            let v = Vec3::new(dir[0], dir[1], dir[2]).normalize_or_zero();
+            let height = v.y.abs();
+            if best.as_ref().is_none_or(|b| height > b.0) {
+                best = Some((height, d));
+            }
+        }
+    }
+    let found = best.map(|b| b.1);
+    match &found {
+        Some(d) => bevy::prelude::info!(
+            "lighting: a test peak track lit by the Rockies' {} (in place of default_lighting)",
+            d.lighting.name
+        ),
+        None => warn!("lighting: no Rockies lighting found for a test peak track: default_lighting"),
+    }
+    found
+}
+
 pub fn load(big_root: &Path, track: &str, select: &DropSelect) -> Result<GameLighting> {
     let drops = load_track_drops(big_root, track)?;
     if drops.is_empty() {
@@ -167,7 +202,17 @@ pub fn load(big_root: &Path, track: &str, select: &DropSelect) -> Result<GameLig
         }
     }
     let drop = &drops[drop_index];
-    let preset = drop.lighting.clone();
+    // (a port mod (Hidden Maps): a test peak track is lit by the disc's fallback `default_lighting` (a low dusk sun: the
+    // snow washed out in its glare and haze, and the long shadows it casts streaking and flickering over the slopes);
+    // it's lit as the Rockies around it are instead: the Rockies drops' lighting with the sun highest)
+    let test_donor = (ssx_assets::content::data::dev_peak::is_test_track(track)
+        && drop.lighting.name == "default_lighting")
+        .then(|| test_track_lighting(big_root))
+        .flatten();
+    let (preset, postfx) = match &test_donor {
+        Some(d) => (d.lighting.clone(), d.postfx.clone().or_else(|| drop.postfx.clone())),
+        None => (drop.lighting.clone(), drop.postfx.clone()),
+    };
     preset.vector("dirLight_Direction").context("preset has no dirLight_Direction")?;
     let Directions { sun, sun_offset, bounce, fill, rim_offset_dir } = Directions::of(&preset);
     let reflect_cube = preset
@@ -181,6 +226,10 @@ pub fn load(big_root: &Path, track: &str, select: &DropSelect) -> Result<GameLig
         .unwrap_or_default();
     let key = preset_key(&preset.name);
     presets.insert(key, preset.clone());
+    // (a test track's own triggers fade back to its `default_lighting`: the Rockies' lighting in its place too)
+    if test_donor.is_some() {
+        presets.insert(service::DEFAULT_LIGHTING, preset.clone());
+    }
     let service = service::LightingService::new(key, &presets);
     let level = ssx_assets::content::GameContent::of(big_root).level_packages(track, &preset);
     let fade = ssx_ui::game::fe::globe_look::LightFade { target: light_state(key, &preset), ..Default::default() };
@@ -190,7 +239,7 @@ pub fn load(big_root: &Path, track: &str, select: &DropSelect) -> Result<GameLig
         drop_key: drops[drop_index].key,
         drop_count: drops.len(),
         available,
-        postfx: drop.postfx.clone(),
+        postfx,
         preset,
         sun,
         sun_offset,

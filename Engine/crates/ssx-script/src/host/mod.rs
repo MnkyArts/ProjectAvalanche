@@ -20,6 +20,8 @@ mod tick;
 pub mod wire;
 pub(crate) mod world;
 
+pub use self::storage::merge_packages;
+
 use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::marker::PhantomData;

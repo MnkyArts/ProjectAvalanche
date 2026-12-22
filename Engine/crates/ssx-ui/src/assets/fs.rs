@@ -11,6 +11,9 @@ pub trait FileSource: Send + Sync {
     fn exists(&self, path: &str) -> bool;
     fn list(&self, dir: &str, extension: &str) -> Vec<String>;
     fn image(&self, path: &str) -> Result<ImageData>;
+    fn replaced_size(&self, _path: &str) -> Option<(u32, u32)> {
+        None
+    }
     fn is_content_image(&self, _path: &str) -> bool {
         false
     }
@@ -64,6 +67,11 @@ impl FileSource for Layered {
             Some(l) => l.image(path),
             None => base[0].image(path),
         }
+    }
+
+    fn replaced_size(&self, path: &str) -> Option<(u32, u32)> {
+        let (top, base) = self.layers.split_at(self.layers.len() - 1);
+        top.iter().find(|l| l.exists(path)).unwrap_or(&base[0]).replaced_size(path)
     }
 
     fn is_content_image(&self, path: &str) -> bool {
@@ -244,7 +252,7 @@ impl FileSource for Disc {
     }
 
     fn exists(&self, path: &str) -> bool {
-        self.find(path).is_some() || self.is_content_image(path)
+        self.find(path).is_some() || self.is_content_image(path) || is_dev_peak_image(path)
     }
 
     fn content(&self) -> Option<std::sync::Arc<ssx_assets::content::GameContent>> {
@@ -252,6 +260,10 @@ impl FileSource for Disc {
     }
 
     fn is_content_image(&self, path: &str) -> bool {
+        // (the test peak's picture is drawn, not read: the menus load it as an image, not a movie file)
+        if is_dev_peak_image(path) {
+            return true;
+        }
         ssx_assets::content::textures::ui_image_id(&normalise(path))
             .is_some_and(|id| ssx_assets::content::GameContent::of(&self.root).has(&id))
     }
@@ -260,14 +272,35 @@ impl FileSource for Disc {
         Disc::list(self, dir, extension)
     }
 
+    fn replaced_size(&self, path: &str) -> Option<(u32, u32)> {
+        let id = ssx_assets::content::textures::common_texture_id(&normalise(path))?;
+        let content = ssx_assets::content::GameContent::of(&self.root);
+        if content.winner_layer(&id)? == ssx_content::Layer::Base {
+            return None;
+        }
+        let found = content.base_texture(&id, &ssx_content::texture::Want::PLANE).ok()?;
+        found.texture.levels.first().map(|l| (l.width, l.height))
+    }
+
     fn image(&self, path: &str) -> Result<ImageData> {
         let full = normalise(path);
+        if is_dev_peak_image(path) {
+            return Ok(dev_peak_image(path));
+        }
         if !(full.ends_with(".xpr") || full.ends_with(".dds")) {
             bail!("{path}: no reader for this image type");
         }
         let id = ssx_assets::content::textures::ui_image_id(&full)
             .or_else(|| ssx_assets::content::textures::common_texture_id(&full));
         let content = ssx_assets::content::GameContent::of(&self.root);
+        if let Some(retro) = retro_portrait(&full)
+            && content.has(&retro)
+            && let Ok(found) = content.texture(&retro, &ssx_content::texture::Want::PLANE)
+            && let Some(level) = found.texture.levels.into_iter().next()
+            && let Some(rgba) = level.images.into_iter().next()
+        {
+            return Ok(ImageData { width: level.width, height: level.height, rgba, source: path.to_string() });
+        }
         if let Some(id) = &id {
             content.recipe_wanted(id);
         }
@@ -293,11 +326,81 @@ impl FileSource for Disc {
     }
 }
 
+/// The Enhanced Menus game update: the retro riders' portraits (the DLC's `dlc<rider>` pictures) from the
+/// enhanced-menus mod's own, which v0.4.3's packages can't replace by id (the base game has no ids for the DLC's
+/// pictures). A full portrait of its own for the card (`locked/`) and every suit's bottom half (`pants/`), and a blank
+/// over it for every suit's top half (`jacket/`); none while the mod (its `texture/retro/...`) isn't mounted.
+fn retro_portrait(path: &str) -> Option<ssx_content::ContentId> {
+    let lower = path.to_ascii_lowercase();
+    let at = lower.find("riderportraitslarge/")? + "riderportraitslarge/".len();
+    let (folder, file) = lower[at..].split_once('/')?;
+    let stem = file.strip_suffix(".dds").or_else(|| file.strip_suffix(".xpr")).unwrap_or(file);
+    let rider = stem.split('_').next()?;
+    if !rider.starts_with("dlc") || rider.len() <= 3 || !rider.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return None;
+    }
+    let name = match folder {
+        "locked" | "pants" => rider,
+        "jacket" => "blank",
+        _ => return None,
+    };
+    format!("enhanced-menus:texture/retro/{name}").parse().ok()
+}
+
 fn overlay_file(winner: Option<ssx_content::Layer>, overlay: impl FnOnce() -> Option<PathBuf>) -> Option<PathBuf> {
     if winner.is_some_and(|layer| layer > ssx_content::Layer::Base) {
         return None;
     }
     overlay()
+}
+
+fn is_dev_peak_image(path: &str) -> bool {
+    // (asked for by the menus with their folder in front: `data/common/fe/assets/peak/…`)
+    normalise(path).ends_with(ssx_assets::content::data::dev_peak::IMAGE)
+}
+
+/// A port mod: the test peak's picture, drawn here (no file has it): "{ }" in white on black, the developers' sign.
+fn dev_peak_image(path: &str) -> ImageData {
+    const W: u32 = 512;
+    const H: u32 = 288;
+    const HALF: f32 = 9.0;
+    // (the left brace as quadratic curves (start, control, end); the right one is it mirrored. The peak box shows the
+    // picture stretched taller than it is and cut off at the bottom: its middle as shown is about 131.5 px down, not
+    // 144, so the braces are centred there)
+    const LEFT: [[(f32, f32); 3]; 6] = [
+        [(218.0, 71.5), (190.0, 71.5), (190.0, 97.5)],
+        [(190.0, 97.5), (190.0, 106.5), (190.0, 115.5)],
+        [(190.0, 115.5), (190.0, 131.5), (164.0, 131.5)],
+        [(164.0, 131.5), (190.0, 131.5), (190.0, 147.5)],
+        [(190.0, 147.5), (190.0, 156.5), (190.0, 165.5)],
+        [(190.0, 165.5), (190.0, 191.5), (218.0, 191.5)],
+    ];
+    let mirror = |q: [(f32, f32); 3]| q.map(|(x, y)| (W as f32 - x, y));
+    let mut strokes: Vec<((f32, f32), (f32, f32))> = Vec::new();
+    for q in LEFT.into_iter().chain(LEFT.map(mirror)) {
+        let at = |t: f32| {
+            let (u, [a, b, c]) = (1.0 - t, q);
+            (u * u * a.0 + 2.0 * u * t * b.0 + t * t * c.0, u * u * a.1 + 2.0 * u * t * b.1 + t * t * c.1)
+        };
+        for i in 0..12 {
+            strokes.push((at(i as f32 / 12.0), at((i + 1) as f32 / 12.0)));
+        }
+    }
+    let distance = |p: (f32, f32), (a, b): ((f32, f32), (f32, f32))| {
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let t = (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / (dx * dx + dy * dy).max(1e-9)).clamp(0.0, 1.0);
+        ((p.0 - a.0 - t * dx).powi(2) + (p.1 - a.1 - t * dy).powi(2)).sqrt()
+    };
+    let mut rgba = Vec::with_capacity((W * H * 4) as usize);
+    for y in 0..H {
+        for x in 0..W {
+            let p = (x as f32 + 0.5, y as f32 + 0.5);
+            let d = strokes.iter().map(|&s| distance(p, s)).fold(f32::MAX, f32::min);
+            let v = ((HALF + 0.5 - d).clamp(0.0, 1.0) * 255.0) as u8;
+            rgba.extend_from_slice(&[v, v, v, 255]);
+        }
+    }
+    ImageData { width: W, height: H, rgba, source: path.to_string() }
 }
 
 pub fn join(dir: &str, url: &str) -> String {

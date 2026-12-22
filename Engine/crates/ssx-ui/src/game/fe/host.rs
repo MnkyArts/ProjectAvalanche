@@ -25,8 +25,16 @@ pub enum Step {
     Click(crate::game::pointer::MouseButton),
     PointerHold(crate::game::pointer::MouseButton, bool),
     Wheel(i32),
+    /// The window's own mouse, as the real one's (`wclick`, `wrclick`, `wwheel:N`, after a `wmove`).
+    WindowClick(crate::game::pointer::MouseButton),
+    WindowWheel(i32),
     Display(crate::game::display_class::DisplayClass),
-    Input { id: String, down: bool },
+    Input {
+        id: String,
+        down: bool,
+    },
+    /// `+<seconds>:<step>`: the step runs that long after the one before it, once the menus have settled.
+    After(f64, Box<Step>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,17 +103,31 @@ pub fn parse_script(s: &str) -> Result<Vec<(f64, Step)>> {
     let mut out = Vec::new();
     let mut pieces = s.split(',').map(str::trim).filter(|x| !x.is_empty());
     let mut n = 0usize;
+    let mut last_t = 0.0f64;
     while let Some(item) = pieces.next() {
         n += 1;
         let (t, what) = item.split_once(':').with_context(|| format!("script item {item:?}: <seconds>:<step>"))?;
+        // PORT(choice): test switch, no game behaviour: `+0.2:a` presses A 0.2 s after the step before, once the menus
+        // are idle (no movie, the UI manager reading the pad, no nav event in flight, the globe still, nothing saving), so a walk goes as fast as the
+        // menus allow instead of waiting out fixed times.
+        if let Some(gap) = t.strip_prefix('+') {
+            let gap: f64 = gap.parse().with_context(|| format!("script time {t:?}"))?;
+            anyhow::ensure!(gap.is_finite() && gap >= 0.0, "script time {t:?}: a gap of 0 s or more");
+            let mut inner = parse_script(&format!("0:{what}"))?;
+            anyhow::ensure!(inner.len() == 1, "script item {item:?}: one step after a + time");
+            out.push((last_t, Step::After(gap, Box::new(inner.remove(0).1))));
+            continue;
+        }
         if let Some(x) = what.strip_prefix("move:").or_else(|| what.strip_prefix("wmove:")) {
             let t: f64 = t.parse().with_context(|| format!("script time {t:?}"))?;
             let y = pieces.next().with_context(|| format!("script step {what:?}: <x>,<y>"))?;
             let (x, y) = pointer_point(x, y)?;
             out.push((t, if what.starts_with('w') { Step::WindowMove(x, y) } else { Step::PointerMove(x, y) }));
+            last_t = t;
             continue;
         }
         let t: f64 = t.parse().with_context(|| format!("script time {t:?}"))?;
+        last_t = t;
         let step = if let Some(b) = script_button(what) {
             Step::Press(b)
         } else {
@@ -123,6 +145,13 @@ pub fn parse_script(s: &str) -> Result<Vec<(f64, Step)>> {
                 "quickchat" => Step::Chat(true),
                 "click" => Step::Click(crate::game::pointer::MouseButton::Left),
                 "rclick" => Step::Click(crate::game::pointer::MouseButton::Right),
+                "wclick" => Step::WindowClick(crate::game::pointer::MouseButton::Left),
+                "wrclick" => Step::WindowClick(crate::game::pointer::MouseButton::Right),
+                w if w.starts_with("wwheel:") => {
+                    let n: i32 = w[7..].parse().with_context(|| format!("script step {w:?}: wwheel:<notches>"))?;
+                    anyhow::ensure!((-64..=64).contains(&n), "script step {w:?}: at most 64 notches");
+                    Step::WindowWheel(n)
+                }
                 w if w.starts_with("mhold=") || w.starts_with("mlift=") => {
                     use crate::game::pointer::MouseButton as M;
                     let b = match &w[6..] {
@@ -201,6 +230,16 @@ pub fn parse_script(s: &str) -> Result<Vec<(f64, Step)>> {
     Ok(out)
 }
 
+/// The menus take a scripted press: no movie, the UI manager's reader on, the nav and the globe idle, nothing saving.
+pub fn menus_settled(ui: &GameUi) -> bool {
+    let Some(fe) = ui.fe.as_ref() else { return false };
+    fe.movie.is_none()
+        && fe.reader_reads()
+        && ui.nav.idle()
+        && !fe.savemgr.busy()
+        && !fe.globe_scene.as_ref().is_some_and(|s| s.entity_busy())
+}
+
 pub fn script_interrupt(ui: &mut GameUi, step: &Step) {
     match *step {
         Step::Pad(on) => ui.fe_call(|fe, env| super::pads::connection(fe, env, usize::from(SCRIPT_DEVICE), on)),
@@ -253,6 +292,8 @@ pub struct Host {
     pub viewer_movie_frame: Option<i32>,
     pointer_release: Vec<crate::game::pointer::MouseButton>,
     pub window_moves: Vec<(f32, f32)>,
+    pub window_clicks: Vec<crate::game::pointer::MouseButton>,
+    pub window_wheel: i32,
     pub displays: Vec<crate::game::display_class::DisplayClass>,
     pub inputs: Vec<(String, bool)>,
     pub script_pointer: bool,
@@ -262,6 +303,8 @@ pub struct Host {
     pub ride_win: Option<f32>,
     ride_rows: Vec<u32>,
     pub exit_asked: bool,
+    settled_since: Option<f64>,
+    last_step_at: f64,
     stat_names: Option<std::sync::Arc<std::collections::BTreeMap<u32, String>>>,
 }
 
@@ -339,6 +382,8 @@ impl Host {
             viewer_movie_frame: None,
             pointer_release: Vec::new(),
             window_moves: Vec::new(),
+            window_clicks: Vec::new(),
+            window_wheel: 0,
             displays: Vec::new(),
             inputs: Vec::new(),
             script_pointer: false,
@@ -348,6 +393,8 @@ impl Host {
             ride_win: None,
             ride_rows: Vec::new(),
             exit_asked: false,
+            settled_since: None,
+            last_step_at: 0.0,
             stat_names: None,
         }
     }
@@ -407,8 +454,33 @@ impl Host {
         for b in std::mem::take(&mut self.pointer_release) {
             ui.pointer_button(b, false);
         }
+        const SETTLE_S: f64 = 0.12;
+        let settled = matches!(self.phase, Phase::Menus | Phase::Riding) && menus_settled(ui);
+        self.settled_since = if settled { self.settled_since.or(Some(self.time)) } else { None };
         while self.script.first().is_some_and(|(t, _)| *t <= self.time) {
+            if let Some((_, Step::After(gap, inner))) = self.script.first() {
+                let waited = self.time - self.last_step_at >= *gap;
+                let calm = self.settled_since.is_some_and(|s| self.time - s >= SETTLE_S);
+                // the start screen reads only Start, and the hub nothing under the port's intro: the other presses wait
+                // for the front end proper
+                let start_screen = ui
+                    .fe
+                    .as_ref()
+                    .is_some_and(|f| f.frame_state == super::frame_state::FrameState::Startup || f.ava.intro.covers());
+                let any_time = matches!(**inner, Step::Press(Button::Start) | Step::Shot(_) | Step::SkipMovie);
+                if !(waited && calm && (any_time || !start_screen)) {
+                    break;
+                }
+            }
             let (_, step) = self.script.remove(0);
+            self.last_step_at = self.time;
+            let step = match step {
+                Step::After(_, s) => {
+                    self.settled_since = None;
+                    *s
+                }
+                s => s,
+            };
             match step {
                 Step::Press(b) => {
                     self.note(format!("press {b:?}"));
@@ -463,6 +535,16 @@ impl Host {
                     self.window_moves.push((x, y));
                     self.script_pointer = true;
                 }
+                Step::WindowClick(b) => {
+                    self.note(format!("window {b:?} click (script)"));
+                    self.window_clicks.push(b);
+                    self.script_pointer = true;
+                }
+                Step::WindowWheel(n) => {
+                    self.note(format!("window wheel {n} (script)"));
+                    self.window_wheel += n;
+                    self.script_pointer = true;
+                }
                 Step::Click(b) => {
                     self.note(format!("pointer {b:?} click (script)"));
                     ui.pointer_button(b, true);
@@ -487,6 +569,7 @@ impl Host {
                     self.note(format!("{} {id} (script)", if down { "press" } else { "release" }));
                     self.inputs.push((id, down));
                 }
+                Step::After(..) => {}
             }
         }
         self.movies(ui, dt);
@@ -504,6 +587,11 @@ impl Host {
     }
 
     pub fn press(&mut self, ui: &mut GameUi, b: Button) {
+        // (the added menus (the equipment screen's shop, its drop-downs, the suit window) take a scripted press as they
+        // take a pad's, before the game's menus get it)
+        if ui.fe.as_mut().is_some_and(|fe| super::equipment::added_menus_take(fe, b, SCRIPT_DEVICE)) {
+            return;
+        }
         if !ui.press(SCRIPT_DEVICE, b) {
             self.note(format!("press {b:?}: no button of a pad"));
         }
@@ -716,6 +804,16 @@ impl Host {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn script_after() {
+        let s = parse_script("10:a,+0.2:down,+0:shot=x").unwrap();
+        assert_eq!(s[0], (10.0, Step::Press(Button::DigitalOne)));
+        assert_eq!(s[1], (10.0, Step::After(0.2, Box::new(Step::Press(Button::DpadDown)))));
+        assert_eq!(s[2], (10.0, Step::After(0.0, Box::new(Step::Shot("x".into())))));
+        assert!(parse_script("+x:a").is_err());
+        assert!(parse_script("+-1:a").is_err());
+    }
 
     #[test]
     fn script() {

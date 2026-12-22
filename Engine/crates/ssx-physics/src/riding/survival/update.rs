@@ -61,7 +61,7 @@ impl SurvivalState {
                 self.ticks_since_damaged = 0.0;
                 let dmg = laps * d.per_level.impact_damage * damage;
                 if self.armour > 0.0 {
-                    if !f.gear_never_wears {
+                    if !f.kept.armour {
                         let k = r.physical_damage_modifier * t.base_armour_damage_modifier;
                         self.armour = (self.armour - k * dmg).max(0.0);
                     }
@@ -118,6 +118,29 @@ impl SurvivalState {
 }
 
 impl SurvivalState {
+    // PORT(choice): the gear a single-player package keeps, full again (switched on during a run once some of it has
+    // worn, or run out). Gear the rider doesn't wear is left as it is.
+    pub fn refill(&mut self, kept: &ssx_assets::career::switches::GearKept, r: &ResolvedCharacterProperties) {
+        if kept.armour && r.physical_damage_modifier > 0.0 {
+            self.armour = 1.0;
+        }
+        if kept.ice_axe {
+            self.ice_axe_effectiveness = 1.0;
+        }
+        if kept.oxygen {
+            self.oxygen_tank = self.oxygen_tank.max(1.0);
+        }
+        if kept.head_lamp {
+            self.head_lamp_battery = 1.0;
+        }
+        if kept.pulse_goggles {
+            self.pulse_goggles_battery = 1.0;
+        }
+        if kept.solar && r.temperature_gain_modifier > 0.0 {
+            (self.temperature, self.temperature_max, self.total_temperature_loss) = (1.0, 1.0, 0.0);
+        }
+    }
+
     pub fn ice_axe_wear(
         &mut self,
         t: &SurvivalTuning,
@@ -127,7 +150,7 @@ impl SurvivalState {
         dt: f32,
     ) {
         let thr = t.ice_axe_damage_threshold;
-        if !f.running() || f.gear_never_wears || chop <= thr {
+        if !f.running() || f.kept.ice_axe || chop <= thr {
             return;
         }
         let rate = t.base_ice_axe_damage_rate / r.ice_axe_durability_modifier;
@@ -153,7 +176,10 @@ impl SurvivalState {
         dt: f32,
     ) {
         if f.running() {
-            if self.shade < 0.5 {
+            // PORT(choice): a package's `gear.neverWears.solar`: the rider wearing a solar panel loses no warmth. The
+            // console's panel only warms the rider again in the sun.
+            if f.kept.solar && r.temperature_gain_modifier > 0.0 {
+            } else if self.shade < 0.5 {
                 let loss = (self.lap_count + 1) as f32
                     * d.per_level.temperature_damage
                     * dt
@@ -207,7 +233,7 @@ impl SurvivalState {
             if self.oxygen_use_requested && self.oxygen_tank > 0.0 && usage > 0.0 {
                 let used = t.base_oxygen_tank_usage_rate * dt * usage;
                 let mut frac = 1.0;
-                if f.gear_never_wears {
+                if f.kept.oxygen {
                 } else if used > self.oxygen_tank {
                     frac = self.oxygen_tank / used;
                     self.oxygen_tank = 0.0;
@@ -246,15 +272,15 @@ impl SurvivalState {
     }
 
     pub fn update_batteries(&mut self, t: &SurvivalTuning, r: &ResolvedCharacterProperties, f: RunFlags, dt: f32) {
-        if !f.running() || f.gear_never_wears {
+        if !f.running() {
             return;
         }
         let laps = (self.lap_count + 1) as f32;
-        if self.head_lamp_battery > 0.0 {
+        if self.head_lamp_battery > 0.0 && !f.kept.head_lamp {
             let k = 1.0 / (t.base_head_lamp_battery_life * r.head_lamp_battery_modifier) * laps;
             self.head_lamp_battery = (self.head_lamp_battery - k * dt).max(0.0);
         }
-        if self.pulse_goggles_battery > 0.0 {
+        if self.pulse_goggles_battery > 0.0 && !f.kept.pulse_goggles {
             let k = 1.0 / (t.base_pulse_goggles_battery_life * r.pulse_goggles_battery_modifier) * laps;
             self.pulse_goggles_battery = (self.pulse_goggles_battery - k * dt).max(0.0);
         }

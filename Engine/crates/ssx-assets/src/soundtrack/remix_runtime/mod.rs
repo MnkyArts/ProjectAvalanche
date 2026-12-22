@@ -157,6 +157,7 @@ struct Inst {
 }
 
 pub struct Remix {
+    prefix: &'static str,
     mem: Mem,
     insts: Vec<Inst>,
     stamp: u32,
@@ -178,6 +179,27 @@ const DT: f32 = crate::remix::TICK;
 impl Remix {
     pub fn load(big_root: &Path, g: &mut Graph) -> Result<Self> {
         let set = crate::remix::RemixPatches::load(big_root)?;
+        Ok(Self::build(set, g, "", &["MusicSubmix", "UserMusicSubmix"], "Music_Master_BUS", true))
+    }
+
+    pub fn for_scripts(set: crate::remix::RemixPatches, g: &mut Graph) -> Self {
+        use crate::sfx_bus::{SCRIPT_MASTER, SCRIPT_REMIX, SCRIPT_SUBMIX};
+        Self::build(set, g, SCRIPT_REMIX, &[SCRIPT_SUBMIX], SCRIPT_MASTER, false)
+    }
+
+    pub fn follow(&mut self, game: &Self) {
+        self.inputs.clone_from(&game.inputs);
+        self.remix_setting = game.remix_setting;
+    }
+
+    fn build(
+        set: crate::remix::RemixPatches,
+        g: &mut Graph,
+        prefix: &'static str,
+        from: &[&str],
+        into: &str,
+        pitch: bool,
+    ) -> Self {
         let mut mem = Mem::default();
         let mut outputs = Vec::new();
         let mut insts = Vec::new();
@@ -200,6 +222,7 @@ impl Remix {
             }
         }
         let mut r = Self {
+            prefix,
             mem,
             insts,
             stamp: 0,
@@ -219,7 +242,7 @@ impl Remix {
             let states = (0..r.insts[i].patch.modules.len()).map(|m| r.init_module(i, m, g)).collect();
             r.insts[i].state = states;
         }
-        r.pitch_var = Some(g.vars.resolve(0, "gPitchIn"));
+        r.pitch_var = pitch.then(|| g.vars.resolve(0, "gPitchIn"));
         // TODO(guess): eager startup pre-runs replace the retail pending-port readiness lifecycle (0x83612830 leaves input pointers null; 0x836110A8 gates activation in 0x83618C68 on all bound ports): each wrapper's frame callback 0x830F9188 moves one phase per call (resource request 0x835FAB08, load poll 0x830F90A0, create with key 0, connect ports, run),
         // new instances wait on the pending list System +0x18C, and 0x83618C68 moves only the ready ones (instance +0x40: every port pointer bound) to the active list +0x19C; settle: the resource / tick phases (when a resource completes, the wrapper frames against the audio jobs: a trace or a capture) before porting the schedule.
         r.run(g);
@@ -230,16 +253,17 @@ impl Remix {
         r.run(g);
         if let Some(l) = r.member("HarmonyMusicBuses", "Harmony Music Interface", "Music Input") {
             let acc = r.handle_acc(r.mem.word(l));
-            g.redirect_send("MusicSubmix", acc);
-            g.redirect_send("UserMusicSubmix", acc);
+            for bus in from {
+                g.redirect_send(bus, acc);
+            }
         }
         if let (Some(acc), Some(l)) =
-            (g.submix_input("Music_Master_BUS"), r.member("MainDspPatch", "Music Master Out", "Music Output"))
+            (g.submix_input(into), r.member("MainDspPatch", "Music Master Out", "Music Output"))
         {
             let h = r.handle(acc);
             r.mem.set_word(l, h);
         }
-        Ok(r)
+        r
     }
 
     fn handle(&mut self, acc: usize) -> u32 {

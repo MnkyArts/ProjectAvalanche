@@ -120,8 +120,12 @@ impl ProfileRead {
         if self.seen.as_ref().is_some_and(|s| s.holds(p, inv)) {
             return;
         }
-        let mut view = read(p, &fe.rules, disc.as_deref(), &content.added_by_key());
-        view.made = made(p, inv, disc.as_deref(), &content.added_by_key());
+        let mut added = content.added_by_key();
+        for (k, id) in super::career::retro_ids(&fe.career, disc.as_deref()) {
+            added.entry(k).or_insert(id);
+        }
+        let mut view = read(p, &fe.rules, disc.as_deref(), &added);
+        view.made = made(p, inv, disc.as_deref(), &added);
         self.view = Some(Arc::new(view));
         self.seen = Some(Seen::of(p, inv));
     }
@@ -167,7 +171,12 @@ fn read(
         let Some(id) = id_of(disc, added, &[Kind::Character], key) else { continue };
         let mut s = stats.clone();
         let (level, _) = update_rider_level(&mut s, &rules.level_thresholds, &rules.level_prices);
-        let name = rules.rider_names.get(&key).cloned().unwrap_or_else(|| id.path().to_string());
+        let name = rules
+            .rider_names
+            .get(&key)
+            .filter(|n| !n.to_ascii_lowercase().starts_with("dlc"))
+            .cloned()
+            .unwrap_or_else(|| shown_name(id.path()));
         riders.push(RiderProfileView { id, name, xp: stats.money_earned, level: level.saturating_add(1) });
     }
     let items = p
@@ -193,6 +202,17 @@ pub(super) fn generated_look(r: &ssx_assets::career::profile::GeneratedItem) -> 
         slot: r.slot,
         rider: r.charlock,
         descriptions: r.descriptions,
+    }
+}
+
+fn shown_name(path: &str) -> String {
+    match path.strip_prefix("dlc").filter(|b| !b.is_empty() && b.chars().all(|c| c.is_ascii_alphabetic())) {
+        Some(base) => {
+            let mut c = base.chars();
+            let first = c.next().map(|f| f.to_ascii_uppercase()).into_iter();
+            format!("Retro {}", first.chain(c).collect::<String>())
+        }
+        None => path.to_string(),
     }
 }
 

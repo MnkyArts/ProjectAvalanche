@@ -426,6 +426,12 @@ impl ShadowPassKey {
         ShadowPassKey { cull: cull.map_or(0, |f| if f == Face::Back { 1 } else { 2 }) }
     }
 
+    /// Both faces: a map's own surfaces (SSX Tricky's are one-sided, the inside of a tunnel or a hall facing in, so the
+    /// sun seeing their backs would shine through them).
+    pub fn two_sided() -> Self {
+        Self::new(None)
+    }
+
     pub fn of(effect: &str, technique: &str) -> Self {
         match fx_states::cull(effect, technique) {
             Ok(cull) => Self::new(cull),

@@ -673,9 +673,9 @@ fn post_chain(
     let composite_bg = final_bg("ssx_post_composite", if aa.is_some() { &t.frame_aa } else { &t.frame });
     fullscreen_pass(&mut ctx, "ssx_post_tonemap", &t.frame, tonemap, &tonemap_bg);
     let waves = world.get::<ViewWaves>(view_entity);
-    if let Some(tonemap_buffer) = shader_buffers.get(&LDR_TONEMAP_BUFFER)
-        && (waves.is_some() || !(ldr.pre.items.is_empty() && ldr.post.items.is_empty()))
-    {
+    if let Some(tonemap_buffer) = shader_buffers.get(&LDR_TONEMAP_BUFFER) {
+        // (the exposure copied every frame (the riders' boards' glows read it, a frame later), not only for the LDR
+        // translucents)
         let tonemap = &tonemap_buffer.buffer;
         ctx.command_encoder().copy_buffer_to_buffer(&t.exposure, 8, tonemap, LDR_TONEMAP_EXPOSURE_OFFSET, 4);
     }

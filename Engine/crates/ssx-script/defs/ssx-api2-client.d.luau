@@ -36,7 +36,7 @@ export type StickAxes = { x: number, y: number }
 export type PadTriggers = { left: number, right: number }
 export type UiProviderHandlers = { action: ((...any) -> ...any)?, activate: ((...any) -> ...any)?, deactivate: ((...any) -> ...any)? }
 export type UserFile = { id: string, name: string, bytes: number, title: string?, artist: string? }
-export type PickOptions = { kind: "image" | "audio" | "movie", title: string? }
+export type PickOptions = { kind: "image" | "audio" | "movie", also: ("image" | "audio" | "movie")?, title: string? }
 export type ViewCamera = { yaw: number?, pitch: number?, distance: number?, target: Vec3? }
 export type ViewOptions = { rider: string?, suit: string?, board: string?, gear: NetValue?, item: string?, model: string?, material: string?, object: string?, anim: string?, hold: number?, lighting: string?, camera: ViewCamera? }
 export type RenderOptions = { name: string, width: number, height: number, rider: string?, suit: string?, board: string?, gear: NetValue?, item: string?, model: string?, material: string?, object: string?, anim: string?, hold: number?, lighting: string?, camera: ViewCamera? }
@@ -268,6 +268,7 @@ declare screen: {
     unplace: (id: number) -> boolean,
     call: (movie: string, name: string, ...NetValue) -> (number?, string?),
     open: (event: string, options: ScreenOpenOptions?) -> (number?, string?),
+    setLook: (screen: "riderSelect" | "riderView", values: NetValue) -> (boolean, string?),
 }
 
 declare storage: {

@@ -88,7 +88,53 @@ fn post_uniform(
     for v in [size.x, size.y, q.x, q.y] {
         out.extend(v.to_le_bytes());
     }
+    // (the atmosphere's glow over a background of the player's own: from a pixel to the globe's outline,
+    // `globe_on_screen`; all 0 draws none), and (the last row's w) whether the player's own background is shown at its
+    // own colours: with the Enhanced Menus mod only, else the frame graded as upstream
+    let own = view.backdrop_movie.is_some() && ssx_core::rider_showcase::enabled();
+    let glow = if frame.visible && own { globe_on_screen(frame, view, size) } else { None };
+    let mut rows = glow.unwrap_or([[0.0; 4]; 3]);
+    rows[2][3] = if own { 1.0 } else { 0.0 };
+    for row in rows {
+        out.extend(floats_bytes(&row));
+    }
     out
+}
+
+/// From a pixel on screen to where it is on the plane of the globe's outline, in the outline's radii: three rows of a
+/// matrix (w 1 in the first: on) that the composite multiplies (x, y, 1) by, (x, y) / z then 1 at the globe's edge.
+/// The outline's plane is the disc earth_vs projects; seen through the camera's perspective it is an ellipse that tilts
+/// as the globe nears a corner of the screen (close up, the zoom into a range), so it's worked out exactly, not boxed.
+fn globe_on_screen(frame: &GlobeFrame, view: &GlobeView, size: UVec2) -> Option<[[f32; 4]; 3]> {
+    let row = |p: [f32; 3], m: &[[f32; 4]; 4]| -> [f32; 4] {
+        std::array::from_fn(|i| p[0] * m[0][i] + p[1] * m[1][i] + p[2] * m[2][i] + m[3][i])
+    };
+    let r = frame.globe_r[0];
+    let edge = frame.globe_r[3].max(0.0).sqrt();
+    if !(r > 0.0 && edge > 0.0) {
+        return None;
+    }
+    // (the disc's plane where earth_vs puts the mesh: its depth, the mesh's own)
+    let mesh = &view.assets.as_ref()?.earth.positions;
+    let z = mesh.iter().map(|p| p[2]).sum::<f32>() / mesh.len().max(1) as f32 * 0.001 * frame.atmos_r[1];
+    let (w, h) = (size.x as f32, size.y as f32);
+    // (a point of the plane on screen, as earth_vs projects it, before the divide: (x w', y w', w') in pixels)
+    let screen = |x: f32, y: f32| -> [f32; 3] {
+        let local = row([x, y, z], &frame.w_inv);
+        let view = row([local[0], local[1], local[2]], &frame.world_view);
+        let c = row([view[0] / r, view[1] / r, view[2] / r], &frame.proj);
+        [(c[0] * 0.5 + c[3] * 0.5) * w, (-c[1] * 0.5 + c[3] * 0.5) * h, c[3]]
+    };
+    // (that's a projective map of the plane's (x, y, 1): its columns from three points, then turned round)
+    let (o, ex, ey) = (screen(0.0, 0.0), screen(1.0, 0.0), screen(0.0, 1.0));
+    let m = Mat3::from_cols(Vec3::from(ex) - Vec3::from(o), Vec3::from(ey) - Vec3::from(o), Vec3::from(o));
+    if m.determinant().abs().partial_cmp(&1e-12) != Some(std::cmp::Ordering::Greater) {
+        return None;
+    }
+    let inv = m.inverse();
+    let rows = [inv.row(0) / edge, inv.row(1) / edge, inv.row(2)];
+    let out = [rows[0].extend(1.0).to_array(), rows[1].extend(0.0).to_array(), rows[2].extend(0.0).to_array()];
+    out.iter().flatten().all(|v| v.is_finite()).then_some(out)
 }
 
 #[allow(clippy::too_many_arguments)]

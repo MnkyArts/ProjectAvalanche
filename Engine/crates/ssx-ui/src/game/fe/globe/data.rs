@@ -14,6 +14,8 @@ pub(super) fn overlay(fe: &FrontEnd, cx: &mut Ctx, values: &UiValues) -> Value {
     let entries = entries(fe);
     let g = &fe.globe;
     let event = fe.career.event(g.provider_node).filter(|_| g.provider_is_drop && drop_level && !entries.is_empty());
+    // (a port mod: the test peak has no outline picture of its own)
+    let event = event.filter(|e| !ssx_assets::content::data::dev_peak::is_dev_drop(e.key));
     let Some(e) = event else {
         let _ = cx.set_member(&o, "isEnabled", Value::Bool(false));
         return o;
@@ -97,6 +99,9 @@ pub fn character_icon(fe: &FrontEnd, node: u32) -> String {
 
 pub(super) fn globe_data(fe: &FrontEnd, cx: &mut Ctx, values: &UiValues, loc: &mut Localization) -> Value {
     let entries = entries(fe);
+    if ssx_core::rider_showcase::enabled() {
+        super::markers::published(&entries);
+    }
     let complete = loc.text("TXT_GLOBE_COMPLETE");
     let new_label = loc.text("TXT_GLOBE_INDICATOR_NEW");
     let campaign = fe.game_mode == 1;

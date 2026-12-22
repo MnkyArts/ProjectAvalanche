@@ -237,6 +237,39 @@ pub fn track_name(dir: &Path) -> String {
         .unwrap_or_else(|| dir.display().to_string())
 }
 
+/// The most terrain triangles a test peak track (the `hidden-maps` mod) is drawn with: such a track is all one drop, so
+/// it draws every one of its files where a game drop draws its own part of a track, and at a finer subdivision than
+/// the game's the larger ones lag when the whole track is in view (from the helicopter and the first seconds down).
+const TEST_TRACK_TRIANGLES: usize = 2_500_000;
+
+/// The subdivision a track is drawn with: the setting's, but a test peak track's one level coarser at a time (no
+/// coarser than the game's own) while it would draw more than `TEST_TRACK_TRIANGLES`.
+fn test_track_subdivide(dir: &Path, files: &[ssx_assets::terrain::TerrainPiece], subdivide: u32) -> u32 {
+    let track = track_name(dir);
+    if !ssx_assets::content::data::dev_peak::is_test_track(&track) {
+        return subdivide;
+    }
+    let quads: usize = files
+        .iter()
+        .flat_map(|f| &f.subd.meshes)
+        .flat_map(|m| &m.faces)
+        .filter(|f| !is_hidden_face(f.unk_a))
+        .map(|f| f.edges.len())
+        .sum();
+    let mut levels = subdivide;
+    while levels as usize > GAME_LEVELS && quads * 2 * 4usize.pow(levels - 1) > TEST_TRACK_TRIANGLES {
+        levels -= 1;
+    }
+    if levels != subdivide {
+        info!(
+            "terrain: {track} (a test peak track) drawn at subdivision x{levels} for x{subdivide}: about {} triangles              for {}",
+            quads * 2 * 4usize.pow(levels - 1),
+            quads * 2 * 4usize.pow(subdivide - 1)
+        );
+    }
+    levels
+}
+
 pub fn load(dir: &Path, big_root: Option<&Path>, subdivide: u32, drop_files: Option<&[String]>) -> Result<LoadedTrack> {
     load_with_seams(dir, big_root, subdivide, drop_files, false)
 }
@@ -256,6 +289,10 @@ pub fn load_with_seams(
 
     let name = track_name(dir);
     ssx_assets::terrain::refined_within_budget(&name, &files).map_err(anyhow::Error::msg)?;
+    // (the Hidden Maps mod's test peak tracks: no finer than they can be drawn, and the cracks between their refined
+    // patches closed)
+    let subdivide = test_track_subdivide(dir, &files, subdivide);
+    let sealed = ssx_assets::seams::sealed_files(&name, files.iter().map(|f| &f.subd), subdivide as usize);
     let meshes = files.iter().map(|f| f.subd.meshes.len()).sum();
     let snow_depth = big_root.context("no extracted archive root").and_then(terrain_vertex::snow_depths);
     let displacement = match &snow_depth {
@@ -318,7 +355,10 @@ pub fn load_with_seams(
                     }
                     levels => {
                         let cage = SubdLevel::from_subd(subd_mesh);
-                        let level = cage.clone().refined(levels as usize);
+                        let level = match sealed.as_ref().and_then(|s| s.get(sorted)?.get(m)) {
+                            Some(level) => level.clone(),
+                            None => cage.clone().refined(levels as usize),
+                        };
                         let drawn = level.faces.iter().filter(|f| !is_hidden_face(f.unk_a));
                         piece.groups.extend(drawn.flat_map(|f| fan(f.unk_a, usize::from(f.len))));
                         let mut mesh = level.to_trimesh();

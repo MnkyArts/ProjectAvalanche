@@ -132,3 +132,29 @@ fn the_players_settings_are_a_file_of_their_own() {
     assert!(StoreFile::Settings.check_key(b"a b").is_err());
     let _ = std::fs::remove_dir_all(&r);
 }
+
+#[test]
+fn merged_packages_carry_their_keys_over_once_with_their_ids_renamed() {
+    let r = root("merge");
+    let mut music = Store::open(&r, "custom-music", &CAPS);
+    music.set("favorites", Some(&s("custom-music:user/audio/a\ncustom-music:user/audio/b")), &CAPS).unwrap();
+    music.set("shared", Some(&s("music's")), &CAPS).unwrap();
+    write(&music);
+    let mut back = Store::open(&r, "custom-menu-background", &CAPS);
+    let choice = NetValue::Table(vec![(s("id"), s("custom-menu-background:user/image/x")), (s("kind"), s("image"))]);
+    back.set("current", Some(&choice), &CAPS).unwrap();
+    back.set("shared", Some(&s("background's")), &CAPS).unwrap();
+    write(&back);
+    let (n, notes) =
+        merge_packages(&r, "enhanced-menus", &["cheat-menu", "custom-music", "custom-menu-background"]).unwrap();
+    assert_eq!((n, notes.len()), (3, 0), "the first one's \"shared\" kept: {notes:?}");
+    assert!(!r.join("cheat-menu").exists(), "no folder made for a package that stored nothing");
+    let em = Store::open(&r, "enhanced-menus", &CAPS);
+    assert_eq!(em.get("favorites"), Some(s("enhanced-menus:user/audio/a\nenhanced-menus:user/audio/b")));
+    assert_eq!(em.get("shared"), Some(s("music's")));
+    let NetValue::Table(t) = em.get("current").unwrap() else { panic!("not a table") };
+    assert!(t.contains(&(s("id"), s("enhanced-menus:user/image/x"))));
+    assert_eq!(Store::open(&r, "custom-music", &CAPS).get("shared"), Some(s("music's")), "the old one left as it was");
+    let (again, _) = merge_packages(&r, "enhanced-menus", &["custom-music"]).unwrap();
+    assert_eq!(again, 0, "once: the merged package has a storage file of its own now");
+}

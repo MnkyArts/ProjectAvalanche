@@ -26,7 +26,11 @@ pub struct LoadRequest {
 
 pub const MAX_QUEUED_LOADS: usize = 256;
 
-const GC_THRESHOLD: usize = 200_000;
+// PORT(choice): collected often, a little each time (about 2 ms): at 200 000 objects the sweep held a frame up 15 to
+// 20 ms every few seconds in the menus (the mods' menus only: off, the game's 200 000).
+fn gc_threshold() -> usize {
+    if ssx_core::rider_showcase::enabled() { 16_000 } else { 200_000 }
+}
 
 impl Vm {
     pub fn ctx<'a>(&'a mut self, lib: &'a mut Library, player: &'a mut Player) -> Ctx<'a> {
@@ -122,9 +126,10 @@ impl Ctx<'_> {
         let peaks = &mut self.vm.sandbox.peaks;
         peaks.frame_actions = peaks.frame_actions.max(self.vm.diag.actions - before);
         let made = self.vm.heap.since_gc as u64 * super::sandbox::OBJECT_BYTES;
-        if self.vm.heap.since_gc > GC_THRESHOLD
+        if self.vm.heap.since_gc > gc_threshold()
             || self.vm.sandbox.heap_bytes.saturating_add(made) > super::sandbox::caps::HEAP_BYTES / 2
         {
+            let _lag = ssx_core::lag::part(|| format!("scripts' memory ({} live)", self.vm.heap.live()));
             self.collect();
         }
     }
@@ -404,10 +409,27 @@ impl Ctx<'_> {
     }
 
     fn serve_loads(&mut self) {
+        // PORT(choice): in the menus a load not ready yet (read, decoded and parsed on a thread) waits its turn, the
+        // frames going on, as the console's load queue's did; those for the same clip stay in order.
+        let mut waiting: Vec<LoadRequest> = Vec::new();
         for req in std::mem::take(&mut self.vm.loads) {
+            let after = waiting.iter().any(|w| match (&w.target, &req.target) {
+                (LoadTarget::Clip(a), LoadTarget::Clip(b)) => a == b,
+                (LoadTarget::Level(a), LoadTarget::Level(b)) => a == b,
+                _ => false,
+            });
+            let sheet = matches!(req.target, LoadTarget::StyleSheet(_));
+            if after || !(sheet || req.url.is_empty() || self.lib.movie_ready(&req.url)) {
+                waiting.push(req);
+                continue;
+            }
             let making = std::mem::replace(&mut self.player.making_for, req.by);
             self.serve_load(req);
             self.player.making_for = making;
+        }
+        if !waiting.is_empty() {
+            waiting.append(&mut self.vm.loads);
+            self.vm.loads = waiting;
         }
     }
 
@@ -440,6 +462,7 @@ impl Ctx<'_> {
         };
         if req.url.is_empty() {
             if let Some(id) = target {
+                crate::draw::render::note_loaded(&*self.player, id, "");
                 self.player.unload_clip(id);
                 if let Some(&o) = self.vm.display_objs.get(&id)
                     && self.player.get(id).is_some_and(|i| i.parent.is_some())
@@ -473,6 +496,8 @@ impl Ctx<'_> {
                 self.import_order(*m, &mut closure, &mut order);
                 self.vm.init_ran.retain(|(mm, _)| !closure.contains(mm));
                 self.player.load_into(self.lib, id, *m);
+                // (a port mod: the picture loaded, for the favourites' stars)
+                crate::draw::render::note_loaded(&*self.player, id, &req.url);
                 if let Some(&o) = self.vm.display_objs.get(&id) {
                     let proto = Value::Object(self.vm.protos.movieclip);
                     if let Some(obj) = self.vm.heap.get_mut(o) {
@@ -607,7 +632,9 @@ impl Ctx<'_> {
         let (sandbox, player) = (&self.vm.sandbox, &*self.player);
         self.vm.bridge.forget(|m| sandbox.is_stopped(m) || player.owned_by(m) == 0);
         roots.extend(self.vm.bridge.roots());
+        let roots_lag = ssx_core::lag::part(|| "heap");
         let freed = self.vm.heap.collect(roots);
+        drop(roots_lag);
         let live = self.vm.heap.live();
         let peaks = &mut self.vm.sandbox.peaks;
         peaks.objects = peaks.objects.max(live);

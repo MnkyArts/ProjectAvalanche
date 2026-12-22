@@ -58,6 +58,8 @@ pub struct SfxEngine {
     pub mixer: Mixer,
     pub tuna: Tuna,
     pub remix: Option<crate::remix_runtime::Remix>,
+    script_remix: Option<crate::remix_runtime::Remix>,
+    script_remix_patches: Option<crate::remix::RemixPatches>,
     pub remix_event_type: i32,
     until_tick: usize,
     tick_blocks: usize,
@@ -142,6 +144,8 @@ impl SfxEngine {
             aems,
             mixer,
             tuna,
+            script_remix: None,
+            script_remix_patches: remix.as_ref().and_then(|_| crate::remix::RemixPatches::load(big_root).ok()),
             remix,
             remix_event_type: 1,
             until_tick: 0,
@@ -434,6 +438,13 @@ impl SfxEngine {
         }
     }
 
+    pub fn set_script_music(&mut self, on: bool) {
+        self.mixer.set_script_music(on);
+        if on && let Some(set) = self.script_remix_patches.take() {
+            self.script_remix = Some(crate::remix_runtime::Remix::for_scripts(set, &mut self.mixer.graph));
+        }
+    }
+
     pub fn remix_post(&mut self, name: &str, value: f32) {
         if let Some(r) = self.remix.as_mut() {
             r.inputs.post(name, value);
@@ -547,6 +558,10 @@ impl SfxEngine {
                 self.remix_clock = (self.remix_clock - crate::remix::TICK).min(crate::remix::TICK);
                 if let Some(r) = self.remix.as_mut() {
                     let (was, taps, held) = (r.pitch, r.taps, r.sample_hold);
+                    if let Some(s) = self.script_remix.as_mut() {
+                        s.follow(r);
+                        s.tick(&mut self.mixer.graph);
+                    }
                     r.tick(&mut self.mixer.graph);
                     let rest = |p: f64| (p == 1.0, p == 0.0);
                     if rest(was) != rest(r.pitch) {
@@ -620,11 +635,11 @@ impl SfxEngine {
             if let Some(on) = ducker {
                 r.inputs.music_ducker(on);
             }
-            // PORT(choice): for music mods — while a client script's song plays the remix is held off (`remix_setting`
-            // false), since the remix patches re-mix the level's own stems and doubled the song when Super Tricky ended
-            // (PR #53's report); the game ships no script songs, so the executable has no case to compare with (the mod
-            // music contract).
-            r.remix_setting = self.settings.get(settings::MUSIC_REMIX) != 0 && !self.script_song;
+            // PORT(choice): for music mods — a client script's song is remixed (Harmony) as the game's songs are, by the
+            // same patches run a second time between the songs' own buses (`script_remix`), on the game's inputs; the
+            // console has no script songs. PR #53's report (a song twice as loud when Super Tricky ended) was the music
+            // bus's compressor letting go in the effect's silence: a song takes a fixed gain there (`SCRIPT_GAIN_DB`).
+            r.remix_setting = self.settings.get(settings::MUSIC_REMIX) != 0;
         }
         let ms = self.aems.now_ms;
         for text in self.tricky.log.drain(..) {

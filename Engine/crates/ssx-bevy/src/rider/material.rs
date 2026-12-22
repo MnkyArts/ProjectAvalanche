@@ -300,6 +300,10 @@ pub struct CharacterExtension {
     pub local_light_textures: Handle<Image>,
     #[storage(121, read_only)]
     pub frame: Handle<ShaderBuffer>,
+    /// The Custom Event Menus mod: the screen's tone map (its curve and the exposure it's adapted to: the post chain's
+    /// LDR tone-map buffer), so a board's glow can be drawn to reach the screen in its own colour.
+    #[storage(122, read_only)]
+    pub ldr_tonemap: Handle<ShaderBuffer>,
     pub shadow_pass: ShadowPassKey,
     #[uniform(108)]
     pub look: CharacterLook,
@@ -373,17 +377,20 @@ pub struct CharacterParams {
     pub glow: Vec4,
     pub lod_bias: Vec4,
     pub board: Vec4,
+    /// Its `w`: 1 with the Enhanced Menus mod (`rider_showcase::enabled`): a suit's glow drawn as light from the
+    /// cloth (`character.wesl`); 0 as upstream.
     pub holo_bloom: Vec4,
 }
 
 impl CharacterParams {
     pub fn new(shading: CharacterShading, spec_intensity: f32, eccentricity: f32, glow: Vec3) -> Self {
+        let cloth_glow = if ssx_core::rider_showcase::enabled() { 1.0 } else { 0.0 };
         CharacterParams {
             shading: Vec4::new(shading as u8 as f32, spec_intensity, eccentricity, 0.0),
             glow: glow.extend(0.0),
             lod_bias: Vec4::ZERO,
             board: Vec4::ZERO,
-            holo_bloom: Vec4::ZERO,
+            holo_bloom: Vec4::new(0.0, 0.0, 0.0, cloth_glow),
         }
     }
 }

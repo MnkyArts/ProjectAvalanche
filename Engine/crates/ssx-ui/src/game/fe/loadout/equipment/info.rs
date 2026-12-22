@@ -61,7 +61,7 @@ pub(super) fn stat_columns(loc: &mut Localization, u: &UiItem) -> [(&'static str
         cols[0].push(Field::Num(t as f64));
         cols[1].push(Field::Num(v as f64));
         cols[2].push(Field::Num(v as f64));
-        cols[3].push(Field::Str(loc.text(&format!("TXT_EQUIPSCREEN_STAT{t}_LONG"))));
+        cols[3].push(Field::Str(inventory::stat_name(loc, t)));
         cols[4].push(Field::Str(loc.text(&format!("TXT_EQUIPSCREEN_STAT{t}_DESCRIPTION"))));
     }
     let [a, b, c, d, e] = cols;
@@ -74,9 +74,30 @@ pub(super) fn stat_columns(loc: &mut Localization, u: &UiItem) -> [(&'static str
     ]
 }
 
+/// A port addition: an item's stats (each its stat, its number as shown (`UiItem::shown`, else the stat's) and its bar's
+/// length (its own number, of 100)), in the order the stats are given to the menus (`stat_columns`: those it has).
+pub fn shown_stats(u: &UiItem) -> Vec<(i64, i64, i64)> {
+    (0..3)
+        .filter(|&k| u.stats[k].0 >= 0)
+        .map(|k| (u.stats[k].0, u.shown.map_or(u.stats[k].1, |s| s[k]), u.stats[k].1))
+        .collect()
+}
+
 pub fn fill_entry(info: &mut GearInfo, loc: &mut Localization, values: &mut UiValues, u: &UiItem) {
+    // (the item information's stats: this item's names and numbers, shown "Speed: 35" by its bars
+    // (`render::relayout_stat_numbers`))
+    // (the mods' menus only: the game's bars have no numbers)
+    if ssx_core::rider_showcase::enabled() {
+        let names: Vec<String> = u.stats.iter().filter(|s| s.0 >= 0).map(|s| inventory::stat_name(loc, s.0)).collect();
+        crate::render::set_stat_numbers(
+            if u.has(flag::SHOW_STATS) { shown_stats(u) } else { Vec::new() },
+            names.iter().map(|n| n.trim_end().to_string()).collect(),
+        );
+    }
     let flags = |f: u32| Field::Bool(u.has(f));
-    let price = loc.currency(u.cost, true);
+    // (the shop's "+" tiles: no price)
+    let free = u.key == inventory::SHOP_KEY && u.cost == 0;
+    let price = if free { String::new() } else { loc.currency(u.cost, true) };
     let level = loc.format("TXT_EQUIP_LEVEL", &[&u.level.to_string()]);
     let recommend = u.recommend.clone();
     let slot = u.slot;
@@ -119,13 +140,20 @@ pub fn fill_entry(info: &mut GearInfo, loc: &mut Localization, values: &mut UiVa
     }
 }
 
+/// View More's information: its title alone (the Custom Event Menus mod: no description, the inventory's count shown
+/// by the window's title instead (see `inventory_count`)).
 pub fn fill_view_more(info: &mut GearInfo, loc: &mut Localization, values: &UiValues, category: i32) {
-    let size = values.int(0x64);
     let title = loc.text("TXT_INV_VIEWMORE");
-    let cat = loc.text(&format!("TXT_INV_VIEW_MORE_CAT{category}"));
-    let desc = loc.text("TXT_INV_VIEW_MORE_DESC");
-    let args = [FormatArg::Str(&cat), FormatArg::Int(i64::from(size)), FormatArg::Int(i64::from(INVENTORY_LIMIT))];
-    let desc = format_positional(&desc, &args);
+    // (the game's: "<kind>: <count> of <limit>")
+    let desc = if ssx_core::rider_showcase::enabled() {
+        String::new()
+    } else {
+        let size = values.int(0x64);
+        let cat = loc.text(&format!("TXT_INV_VIEW_MORE_CAT{category}"));
+        let desc = loc.text("TXT_INV_VIEW_MORE_DESC");
+        let args = [FormatArg::Str(&cat), FormatArg::Int(i64::from(size)), FormatArg::Int(i64::from(INVENTORY_LIMIT))];
+        format_positional(&desc, &args)
+    };
     for (k, v) in [
         ("state", Field::Num(1.0)),
         ("strItem", Field::Str(title)),

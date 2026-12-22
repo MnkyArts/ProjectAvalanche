@@ -49,6 +49,17 @@ struct Totals {
 }
 
 impl LevelUploads {
+    /// A queue of its own (the menus' riders): what is added to it goes in by `step`.
+    pub fn spread() -> LevelUploads {
+        LevelUploads { loading: true, ..default() }
+    }
+
+    /// At most `budget` bytes of the images waiting moved in (one at least). True once none are left.
+    pub fn step(&mut self, images: &mut Assets<Image>, budget: usize) -> bool {
+        move_within(&mut self.images, images, budget);
+        self.images.is_empty()
+    }
+
     pub fn add_mesh(&mut self, meshes: &mut Assets<Mesh>, mesh: Mesh) -> Handle<Mesh> {
         if !self.loading {
             return meshes.add(mesh);
@@ -89,6 +100,11 @@ impl LevelUploads {
         self.since_image = 0;
         self.totals.images += 1;
         self.totals.image_bytes += bytes;
+    }
+
+    /// The images waiting to go in (each one's id and image: its data still there).
+    pub fn queued_images(&self) -> impl Iterator<Item = (AssetId<Image>, &Image)> {
+        self.images.iter().map(|(id, image, _)| (*id, image))
     }
 
     pub fn pending(&self) -> bool {

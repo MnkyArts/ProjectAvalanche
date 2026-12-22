@@ -337,6 +337,7 @@ impl ScreenState {
 }
 
 pub(crate) fn package_stopped(g: &mut GameState, name: &str) {
+    ssx_core::screen_look::give_back(name);
     let s = &mut g.screen_ui;
     s.watches.remove(name);
     s.places.retain(|_, p| p.package != name);

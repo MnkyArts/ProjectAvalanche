@@ -218,6 +218,24 @@ pub(crate) fn ramp_gain(out: &mut [f32], last: &mut Option<f32>, to: f32) {
     }
 }
 
+pub(crate) fn wait(slot: &ScriptSlot, bus: Owner) -> bool {
+    let Ok(mut s) = slot.lock() else { return false };
+    if s.owner != bus {
+        return false;
+    }
+    discard(s.outgoing.take());
+    let Some(song) = s.song.as_mut() else { return false };
+    if song.stopping {
+        song.status.serial.store(0, Relaxed);
+        discard(s.song.take());
+        return false;
+    }
+    song.blend = 1.0;
+    song.volume = song.target;
+    song.report(true);
+    true
+}
+
 pub(crate) struct MenuHold {
     off: Arc<AtomicBool>,
     gain: Option<f32>,
@@ -447,6 +465,24 @@ mod tests {
         };
         assert!(render(1.5, false).iter().all(|x| (x - 0.5 * 1.5 * MUSIC_SUBMIX_LEVEL).abs() < 1e-3));
         assert_eq!(render(1.0, true), [0.0; 64]);
+    }
+
+    #[test]
+    fn a_song_kept_waiting_starts_at_its_beginning_with_no_fade() {
+        let player = Player::new();
+        player.own(Owner::FrontEnd);
+        let slot = &player.slot;
+        assert!(!wait(slot, Owner::FrontEnd), "no song");
+        let stream = MusicStream::play("test".into(), Box::new(Tone(0.5, 44_100)));
+        let song = ScriptSong::new(1, stream, 0, 2.0, player.status.clone());
+        slot.lock().unwrap().play(song, 2.0);
+        assert!(!wait(slot, Owner::Level), "another bus's song");
+        assert!(wait(slot, Owner::FrontEnd) && wait(slot, Owner::FrontEnd));
+        assert_eq!(player.status.flags.load(Relaxed), HELD);
+        assert_eq!(player.status.position.load(Relaxed), 0);
+        assert!(slot.lock().unwrap().song.as_ref().unwrap().covers());
+        slot.lock().unwrap().song.as_mut().unwrap().stop(1.0);
+        assert!(!wait(slot, Owner::FrontEnd) && slot.lock().unwrap().song.is_none(), "stopped while it waited");
     }
 
     #[test]

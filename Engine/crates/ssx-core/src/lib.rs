@@ -1,14 +1,27 @@
+mod app_dir;
+pub mod board_glow;
 pub mod build;
+pub mod custom_boards;
+pub mod custom_suits;
+pub mod icon_studio;
 pub mod install;
+pub mod lag;
 pub mod layout;
+pub mod let_go;
 pub mod master;
 pub mod mods;
 pub mod name;
 pub mod output;
+pub mod package_features;
+pub mod pad_style;
 pub mod print;
+pub mod rider_showcase;
+pub mod screen_look;
 pub mod self_check;
+pub mod suit_colours;
 pub mod text;
 
+pub use app_dir::{app_dir, set_app_dir};
 pub use master::OFFICIAL_MASTER;
 pub use mods::{MODS_INDEX_PUBLIC_KEY, MODS_INDEX_SIGNATURE_URL, MODS_INDEX_URL, MODS_MEDIA_BASE};
 

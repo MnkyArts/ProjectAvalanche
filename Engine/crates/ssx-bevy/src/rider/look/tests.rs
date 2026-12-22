@@ -19,6 +19,7 @@ pub(crate) fn material(shading: CharacterShading, slot: u32) -> CharacterMateria
             local_lights: Handle::default(),
             local_light_textures: Handle::default(),
             frame: Handle::default(),
+            ldr_tonemap: Handle::default(),
             shadow_pass: default(),
             look: CharacterLook::none(slot),
             part_mask: NO_PART_MASK,

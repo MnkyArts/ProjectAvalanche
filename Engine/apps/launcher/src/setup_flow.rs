@@ -17,6 +17,7 @@ impl Launcher {
     fn end_for_the_update(&mut self, ends: crate::updater::Ends) {
         use crate::updater::{Ends, start, words};
         self.settings_save.flush(&mut self.settings, &mut self.saved);
+        self.show_after_the_update();
         let why = match ends {
             Ends::Exit => std::process::exit(0),
             Ends::Restart => start::restart(),

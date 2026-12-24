@@ -6,6 +6,7 @@ pub mod hub;
 pub mod hud_layout;
 pub mod intro;
 pub mod keyboard;
+pub mod launcher;
 pub mod maps;
 pub mod mods;
 #[cfg(feature = "net")]
@@ -33,6 +34,7 @@ pub struct Ava {
     pub confirmed_name: Option<String>,
     #[cfg(feature = "net")]
     pub profile_name_due: bool,
+    pub launcher: launcher::Page,
     pub maps: maps::Maps,
     pub hud: hud_layout::HudEditor,
     pub mods: mods::Mods,

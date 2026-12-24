@@ -47,6 +47,7 @@ pub enum Key {
     ServerLinks,
     Channel,
     CheckAtStart,
+    SkipLauncher,
     Installed,
     PreviousVersion,
     CheckNow,

@@ -352,6 +352,27 @@ fn backed_up(app: &std::path::Path, without: bool) -> bool {
 
 fn main() -> AppExit {
     ssx_core::self_check::answer();
+    let starter = ssx_assets::launcher_start::Starter::of_this_process();
+    let exit = played();
+    if ssx_assets::launcher_start::asked() && !starter.runs() {
+        open_launcher();
+    }
+    exit
+}
+
+// PORT(choice): the launcher that started the game is still there and shows itself when the game asked for it; a game
+// started without one (by its own file, or with its launcher closed since) starts it once it has ended, so the
+// launcher finds the game closed and may update it. The console went back to its dashboard.
+fn open_launcher() {
+    let opened = ssx_assets::launcher_start::launcher()
+        .ok_or_else(|| std::io::Error::other("its place is not known"))
+        .and_then(|launcher| ssx_assets::launcher_start::open(&launcher));
+    if let Err(e) = opened {
+        ssx_core::eprintln!("error: the launcher was not opened: {e}");
+    }
+}
+
+fn played() -> AppExit {
     ssx_core::program_build!();
     let cli = Cli::parse();
     if cli.display.list_displays {

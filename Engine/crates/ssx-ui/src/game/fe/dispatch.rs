@@ -24,6 +24,7 @@ impl FrontEnd {
             "avahub" => ava::hub::activate(self, env),
             "avacredits" => self.publish.push(ava::credits::DP.into()),
             "avaoptions" => ava::options::activate(self, view_model),
+            ava::launcher::PROVIDER => ava::launcher::activate(self),
             "avamaps" => ava::maps::activate(self, env),
             "avamodmenu" => ava::mods::activate(self),
             #[cfg(feature = "net")]
@@ -65,6 +66,7 @@ impl FrontEnd {
             "raceresults" => self.results_hint_wait = false,
             "avakeyboard" => ava::keyboard::deactivate(self),
             "avahub" => ava::hub::deactivate(self),
+            ava::launcher::PROVIDER => ava::launcher::deactivate(self),
             "avamaps" => ava::maps::deactivate(self),
             "avamodmenu" => ava::mods::deactivate(self, env),
             ava::hud_layout::PROVIDER => ava::hud_layout::deactivate(self),
@@ -103,6 +105,7 @@ impl FrontEnd {
             "avahub" => ava::hub::action(self, env, action, param.number),
             "avamainmenu" => ava::hub::main_menu_action(self, env, action),
             "avaoptions" => ava::options::action(self, env, action, param),
+            ava::launcher::PROVIDER => ava::launcher::action(self, env, action, param),
             "avamaps" => ava::maps::action(self, env, action, param),
             "avamodmenu" => ava::mods::action(self, env, action, param),
             ava::hud_layout::PROVIDER => ava::hud_layout::action(self, env, action, param),
@@ -190,6 +193,7 @@ impl FrontEnd {
             "populateQuickBoards" => quicktrack::populate_boards(self, env),
             ava::hub::EXIT_ACTION => ava::hub::exit(self),
             ava::maps::MESSAGE_OK => ava::maps::nav_action(self),
+            ava::launcher::CONFIRM_YES | ava::launcher::CONFIRM_NO => ava::launcher::nav_action(self, name),
             level_lost::MESSAGE_OK => level_lost::message_ok(self),
             ava::mods::CONFIRM_YES | ava::mods::CONFIRM_NO | ava::mods::MESSAGE_OK => {
                 ava::mods::nav_action(self, name);

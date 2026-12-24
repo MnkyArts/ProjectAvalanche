@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use super::{backup, copy_in, dev};
 
-const MADE: [&str; 8] = [
+const MADE: [&str; 9] = [
     "game.log",
     "asset-viewer.log",
     "viewer.log",
@@ -11,6 +11,7 @@ const MADE: [&str; 8] = [
     "LauncherCache",
     "ResourceCache",
     "Blocklists",
+    crate::launcher_start::FILE,
 ];
 
 const PLAYERS_OWN: [&str; 2] = ["LauncherArt", ssx_content::user::FOLDER];
@@ -97,6 +98,7 @@ mod tests {
             "last-build.json",
             "game.log",
             "ResourceCache/a",
+            "launcher-once.txt",
             "installed-at.json",
         ];
         let theirs = [

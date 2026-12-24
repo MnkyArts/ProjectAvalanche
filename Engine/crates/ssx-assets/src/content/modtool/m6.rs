@@ -9,11 +9,12 @@ use ssx_content::{ContentId, Kind};
 use super::check::{push, push_for};
 use crate::content::m6::{DiscStrings, PortStrings};
 
-const PORT_VIEWS: [&str; 10] = [
+const PORT_VIEWS: [&str; 11] = [
     "ava_hub",
     "ava_keyboard",
     "ava_maps",
     "ava_options",
+    "ava_launcher",
     "ava_browser",
     "ava_players",
     "ava_chat",

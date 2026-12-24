@@ -1,6 +1,7 @@
 pub mod net;
 mod player;
 pub mod start;
+pub mod status;
 #[cfg(ssx_update_test_server)]
 pub mod test_run;
 #[cfg(test)]
@@ -144,6 +145,11 @@ pub struct Step {
 impl Step {
     pub fn id(&self) -> BuildId {
         self.target.list.id
+    }
+
+    pub fn offered(&self) -> bool {
+        matches!(self.kind, Kind::Update | Kind::Complete | Kind::Withdrawn)
+            && (!self.plan.nothing() || self.writes_a_list())
     }
 
     pub fn writes_a_list(&self) -> bool {

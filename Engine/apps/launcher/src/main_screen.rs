@@ -256,6 +256,9 @@ impl eframe::App for Launcher {
             self.save_synced |= closed;
             self.save_exists = self.save_path.as_ref().is_some_and(|p| p.is_file());
         }
+        if closed && let Some(once) = ssx_assets::launcher_start::take(&self.app_dir) {
+            self.back_from_the_game(&ctx, once);
+        }
         let profiles_opened = self.page == Page::Settings
             && self.settings_tab == crate::ui::SettingsTab::Profiles
             && (self.last_page != Page::Settings || self.last_settings_tab != crate::ui::SettingsTab::Profiles);

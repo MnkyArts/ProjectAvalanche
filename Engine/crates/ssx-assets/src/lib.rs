@@ -18,6 +18,7 @@ pub mod display;
 mod effects;
 #[cfg(feature = "pipeline")]
 mod landscape;
+pub mod launcher_start;
 #[cfg(feature = "pipeline")]
 pub mod mod_menus;
 #[cfg(feature = "pipeline")]

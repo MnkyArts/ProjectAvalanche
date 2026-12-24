@@ -1,0 +1,95 @@
+{
+  "format": 1,
+  "view": "ava_launcher",
+  "layer": "activityfeed",
+  "stage": [1280, 720],
+  "frame_rate": 30,
+  "imports": [
+    {"name": "Panel", "url": "components/Panel.swf", "symbol": "components.Panel"},
+    {"name": "ListMenu", "url": "components/ListMenu.swf", "symbol": "components.ListMenu"},
+    {"name": "Highlight", "url": "components/Highlight.swf", "symbol": "components.Highlight"},
+    {"name": "Callouts", "url": "components/ButtonCalloutBar.swf", "symbol": "components.ButtonCalloutBar"}
+  ],
+  "symbols": [
+    {"name": "AvaLauncherRow", "export": true,
+      "cell": {"texts": [
+          {"text": "txtLabel", "field": "strLabel"},
+          {"text": "txtValue", "field": "strValue"}],
+        "highlight": "mcHighlight", "width": 736, "height": 50, "look": "listing"},
+      "children": [
+        {"instance": "mcHighlight", "symbol": "Highlight", "y": -1.75},
+        {"instance": "txtLabel", "x": 10, "y": 7, "text": {"font": "DIN Engschrift Std", "size": 20,
+          "color": "#c3fdf9", "width": 376, "height": 30}},
+        {"instance": "txtValue", "x": 390, "y": 7, "text": {"font": "DIN Engschrift Std", "size": 20,
+          "color": "#c3fdf9", "align": "center", "width": 336, "height": 30}}
+      ]},
+    {"name": "AvaLauncherDetails", "children": [
+        {"instance": "txtTitle", "text": {"font": "DIN Engschrift Std", "size": 24, "color": "#b8f3ff",
+          "width": 282, "height": 32}},
+        {"instance": "txtText", "y": 40, "text": {"font": "DIN Engschrift Std", "size": 20, "color": "#ffffff",
+          "width": 282, "height": 314, "multiline": true, "wrap": true}}
+      ]},
+    {"name": "AvaLauncherStripes", "children": [
+        {"instance": "mcStripe0", "y": 2, "rect": {"width": 736, "height": 36, "color": "#437e8911"}},
+        {"instance": "mcStripe1", "y": 70, "rect": {"width": 736, "height": 36, "color": "#437e8911"}},
+        {"instance": "mcStripe2", "y": 137.95, "rect": {"width": 736, "height": 36, "color": "#437e8911"}},
+        {"instance": "mcStripe3", "y": 205.95, "rect": {"width": 736, "height": 36, "color": "#437e8911"}},
+        {"instance": "mcStripe4", "y": 273.95, "rect": {"width": 736, "height": 36, "color": "#437e8911"}}
+      ]},
+    {"name": "AvaLauncher", "export": true, "children": [
+        {"instance": "txtTitle", "x": 90, "y": 181, "text": {"font": "DIN Engschrift Std", "size": 30,
+          "color": "#b8f3ff", "width": 700, "height": 38}},
+        {"instance": "mcHeaderPanel", "symbol": "Panel", "x": 90, "y": 219},
+        {"instance": "txtSubtitle", "x": 102, "y": 226, "text": {"font": "DIN Engschrift Std", "size": 20,
+          "color": "#1b8299", "width": 716, "height": 30}},
+        {"instance": "mcTablePanel", "symbol": "Panel", "x": 92, "y": 257},
+        {"instance": "mcStripes", "symbol": "AvaLauncherStripes", "x": 92, "y": 257},
+        {"instance": "mcRows", "symbol": "ListMenu", "x": 92, "y": 257},
+        {"instance": "mcDetailsPanel", "symbol": "Panel", "x": 856, "y": 219},
+        {"instance": "mcDetails", "symbol": "AvaLauncherDetails", "x": 872, "y": 231},
+        {"instance": "mcCallouts", "symbol": "Callouts", "x": 90, "y": 634}
+      ]}
+  ],
+  "view_symbol": {"symbol": "AvaLauncher"},
+  "logic": {
+    "base": "activity_feed_view",
+    "sd": {"scale": 0.75},
+    "input_priority": "medium",
+    "consume_unmapped": true,
+    "data": ["ava_launcher", "ava_launcher_rows", "ava_launcher_rows_index", "ava_launcher_details"],
+    "texts": [
+      {"target": "txtTitle", "data": "ava_launcher", "field": "title"},
+      {"target": "txtSubtitle", "data": "ava_launcher", "field": "subtitle"},
+      {"target": "mcDetails.txtTitle", "data": "ava_launcher_details", "field": "title"},
+      {"target": "mcDetails.txtText", "data": "ava_launcher_details", "field": "text"}
+    ],
+    "menus": [
+      {"target": "mcRows", "rows": 9, "cell_width": 736, "cell_height": 34, "spacing": 0, "wrap": false,
+        "data": "ava_launcher_rows", "index": "ava_launcher_rows_index", "cell": "AvaLauncherRow"}
+    ],
+    "panels": [
+      {"target": "mcHeaderPanel", "width": 738, "height": 38, "dimmer": 60},
+      {"target": "mcTablePanel", "width": 736, "height": 340, "dimmer": 60},
+      {"target": "mcDetailsPanel", "width": 314, "height": 378, "dimmer": 60}
+    ],
+    "on_enter": {"clear_inputs": true},
+    "callouts": {"target": "mcCallouts", "buttons": [
+      {"icon": "CALLOUT_ADVANCE", "label": "TXT_ADVANCE"},
+      {"icon": "CALLOUT_BACK", "label": "TXT_BACK"},
+      {"icon": "CALLOUT_DPAD_LR", "label": "TXT_AVA_LAUNCHER_CHANGE",
+        "shown": {"data": "ava_launcher", "field": "bSteps"}}
+    ]},
+    "inputs": [
+      {"key": "ADVANCE", "menu": "mcRows", "do": "advance"},
+      {"key": "BACK", "menu": "mcRows", "do": "back", "sound": "button_press_back"},
+      {"key": "DPAD_UP", "menu": "mcRows", "do": "up"},
+      {"key": "LAS_UP", "menu": "mcRows", "do": "up"},
+      {"key": "DPAD_DOWN", "menu": "mcRows", "do": "down"},
+      {"key": "LAS_DOWN", "menu": "mcRows", "do": "down"},
+      {"key": "DPAD_LEFT", "action": "A_AvaLauncherStep", "param": -1},
+      {"key": "LAS_LEFT", "action": "A_AvaLauncherStep", "param": -1},
+      {"key": "DPAD_RIGHT", "action": "A_AvaLauncherStep", "param": 1},
+      {"key": "LAS_RIGHT", "action": "A_AvaLauncherStep", "param": 1}
+    ]
+  }
+}

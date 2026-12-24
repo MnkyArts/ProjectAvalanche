@@ -2,6 +2,7 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use eframe::egui;
+use ssx_assets::launcher_start::{self, Once};
 
 use crate::app::Launcher;
 use crate::update::{Release, Update};
@@ -25,6 +26,7 @@ pub struct Flow {
     old_installing: bool,
     pub stopping_server: bool,
     pub updated_from: Option<(String, bool)>,
+    pub asked: bool,
 }
 
 impl Flow {
@@ -140,8 +142,7 @@ impl Launcher {
                     }
                     None => {}
                 }
-                let step = step.filter(|s| matches!(s.kind, Kind::Update | Kind::Complete | Kind::Withdrawn));
-                let step = step.filter(|s| !s.plan.nothing() || s.writes_a_list())?;
+                let step = step.filter(|s| s.offered())?;
                 let line = (step.kind != Kind::Update).then(|| crate::updater::words::step(&step));
                 Some(Phase::Offer { next: b(&step.id()), bytes: step.download, kind: step.kind, line })
             }
@@ -184,6 +185,7 @@ impl Launcher {
         if self.flow.stopping_server && !self.host.server_running() && !self.host.busy() {
             self.flow.stopping_server = false;
         }
+        self.asked_update(ctx);
         let waits = self.restart_blocker().is_some();
         if let Some(updates) = &mut self.updates {
             #[cfg(ssx_update_test_server)]
@@ -217,8 +219,50 @@ impl Launcher {
         self.flow.tried = Some(version);
         self.flow.old_installing = false;
         self.settings_save.flush(&mut self.settings, &mut self.saved);
+        self.show_after_the_update();
         if let Err(e) = self.update.apply() {
             self.update = Update::Failed(e);
+        }
+    }
+
+    fn asked_update(&mut self, ctx: &egui::Context) {
+        let working = match &self.updates {
+            Some(updates) => !matches!(updates.work, Work::Rest),
+            None => matches!(self.update, Update::Checking(_)),
+        };
+        if !self.flow.asked || working {
+            return;
+        }
+        self.flow.asked = false;
+        match self.update_phase() {
+            Some(Phase::Offer { .. }) => self.begin_update(ctx),
+            Some(Phase::Getting { .. } | Phase::Ready { .. } | Phase::Installing { .. }) => {}
+            _ => self.show_update(),
+        }
+    }
+
+    pub fn back_from_the_game(&mut self, ctx: &egui::Context, once: Once) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+        self.go(crate::ui::Page::Play);
+        if once == Once::Update {
+            self.flow.asked = true;
+            self.flow.ask_again();
+            match &mut self.updates {
+                Some(updates) => {
+                    updates.ended = None;
+                    updates.look(ctx, crate::updater::Goal::News(None));
+                }
+                None => self.update = Update::start_check(ctx),
+            }
+        }
+    }
+
+    pub fn show_after_the_update(&self) {
+        if self.settings.skip_launcher
+            && let Err(e) = launcher_start::leave(&self.app_dir, Once::Show)
+        {
+            ssx_core::eprintln!("update: the launcher skips its window after it: {e}");
         }
     }
 

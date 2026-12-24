@@ -1,0 +1,16 @@
+{
+	"actions":
+		[
+			{ "viewname": "A_AvaLauncherHighlight", "actionname": "A_AvaLauncherHighlight", "argumenttype": "float" },
+			{ "viewname": "A_AvaLauncherSelect", "actionname": "A_AvaLauncherSelect" },
+			{ "viewname": "A_AvaLauncherStep", "actionname": "A_AvaLauncherStep", "argumenttype": "float" },
+			{ "viewname": "A_AvaLauncherBack", "actionname": "A_AvaLauncherBack" }
+		],
+	"data":
+		[
+			{ "viewname": "ava_launcher", "type": "object", "dpname": "dp_ava_launcher" },
+			{ "viewname": "ava_launcher_rows", "type": "array", "dpname": "dp_ava_launcher_rows" },
+			{ "viewname": "ava_launcher_rows_index", "type": "int", "dpname": "dp_ava_launcher_rows_index" },
+			{ "viewname": "ava_launcher_details", "type": "object", "dpname": "dp_ava_launcher_details" }
+		]
+}

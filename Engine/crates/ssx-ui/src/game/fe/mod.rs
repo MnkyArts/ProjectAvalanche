@@ -565,6 +565,7 @@ impl FrontEnd {
             ava::session::players::update(self);
         }
         ava::options::saved(self, env);
+        ava::launcher::update(self);
         ava::maps::update(self, env);
         ava::mods::update(self, env);
         flow::level_start_update(self, env);

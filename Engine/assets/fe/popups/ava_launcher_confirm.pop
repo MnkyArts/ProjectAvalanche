@@ -1,0 +1,10 @@
+{
+	"title": "TXT_AVA_LAUNCHER_CONFIRM_TITLE",
+	"body": "",
+	"useoverride": true,
+	"defaultButton": 0,
+	"buttons":	[
+					{"label": "TXT_YES", "event": "ava_launcher_confirm_yes"},
+					{"label": "TXT_NO", "event": "ava_launcher_confirm_no"}
+				]
+}

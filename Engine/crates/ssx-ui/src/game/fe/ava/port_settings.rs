@@ -86,6 +86,8 @@ const MUSICS: [(Music, &str, &str); 4] = [
 pub struct PortSettings {
     pub subdivide: u32,
     pub view_distance: ViewDistance,
+    pub skip_launcher: bool,
+    pub check_at_start: bool,
     pub vsync: bool,
     pub frame_limit: FrameLimit,
     pub frame_limit_custom: Option<Fps>,
@@ -132,6 +134,8 @@ impl Default for PortSettings {
         PortSettings {
             subdivide: ssx_assets::subdiv::GAME_LEVELS as u32,
             view_distance: ViewDistance::ORIGINAL,
+            skip_launcher: false,
+            check_at_start: true,
             vsync: true,
             frame_limit: FrameLimit::Off,
             frame_limit_custom: None,
@@ -289,6 +293,8 @@ impl PortSettings {
             }
         }
         for (k, field) in [
+            (ssx_assets::launcher_start::SKIP, &mut s.skip_launcher),
+            ("check_at_start", &mut s.check_at_start),
             ("vsync", &mut s.vsync),
             ("bloom", &mut s.bloom),
             ("particles", &mut s.particles),
@@ -365,6 +371,8 @@ impl PortSettings {
         m.insert(AntiAliasing::MEMBER.into(), Json::String(self.anti_aliasing.name().into()));
         m.insert(AntiAliasing::OLD_MEMBER.into(), Json::Bool(self.anti_aliasing.old_switch()));
         for (k, b) in [
+            (ssx_assets::launcher_start::SKIP, self.skip_launcher),
+            ("check_at_start", self.check_at_start),
             ("vsync", self.vsync),
             ("bloom", self.bloom),
             ("particles", self.particles),

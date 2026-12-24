@@ -56,7 +56,7 @@ pub const FILES: &[(&str, &str)] = port_files![
     // this view is scaled 0.75 about the stage's middle there (90 … 1170 → 227.5 … 1037.5, inside the 226 … 1048 the
     // disc's edge clips reach on 4:3: 90 + 136 and the HUD frame's 1184 − 136); the disc has no such list.
     "views/ava_maps.json",
-    // PORT(choice): the port's Options list has 10 rows (12 with the network, one more while a package has a menu) and
+    // PORT(choice): the port's Options list has 12 rows (14 with the network, one more while a package has a menu) and
     // shows 8, where the disc's `SettingsMenu` (5 rows, `MAX_VISIBLE_MENU_ROWS`) places no scroll bar; 8 rows of the
     // menu's 60-px cells, 10 overlapping, make `ListMenu.RedrawPanel`'s panel 8 · 60 − 7 · 10 + 5 − 14 = 401 px high,
     // from y 190 to 591, above the callouts at 634; the bar (`components.ScrollBar`, 16 px wide) is the disc's, 2 px
@@ -72,6 +72,10 @@ pub const FILES: &[(&str, &str)] = port_files![
     // package's "Einstellungen der Tonausgabe" is 381 px); every row's label is a page's name (the Player Name row
     // names the setting, `fe::ava::options`), the longest English one about 250 px.
     "views/ava_options.json",
+    // PORT(choice): the launcher's page (issue 13) is a screen of the port's own in the frame of the packages' menus: its
+    // title, header band with the installed version, rows' panel with the listing's stripes, details panel and callouts,
+    // with the same label and value columns; at most four rows, so no scroll bar. The console has no launcher.
+    "views/ava_launcher.json",
     // PORT(choice): the packages' menus are a screen of the port's own in the Maps page's frame (the track listing's:
     // a title in DIN Engschrift 30 at (90, 181) with the tabs right of it; the header band at (90, 219) holding the
     // page's subtitle; the rows' panel at (92, 257), 736 wide, 9 rows of 34 px or 5 × 3 tiles of 120 × 100 from the
@@ -113,6 +117,7 @@ pub const FILES: &[(&str, &str)] = port_files![
     "viewmodels/avamaps.vm",
     "viewmodels/avacredits.vm",
     "viewmodels/avaoptions.vm",
+    "viewmodels/avalauncher.vm",
     "viewmodels/avaoptionspage.vm",
     "viewmodels/avaoptionsgame.vm",
     "viewmodels/avaoptionscalibration.vm",
@@ -123,9 +128,11 @@ pub const FILES: &[(&str, &str)] = port_files![
     "viewmodels/datadefinitions/avamainmenu.dd",
     "viewmodels/datadefinitions/avacredits.dd",
     "viewmodels/datadefinitions/avaoptions.dd",
+    "viewmodels/datadefinitions/avalauncher.dd",
     "nav/overlay.json",
     "popups/ava_exit.pop",
     "popups/ava_options_reset.pop",
+    "popups/ava_launcher_confirm.pop",
     "popups/ava_net_message.pop",
     "popups/ava_maps_message.pop",
     "popups/ava_level_lost.pop",
@@ -985,7 +992,7 @@ mod tests {
                 cells += 1;
             }
         }
-        assert_eq!(cells, if cfg!(feature = "net") { 7 } else { 4 }, "own cells");
+        assert_eq!(cells, if cfg!(feature = "net") { 8 } else { 5 }, "own cells");
     }
 
     #[test]

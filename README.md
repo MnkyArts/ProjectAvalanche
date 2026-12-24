@@ -114,6 +114,11 @@ It needs a GPU with a Vulkan driver, ALSA for sound (PipeWire and PulseAudio pro
 XDG desktop portal for the ISO file picker. The build is made on Ubuntu 24.04 (x86-64) and runs on distributions
 with that glibc or newer.
 
+**Skipping the launcher.** With **Options, Launcher & Updates, Skip Launcher** in the game (or **Settings, Launcher,
+Skip launcher** in the launcher), starting Project Avalanche goes straight to the game. The same page in the game says
+whether a new version is out, and **Update Now** there closes the game and has the launcher install it; skipping stays on
+for the starts after that. **Open the Launcher** on the page, or the option `--launcher`, shows the launcher again.
+
 **Portable mode.** An empty file `portable.txt` beside the launcher keeps everything (settings, profiles, mods and,
 by default, the game data) in the folder `PortableData` beside it instead of the system's folder; at its first start
 the launcher offers to copy your files in from the system's folder, which it leaves as it is. Installed through

@@ -134,6 +134,7 @@ pub struct Settings {
     pub launcher_window: Option<LauncherWindow>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub launcher_build: Option<LauncherBuild>,
+    pub skip_launcher: bool,
     pub check_at_start: bool,
     pub news: bool,
     pub reduce_motion: bool,
@@ -363,6 +364,9 @@ impl Default for Settings {
             display_notes: Vec::new(),
             launcher_window: None,
             launcher_build: None,
+            // PORT(choice): off, the launcher as before; on, a plain start goes to the game without its window (issue
+            // 13). The console had no launcher.
+            skip_launcher: false,
             // PORT(choice): the update check at the start and the news on, the motion as the approved mockup has it
             // (its Settings, Updates and Launcher: "Check at start" on, "News on the Play page" on, "Reduce motion"
             // off). The console had no launcher.
@@ -1135,6 +1139,7 @@ mod tests {
                 at: Some([-1200, 40]),
             }),
             launcher_build: Some(LauncherBuild { version: "0.4.4".into(), build: Some(3) }),
+            skip_launcher: true,
             check_at_start: false,
             news: false,
             reduce_motion: true,

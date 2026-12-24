@@ -79,3 +79,38 @@ fn setup_comes_from_the_signed_pointer_of_this_very_build() {
     publisher.point(&PointerOf { withdrawn: vec![217], ..publisher.pointer_to(Channel::Release, &other) });
     assert!(asked().unwrap_err().contains("withdrawn"));
 }
+
+#[test]
+fn the_games_answer_says_up_to_date_only_when_a_check_confirmed_it() {
+    use ssx_assets::launcher_start::State;
+    let (scratch, site) = (Scratch::new("status"), Site::default());
+    let server = Server::start(site.clone()).unwrap();
+    let mut publisher = Publisher::at(site.clone(), move |host| server.address(host));
+    publisher.now = pc();
+    publisher.publish_keys(1, publisher.now);
+    let of = |version, build| Build::new(version, build, &[("project-avalanche", b"launcher", "core")]);
+    let (old, new) = (of("0.5.0", 217), of("0.5.1", 218));
+    let folder = Folder::new(scratch.path().join("program"), Platform::LinuxX64);
+    old.install(&folder, Channel::Release);
+    let me = Me { version: old.list.id.version, build: Some(217), built: Time(0) };
+    let player = Player::at(&scratch.path().join("player"));
+    let config = Config { folder, trust: publisher.trust(), me, player };
+    let web = Web::new(Addresses::HttpsOrThisPc).unwrap();
+    let ask = || status::of(&look(&config, &web, &Goal::News(None)).unwrap(), pc());
+    let offline = |on: bool| ROOTS.iter().for_each(|root| site.block(root, on));
+
+    offline(true);
+    assert_eq!(ask().state, State::Unknown, "never checked");
+    offline(false);
+    publisher.publish(Channel::Release, &old, &[]);
+    let status = ask();
+    assert_eq!((status.state, status.version), (State::Current, None), "{}", status.text);
+    offline(true);
+    let status = ask();
+    assert_eq!(status.state, State::Unknown, "an earlier check is not this one: {}", status.text);
+    offline(false);
+    publisher.publish(Channel::Release, &new, &[]);
+    let status = ask();
+    assert_eq!(status.state, State::Update, "{}", status.text);
+    assert_eq!(status.version, Some(new.list.id.to_string()), "with the build's number, as the installed one");
+}

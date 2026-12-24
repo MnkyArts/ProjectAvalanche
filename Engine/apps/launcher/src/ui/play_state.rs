@@ -449,7 +449,8 @@ impl Launcher {
         if let Some(e) = &self.launch_error {
             return start_failed(v, e.clone());
         }
-        if let Some(status) = self.viewer.as_ref().and_then(|viewer| viewer.status()).filter(|s| s != "exited normally")
+        if let Some(status) =
+            self.viewer.as_ref().and_then(|viewer| viewer.status()).filter(|s| s != crate::jobs::NORMALLY)
         {
             return start_failed(v, format!("{} {status}.", self.started.name()));
         }

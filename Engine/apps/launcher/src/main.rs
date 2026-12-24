@@ -51,6 +51,7 @@ mod settings_flow;
 mod settings_screen;
 mod setup_flow;
 mod setup_offer;
+mod skip;
 mod system_trash;
 mod tu_list;
 mod tuner_page;
@@ -146,6 +147,9 @@ fn main() -> eframe::Result {
     }
     #[cfg(ssx_update_test_server)]
     ssx_assets::app_folder::dev::as_with_the_new_updater();
+    if args.update_status {
+        std::process::exit(updater::status::answer());
+    }
     updater::start::at_start();
     if args.prepare {
         std::process::exit(prepare::run(args.game.as_deref()));
@@ -181,7 +185,7 @@ fn main() -> eframe::Result {
         }
         dev_fill::at_start(folder);
     }
-    let settings = settings::Settings::load();
+    let mut settings = settings::Settings::load();
     if let Some(note) = masters::old_member_note(settings.old_masters) {
         ssx_core::eprintln!("note: {note}");
     }
@@ -194,7 +198,19 @@ fn main() -> eframe::Result {
     if let Some(dir) = &args.dump_art {
         std::process::exit(dump_art(&settings, dir));
     }
-    let data_state = settings.data_state();
+    let mut data_state = settings.data_state();
+    let mut back = skip::Back::default();
+    if args.link.is_none() {
+        back.once = ssx_assets::launcher_start::take(&folder.path);
+    }
+    if skip::due(&args, &settings, &back, &data_state) {
+        match skip::play(&settings) {
+            Some(asked) => back = asked,
+            None => std::process::exit(0),
+        }
+        settings = settings::Settings::load();
+        data_state = settings.data_state();
+    }
     let gallery = art::Gallery::start(app::art_request(&settings, data_state.playable()));
     // PORT(choice): the launcher's window has no system title bar; it draws its own (`ui::titlebar`: minimize,
     // maximize / restore, close, the move and resize areas), the user's request of 2026-11-20; a launcher is the
@@ -229,7 +245,8 @@ fn main() -> eframe::Result {
                 ui::css::set_min_text(ui::style::DECK_MIN_TEXT);
             }
             let at_start = settings.check_at_start || update::managed_by_recomplauncher();
-            let check = !args.no_update_check && update::auto_check_enabled() && at_start;
+            let asked = back.once == Some(ssx_assets::launcher_start::Once::Update);
+            let check = asked || !args.no_update_check && update::auto_check_enabled() && at_start;
             let mut app =
                 app::Launcher::new(&cc.egui_ctx, settings, args.screenshot.clone(), gallery, check, data_state);
             if let Some(page) = args.start_page() {
@@ -294,7 +311,10 @@ fn main() -> eframe::Result {
             app.auto_launch = args.launch;
             app.auto_launch_pending = args.launch;
             let (game_link, mod_link, link_plays) = link_start(args.link.as_deref());
-            app.auto_play_pending = args.play || link_plays;
+            app.auto_play_pending = args.play && back == skip::Back::default() || link_plays;
+            app.flow.asked = asked;
+            app.launch_error = back.error;
+            app.viewer = back.ended.map(|ended| jobs::Viewer::after(&cc.egui_ctx, ended, jobs::GAME_LOG));
             app.link = game_link;
             app.mod_link = args.mod_name.clone().or(mod_link);
             app.host.script = args.host.iter().copied().collect();

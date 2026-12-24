@@ -197,6 +197,13 @@ impl Launcher {
 
     pub(super) fn launcher_table(&self) -> Table {
         let s = &self.settings;
+        let skip = Row::new(
+            Key::SkipLauncher,
+            "Skip launcher",
+            "Starts the game at once. The way back is in the game: Options, Launcher & Updates",
+            Control::Switch(s.skip_launcher),
+        )
+        .words("steam start directly");
         let news = Row::new(
             Key::News,
             "News on the Play page",
@@ -211,7 +218,7 @@ impl Launcher {
             Control::Switch(s.reduce_motion),
         )
         .words("animation accessibility");
-        let mut groups = vec![Group::new("", vec![news, motion])];
+        let mut groups = vec![Group::new("", vec![skip, news, motion])];
         let install = self.install_rows();
         if !install.is_empty() {
             groups.push(Group::new("Installation", install));
@@ -223,6 +230,9 @@ impl Launcher {
         match (key, input) {
             (Key::CheckAtStart, input) => {
                 self.settings.check_at_start = switched(input).unwrap_or(self.settings.check_at_start)
+            }
+            (Key::SkipLauncher, input) => {
+                self.settings.skip_launcher = switched(input).unwrap_or(self.settings.skip_launcher)
             }
             (Key::News, input) => self.settings.news = switched(input).unwrap_or(self.settings.news),
             (Key::ReduceMotion, input) => {

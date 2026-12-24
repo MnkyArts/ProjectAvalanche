@@ -15,6 +15,8 @@ pub struct Args {
     pub extract: bool,
     pub launch: bool,
     pub play: bool,
+    pub launcher: bool,
+    pub update_status: bool,
     pub print: bool,
     pub no_update_check: bool,
     pub restore_backup: Option<String>,
@@ -71,6 +73,12 @@ pub const OPTIONS: &[Opt] = &[
         about: "alone: exit with 0 when this computer can start the launcher, nothing else done",
     },
     Opt { name: "--play", value: None, about: "start the game with the saved settings" },
+    Opt { name: "--launcher", value: None, about: "open the launcher's window, also with Skip launcher on" },
+    Opt {
+        name: ssx_assets::launcher_start::STATUS_OPTION,
+        value: None,
+        about: "print whether there is an update as one line of JSON (the game asks this), no window",
+    },
     Opt { name: "--launch", value: None, about: "start the asset viewer with the saved settings" },
     Opt { name: "--setup", value: None, about: "open on the game data's setup (Play, or Settings, Game data)" },
     Opt { name: "--extract", value: None, about: "start the setup as soon as the remembered disc image checks out" },
@@ -305,6 +313,8 @@ impl Args {
                 "--extract" => out.extract = true,
                 "--launch" => out.launch = true,
                 "--play" => out.play = true,
+                "--launcher" => out.launcher = true,
+                ssx_assets::launcher_start::STATUS_OPTION => out.update_status = true,
                 "--print" => out.print = true,
                 "--no-update-check" => out.no_update_check = true,
                 "--page" => {
@@ -463,6 +473,10 @@ impl Args {
         self.page
     }
 
+    pub fn is_plain(&self) -> bool {
+        *self == Self { play: self.play, no_update_check: self.no_update_check, ..Self::default() }
+    }
+
     pub fn opens_setup(&self) -> bool {
         self.page.is_none() && (self.setup || self.extract)
     }
@@ -610,6 +624,17 @@ mod tests {
             let e = Args::parse(&words).unwrap_err();
             assert!(e.contains("not UTF-8"), "{e}");
         }
+    }
+
+    #[test]
+    fn a_start_that_asks_for_nothing_else_is_plain() {
+        for line in ["", "--play", "--no-update-check", "--play --no-update-check"] {
+            assert!(parse(line).unwrap().is_plain(), "{line}");
+        }
+        for line in ["--launcher", "--play --launcher", "--page settings", "--setup", "--scroll 1", "--screenshot a"] {
+            assert!(!parse(line).unwrap().is_plain(), "{line}");
+        }
+        assert!(!Args { link: Some("avalanche://connect/a:1".into()), ..Args::default() }.is_plain());
     }
 
     #[test]

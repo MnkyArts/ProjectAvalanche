@@ -1,0 +1,7 @@
+{
+	"view": "ava_launcher",
+	"dataproviders":
+	[
+		"avalauncher"
+	]
+}

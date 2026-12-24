@@ -136,6 +136,10 @@
             "targets": ["AvaModMenu"]
           },
           {
+            "event": "go_to_ava_launcher",
+            "targets": ["AvaLauncher"]
+          },
+          {
             "event": "go_to_ava_options_game",
             "targets": ["AvaOptionsGame"]
           },
@@ -148,6 +152,84 @@
             "targets": ["ActivityFeedClosed"],
             "actions": [
               ["pop_dimmer_state", []]
+            ]
+          },
+          {
+            "event": "ava_settings_newer",
+            "targets": [],
+            "actions": [
+              ["pushPopup", ["ava_settings_newer"]]
+            ]
+          },
+          {
+            "event": "ava_settings_newer_ok",
+            "targets": [],
+            "actions": [
+              ["popPopup", ["ava_settings_newer"]]
+            ]
+          },
+          {
+            "event": "ava_settings_broken",
+            "targets": [],
+            "actions": [
+              ["pushPopup", ["ava_settings_broken"]]
+            ]
+          },
+          {
+            "event": "ava_settings_broken_yes",
+            "targets": [],
+            "actions": [
+              ["popPopup", ["ava_settings_broken"]],
+              ["do_ava_settings_replace", []]
+            ]
+          },
+          {
+            "event": "ava_settings_broken_no",
+            "targets": [],
+            "actions": [
+              ["popPopup", ["ava_settings_broken"]],
+              ["do_ava_settings_keep", []]
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "parent": "ActivityFeed",
+      "state": {
+        "name": "AvaLauncher",
+        "onEnter": [
+          ["loadView", ["avalauncher"]]
+        ],
+        "onExit": [
+          ["unloadView", ["avalauncher"]]
+        ],
+        "transitions": [
+          {
+            "event": "ava_options_menu",
+            "targets": ["AvaOptions"]
+          },
+          {
+            "event": "ava_launcher_confirm",
+            "targets": [],
+            "actions": [
+              ["pushPopup", ["ava_launcher_confirm"]]
+            ]
+          },
+          {
+            "event": "ava_launcher_confirm_yes",
+            "targets": [],
+            "actions": [
+              ["popPopup", ["ava_launcher_confirm"]],
+              ["do_ava_launcher_confirm_yes", []]
+            ]
+          },
+          {
+            "event": "ava_launcher_confirm_no",
+            "targets": [],
+            "actions": [
+              ["popPopup", ["ava_launcher_confirm"]],
+              ["do_ava_launcher_confirm_no", []]
             ]
           },
           {

@@ -580,6 +580,14 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
     }
     fe.ava.options.file = Some(ssx_assets::setup::app_dir().join("settings.json"));
     ssx_ui::game::fe::ava::options::reload(&mut fe);
+    // PORT(choice): a launcher whose window was skipped told nobody about a new version, so the game asks at its start in
+    // its place, by the launcher's own switch (Check at start) and variable; Options then marks the launcher's row. The
+    // console's dashboard looked for title updates before a game started.
+    let skipped =
+        std::env::var_os(ssx_assets::launcher_start::STARTED_BY).is_some() && fe.ava.options.kept.skip_launcher;
+    if skipped && fe.ava.options.kept.check_at_start && std::env::var_os("SSX_NO_UPDATE_CHECK").is_none() {
+        ssx_ui::game::fe::ava::launcher::check(&mut fe);
+    }
     fe.range_movies = a.range_movies;
     fe.menu_focus = a.menu_focus;
     fe.qol = fe.ava.options.kept.qol;

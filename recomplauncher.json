@@ -22,7 +22,7 @@
     "program": ["Project Avalanche.exe", "project-avalanche"],
     "args": ["--play"]
   },
-  "system": { "linux": { "glibc": "2.39" } },
+  "system": { "linux": { "glibc": "2.39", "minimum": { "gpu": "A GPU with a Vulkan driver" } } },
   "saves": ["{data}/Profiles"],
   "config": [{ "id": "main", "format": "json", "file": [{ "path": "{data}/settings.json" }] }],
   "settings": [

@@ -1074,7 +1074,6 @@ pub(crate) fn headless_level_app(r: Registration) -> App {
             .build()
             .disable::<bevy::log::LogPlugin>()
             .disable::<bevy::winit::WinitPlugin>()
-            .disable::<bevy::audio::AudioPlugin>()
             .disable::<bevy::gilrs::GilrsPlugin>()
             .set(bevy::window::WindowPlugin {
                 primary_window: None,

@@ -968,7 +968,7 @@ mod tests {
 
     #[test]
     fn an_installed_map_is_hosted_with_its_packages() {
-        use ssx_assets::content::modtool::{Template, new_package};
+        use ssx_modtool::content::modtool::{Template, new_package};
         let app = std::env::temp_dir().join(format!("avalanche-host-maps-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&app);
         let mods = app.join(ssx_assets::content::mods::MODS_DIR);
@@ -1037,7 +1037,7 @@ mod tests {
 
     #[test]
     fn an_installed_map_is_hosted_under_an_installed_gamemode() {
-        use ssx_assets::content::modtool::{Template, new_package};
+        use ssx_modtool::content::modtool::{Template, new_package};
         let app = std::env::temp_dir().join(format!("avalanche-host-gamemodes-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&app);
         let mods = app.join(ssx_assets::content::mods::MODS_DIR);

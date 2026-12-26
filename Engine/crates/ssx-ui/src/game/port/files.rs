@@ -5,7 +5,7 @@ use crate::image::ImageData;
 
 pub fn mount(big_root: &std::path::Path, classic: bool) -> Result<Box<dyn FileSource>> {
     let disc = crate::fs::Disc::new(big_root)?;
-    let content = disc.content();
+    let content = crate::sources::content_of(&disc);
     let mut layers: Vec<Box<dyn FileSource>> = Vec::new();
     if let Some(c) = content.filter(|c| c.packages_provide(ssx_content::Kind::Ui)) {
         layers.push(Box::new(crate::fs::PackageMovies::new(c)));

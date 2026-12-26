@@ -7,6 +7,9 @@ members = [
     "crates/ssx-physics",
     "crates/ssx-gameplay",
     "crates/ssx-ui",
+    "crates/ssx-gfx",
+    "crates/ssx-config",
+    "crates/ssx-modtool",
     "crates/ssx-lua",
     "crates/ssx-bevy",
     "crates/ssx-content",
@@ -31,6 +34,11 @@ members = [
     "crates/ssx-update",
     "crates/ssx-install",
     "apps/avalanche-publish",
+    "tools/avalanche-movie",
+    "tools/ssx-assets-cli",
+    "tools/ssx-map-check",
+    "tools/ssx-script-check",
+    "tools/ssx-shader-check",
 ]
 exclude = ["vendor"]
 
@@ -48,6 +56,9 @@ ssx-assets = { path = "crates/ssx-assets" }
 ssx-physics = { path = "crates/ssx-physics" }
 ssx-gameplay = { path = "crates/ssx-gameplay" }
 ssx-ui = { path = "crates/ssx-ui" }
+ssx-gfx = { path = "crates/ssx-gfx" }
+ssx-config = { path = "crates/ssx-config" }
+ssx-modtool = { path = "crates/ssx-modtool" }
 ssx-lua = { path = "crates/ssx-lua" }
 ssx-bevy = { path = "crates/ssx-bevy" }
 ssx-content = { path = "crates/ssx-content" }
@@ -168,12 +179,18 @@ semver = "1"
 tar = "0.4"
 
 [profile.dev]
-opt-level = 1
+opt-level = 0
 debug = "line-tables-only"
 
 [profile.dev.package."*"]
 opt-level = 3
 debug = false
+
+[profile.dev.package.ssx-physics]
+opt-level = 1
+
+[profile.dev.package.ssx-formats]
+opt-level = 1
 
 [patch.crates-io]
 gilrs = { path = "vendor/gilrs-0.11.2" }

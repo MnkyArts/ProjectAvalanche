@@ -15,6 +15,7 @@ name = "avalanche-server"
 path = "src/main.rs"
 
 [dependencies]
+ssx-modtool.workspace = true
 ssx-net.workspace = true
 ssx-core = { workspace = true, features = ["log"] }
 ssx-net-proto = { workspace = true, features = ["icon"] }

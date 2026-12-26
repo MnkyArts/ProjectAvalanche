@@ -1,0 +1,30 @@
+[package]
+name = "ssx-assets-cli"
+description = "The `ssx-assets` program: Project Avalanche's asset pipeline and mod tools."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "ssx-assets"
+path = "src/main.rs"
+
+[dependencies]
+ssx-assets.workspace = true
+ssx-modtool = { workspace = true, features = ["movie-decode"] }
+ssx-content.workspace = true
+ssx-core.workspace = true
+ssx-files.workspace = true
+ssx-formats.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+memmap2.workspace = true
+serde_json.workspace = true
+
+[build-dependencies]
+ssx-winres.workspace = true
+
+[lints]
+workspace = true

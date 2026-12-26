@@ -30,7 +30,9 @@ pub use rider::anim as rider_anim;
 pub use script::ModSettings;
 #[cfg(feature = "scripts")]
 pub use script::{NOTICE_EVENT, NOTICE_OK};
-pub use shell::{benchmark, game_mode, level, preview_server, screenshot, viewer_controls};
+#[cfg(feature = "preview-server")]
+pub use shell::preview_server;
+pub use shell::{benchmark, game_mode, level, screenshot, viewer_controls};
 #[cfg(feature = "net")]
 pub use ssx_ui::game::fe::ava::browser;
 

@@ -8,7 +8,7 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
-ssx-bevy.workspace = true
+ssx-bevy = { workspace = true, features = ["preview-server"] }
 ssx-assets.workspace = true
 ssx-core.workspace = true
 bevy.workspace = true

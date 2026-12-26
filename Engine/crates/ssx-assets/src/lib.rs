@@ -1,5 +1,5 @@
 #[cfg(feature = "pipeline")]
-mod actors;
+pub mod actors;
 #[cfg(feature = "pipeline")]
 mod anim;
 pub mod app_folder;
@@ -13,23 +13,19 @@ pub use ssx_rules::data_roots;
 #[cfg(test)]
 pub(crate) static OVERLAY_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 mod disc;
-pub mod display;
+pub use ssx_config::{display, port_options, settings_file};
+#[cfg(feature = "pipeline")]
+pub use ssx_config::{mod_menus, mods_told};
 #[cfg(feature = "pipeline")]
 mod effects;
 #[cfg(feature = "pipeline")]
 mod landscape;
 #[cfg(feature = "pipeline")]
-pub mod mod_menus;
-#[cfg(feature = "pipeline")]
-pub mod mods_told;
-pub mod port_options;
-#[cfg(feature = "pipeline")]
 pub mod profiles;
-pub mod settings_file;
 #[cfg(feature = "pipeline")]
 mod soundtrack;
 #[cfg(feature = "pipeline")]
-mod track;
+pub mod track;
 #[cfg(feature = "pipeline")]
 mod vaults;
 

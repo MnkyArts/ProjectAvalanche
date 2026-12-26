@@ -146,7 +146,7 @@ impl GameUi {
         if let Some(line) = &breach {
             self.flow_note(line.clone());
         }
-        if let Some(content) = lib.files().content() {
+        if let Some(content) = crate::sources::content_of(lib.files()) {
             let generation = content.generation();
             let decide = st.generation != Some(generation) || st.again;
             if decide {

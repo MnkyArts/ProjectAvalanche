@@ -2,11 +2,12 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use eframe::egui;
+use ssx_assets::content::GameContent;
 use ssx_assets::content::mods::{self, EnabledEntry, EnabledList, ModFolder, ModsReport};
-use ssx_assets::content::{GameContent, modtool};
 use ssx_content::install::InstallError;
 use ssx_content::{ContentId, Layer, Registry};
 use ssx_files::newer::Syntax;
+use ssx_modtool::content::modtool;
 
 use crate::jobs::Background;
 
@@ -393,12 +394,12 @@ mod remarks_tests {
 mod install_tests {
     use std::path::Path;
 
-    use ssx_assets::content::modtool::{self, Template, new_package};
     use ssx_content::check::Severity;
+    use ssx_modtool::content::modtool::{self, Template, new_package};
 
     #[test]
     fn a_manual_install_over_an_index_folder_drops_its_record() {
-        use ssx_assets::content::modtool::{Template, new_package};
+        use ssx_modtool::content::modtool::{Template, new_package};
 
         use super::ModsPage;
         use crate::mods_record::{Record, Records};

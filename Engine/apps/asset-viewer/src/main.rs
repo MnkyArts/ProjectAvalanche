@@ -305,8 +305,7 @@ fn run(cli: Cli) -> Result<AppExit> {
                 ssx_bevy::debug_views::render_plugin()
             })
             .set(level::log_plugin())
-            .set(level::task_pool_plugin())
-            .disable::<bevy::audio::AudioPlugin>(),
+            .set(level::task_pool_plugin()),
         FrameTimeDiagnosticsPlugin::default(),
     ));
     level::register(

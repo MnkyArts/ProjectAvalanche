@@ -1,0 +1,26 @@
+[package]
+name = "ssx-gfx"
+description = "The Scaleform GFx player's drawing core: movies, display list, timelines, tessellation, fonts and the ActionScript 2 VM. No engine or game dependencies."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+test-support = []
+
+[dependencies]
+ssx-formats.workspace = true
+ssx-core.workspace = true
+ssx-content.workspace = true
+anyhow.workspace = true
+harfrust.workspace = true
+icu_properties.workspace = true
+icu_segmenter.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true

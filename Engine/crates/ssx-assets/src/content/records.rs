@@ -447,7 +447,7 @@ const DLC_RECORD_CLASSES: [(u32, Kind); 8] = [
     (super::data::places::CLASS_RANGE, Kind::Range),
 ];
 
-pub(super) fn add_dlc(
+pub fn add_dlc(
     ids: &mut super::Ids,
     content: &super::GameContent,
     report: &super::store::DlcMountReport,

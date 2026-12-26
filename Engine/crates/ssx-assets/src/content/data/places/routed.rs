@@ -324,7 +324,7 @@ impl GameContent {
         }
     }
 
-    pub(crate) fn add_drop_facts(&self, input: &mut Input, patched: &BTreeMap<u32, Vec<String>>) -> Option<String> {
+    pub fn add_drop_facts(&self, input: &mut Input, patched: &BTreeMap<u32, Vec<String>>) -> Option<String> {
         let mut unread = None;
         if !input.events.is_empty() && input.drops_without_ground.is_empty() {
             match ssx_rules::vault_db::with_attribdb(self.big_root(), ssx_rules::locators::drops_without_terrain) {

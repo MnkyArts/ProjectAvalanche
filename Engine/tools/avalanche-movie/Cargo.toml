@@ -1,0 +1,64 @@
+[package]
+name = "avalanche-movie"
+description = "The `avalanche-movie` helper: Project Avalanche's sandboxed movie decoder, and its sandbox probe."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+sandbox-probe = []
+
+[dependencies]
+ssx-core.workspace = true
+ssx-movie.workspace = true
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = [
+    "Wdk_System_SystemServices",
+    "Wdk_System_Threading",
+    "Win32_Foundation",
+    "Win32_Networking_WinSock",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Security_Isolation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_IO",
+    "Win32_System_JobObjects",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Pipes",
+    "Win32_System_SystemInformation",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+    "Win32_System_WindowsProgramming",
+    "Win32_UI_Shell",
+] }
+
+[build-dependencies]
+ssx-winres.workspace = true
+
+[dev-dependencies]
+libtest-mimic.workspace = true
+ssx-content.workspace = true
+
+[[bin]]
+name = "avalanche-movie"
+path = "src/main.rs"
+
+[[bin]]
+name = "avalanche-movie-probe"
+path = "src/bin/avalanche-movie-probe/main.rs"
+required-features = ["sandbox-probe"]
+
+[[test]]
+name = "sandbox"
+harness = false
+required-features = ["sandbox-probe"]
+
+[lints]
+workspace = true

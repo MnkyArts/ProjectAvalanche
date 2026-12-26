@@ -17,6 +17,7 @@ ssx-update = { workspace = true, features = ["testkit"] }
 rcgen.workspace = true
 
 [dependencies]
+ssx-modtool.workspace = true
 ssx-assets = { path = "../../crates/ssx-assets", default-features = false, features = ["pipeline", "shader"] }
 ssx-content.workspace = true
 ssx-formats.workspace = true

@@ -390,7 +390,7 @@ pub fn resolve_path(cx: &mut Ctx, path: &str) -> Option<Value> {
 }
 
 pub fn apply_package_strings(files: &dyn FileSource, loc: &mut Localization) -> Vec<String> {
-    let Some(content) = files.content() else { return Vec::new() };
+    let Some(content) = crate::sources::content_of(files) else { return Vec::new() };
     loc.content = Some(content.clone());
     let strings = content.package_strings(loc.content_lang());
     if strings.is_empty() {
@@ -415,7 +415,7 @@ impl GameUi {
         for line in refused {
             self.stats.content_notices.push(line);
         }
-        let n = files.content().map_or(0, |c| c.package_strings(loc.content_lang()).len());
+        let n = crate::sources::content_of(files).map_or(0, |c| c.package_strings(loc.content_lang()).len());
         self.loc = loc;
         Ok(n)
     }

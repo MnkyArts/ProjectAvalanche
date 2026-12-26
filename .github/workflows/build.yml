@@ -137,9 +137,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       # the movie decoder's sandbox probe and the targets that start it (feature `sandbox-probe`), which the workspace's
       # targets above leave out
-      - run: cargo clippy -p ssx-movie --all-targets --features sandbox-probe -- -D warnings
-      # the mod tools' shader check (feature `shader-check`, which the workspace's targets above leave out)
-      - run: cargo clippy -p ssx-bevy --features shader-check --bin ssx-shader-check -- -D warnings
+      - run: cargo clippy -p avalanche-movie --all-targets --features sandbox-probe -- -D warnings
       - uses: taiki-e/install-action@nextest
       # every test but the shader test's one long case, which the job "wesl" runs in shards side by side (that test
       # binary's other cases stay here); every test runs whatever another one did (`--no-fail-fast`: one run reports
@@ -158,10 +156,10 @@ jobs:
           cargo test --manifest-path vendor/gilrs-core-0.6.8/Cargo.toml --lib --locked
           cargo test --manifest-path vendor/gilrs-0.11.2/Cargo.toml --lib \
             --config "patch.crates-io.gilrs-core.path=\"$PWD/vendor/gilrs-core-0.6.8\""
-      # the movie decoder's sandbox on Linux (crates/ssx-movie/tests/sandbox.rs): its program read from outside while
-      # it decodes the test card; each attempt of the probe stopped by the seccomp filter or its limits
+      # the movie decoder's sandbox on Linux (tools/avalanche-movie/tests/sandbox.rs): its program read from outside
+      # while it decodes the test card; each attempt of the probe stopped by the seccomp filter or its limits
       - name: The movie decoder's sandbox (Linux)
-        run: cargo test -p ssx-movie --features sandbox-probe --test sandbox
+        run: cargo test -p avalanche-movie --features sandbox-probe --test sandbox
       # ssx-core as the release programs build it: the workspace's tests turn its `dev-master` on, this run does not
       - run: cargo test -p ssx-core --lib
 
@@ -262,19 +260,19 @@ jobs:
             # the commit's time: the launcher takes no date before it from a computer whose clock is wrong
             echo "PROJECT_AVALANCHE_BUILT=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
           fi
-      # ssx-movie: the movie decoder's program `avalanche-movie`, which the game starts from beside itself for a mod's
-      # movie (its sandbox probe needs the feature `sandbox-probe` and is not built here); ssx-install: Setup's helper
-      # `avalanche-setup`, which Setup carries and never installs (the job "setup"; the launcher's dependency already,
-      # so nothing else is built differently). ssx-assets, ssx-script and ssx-physics: three of the mod tools,
-      # `ssx-assets` (mod new, check, pack, install; content ids, export) and two of the programs its `mod check` runs
-      # from beside itself, `ssx-script-check` and `ssx-map-check` (each package's one program). The game and the
-      # launcher compile every crate of theirs with the same features as without them (the step "The mod tools change
-      # nothing of the programs' build"), so the tools only link what the programs' build compiled.
+      # avalanche-movie: the movie decoder's program `avalanche-movie`, which the game starts from beside itself for a
+      # mod's movie (its sandbox probe needs the feature `sandbox-probe` and is not built here); ssx-install: Setup's
+      # helper `avalanche-setup`, which Setup carries and never installs (the job "setup"; the launcher's dependency
+      # already, so nothing else is built differently). ssx-map-check and ssx-script-check: two of the mod tools, the
+      # two programs `ssx-assets`'s `mod check` runs from beside it; the third tool (`ssx-assets`, whose movie decoding
+      # is its own feature) and the shader check build in invocations of their own. The game and the launcher compile
+      # every crate of theirs with the same features as without them (the step "The mod tools change nothing of the
+      # programs' build"), so the tools only link what the programs' build compiled.
       - name: Build
         id: build
         run: >-
-          cargo build --release -p avalanche-game -p avalanche-launcher -p ssx-movie -p ssx-install
-          -p ssx-assets -p ssx-script -p ssx-physics
+          cargo build --release -p avalanche-game -p avalanche-launcher -p avalanche-movie -p ssx-install
+          -p ssx-map-check -p ssx-script-check
       # Cargo resolves the features of one invocation together: every package the four programs compile, with its
       # features (cargo tree, normal and build dependencies), is the same with the mod tools selected as without them,
       # and the tools add no other build of such a package (cargo tree, no second build)
@@ -287,9 +285,9 @@ jobs:
           resolved() {
             cargo tree --color never "$@" -e normal,build --prefix none --format '{p} {f}' | sed 's/ (\*)$//' | sort -u
           }
-          resolved -p avalanche-game -p avalanche-launcher -p ssx-movie -p ssx-install > ../programs-alone.txt
-          resolved -p avalanche-game -p avalanche-launcher -p ssx-movie -p ssx-install \
-            -p ssx-assets -p ssx-script -p ssx-physics > ../programs-with-tools.txt
+          resolved -p avalanche-game -p avalanche-launcher -p avalanche-movie -p ssx-install > ../programs-alone.txt
+          resolved -p avalanche-game -p avalanche-launcher -p avalanche-movie -p ssx-install \
+            -p ssx-map-check -p ssx-script-check > ../programs-with-tools.txt
           awk 'NR == FNR { alone[$0]; package[$1 " " $2]; next }
                { together[$0] }
                !($0 in alone) && ($1 " " $2) in package { print "the mod tools add a build of " $0; wrong = 1 }
@@ -298,12 +296,14 @@ jobs:
                  exit wrong
                }' ../programs-alone.txt ../programs-with-tools.txt
           echo "$(wc -l < ../programs-alone.txt) packages and features, the same with the mod tools"
-      # the shader hooks' check, the fourth mod tool, in an invocation of its own: its feature (wgpu's noop backend) is
-      # its program's alone
-      - name: Build the shader check
+      # the remaining mod tools, each in an invocation of its own: the shader hooks' check (its feature, wgpu's noop
+      # backend, is its program's alone) and `ssx-assets` (whose movie decoding is not the programs' build)
+      - name: Build the shader check and the asset tools
         id: tools
         if: ${{ !cancelled() }}
-        run: cargo build --release -p ssx-bevy --features shader-check --bin ssx-shader-check
+        run: |
+          cargo build --release -p ssx-shader-check
+          cargo build --release -p ssx-assets-cli
       # the C runtime is linked statically (Engine/.cargo/config.toml): no program may import the Visual C++ runtime's
       # DLLs (vcruntime140, msvcp140) or the Universal CRT's (ucrtbase, api-ms-win-crt-*)
       - name: No C runtime DLLs
@@ -418,8 +418,8 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         shell: bash
         run: |
-          if cargo tree -e features,normal,build -p avalanche-game -p avalanche-launcher -p ssx-movie -p ssx-install \
-              -p ssx-assets -p ssx-script -p ssx-physics | grep -q dev-master; then
+          if cargo tree -e features,normal,build -p avalanche-game -p avalanche-launcher -p avalanche-movie -p ssx-install \
+              -p ssx-assets-cli -p ssx-map-check -p ssx-script-check | grep -q dev-master; then
             echo "a release program's or a mod tool's build turns on ssx-core/dev-master"; exit 1
           fi
           for exe in project-avalanche avalanche-game avalanche-movie ssx-assets ssx-script-check ssx-map-check; do
@@ -429,7 +429,7 @@ jobs:
         if: ${{ !cancelled() && steps.tools.outcome == 'success' }}
         shell: bash
         run: |
-          if cargo tree -e features,normal,build -p ssx-bevy --features shader-check | grep -q dev-master; then
+          if cargo tree -e features,normal,build -p ssx-shader-check | grep -q dev-master; then
             echo "the shader check's build turns on ssx-core/dev-master"; exit 1
           fi
           if grep -aq SSX_DEV_MASTER target/release/ssx-shader-check.exe; then
@@ -738,7 +738,7 @@ jobs:
       # the sandbox proof's probe and the decoder's program it runs beside (this job builds nothing that is shipped)
       - name: Build the movie decoder's sandbox probe
         id: probe
-        run: cargo build --release -p ssx-movie --features sandbox-probe --bins
+        run: cargo build --release -p avalanche-movie --features sandbox-probe --bins
       # the programs the sandbox proof starts import only these system DLLs (as the shipped one, checked in the game's
       # job), the probe Winsock besides (its connect attempt)
       - name: The sandbox proof's imports
@@ -762,12 +762,12 @@ jobs:
           check target/release/avalanche-movie.exe ""
           check target/release/avalanche-movie-probe.exe "ws2_32.dll"
           exit $failed
-      # the movie decoder's sandbox run on Windows (crates/ssx-movie/tests/sandbox.rs): its program in its AppContainer,
+      # the movie decoder's sandbox run on Windows (tools/avalanche-movie/tests/sandbox.rs): its program in its AppContainer,
       # its job, token and mitigation policies, read from outside while it decodes the test card; each attempt of the
       # probe refused or ended by the code of what stopped it
       - name: The movie decoder's sandbox
         if: ${{ !cancelled() && steps.probe.outcome == 'success' }}
-        run: cargo test --release -p ssx-movie --features sandbox-probe --test sandbox
+        run: cargo test --release -p avalanche-movie --features sandbox-probe --test sandbox
       # the crash-safe writes on Windows (crates/ssx-files): each step's failure leaving the old file, a crash's partial
       # file taken back and a live writer's left alone, writers in threads and in processes at once (the write-through
       # rename and, over an open file, the POSIX-semantics rename), a write inside a folder handle
@@ -822,12 +822,12 @@ jobs:
             # the commit's time: the launcher takes no date before it from a computer whose clock is wrong
             echo "PROJECT_AVALANCHE_BUILT=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
           fi
-      # ssx-movie: the movie decoder's program `avalanche-movie`; ssx-assets, ssx-script, ssx-physics: three of the mod
-      # tools, `ssx-assets`, `ssx-script-check` and `ssx-map-check` (as in the Windows job)
+      # avalanche-movie: the movie decoder's program; ssx-map-check, ssx-script-check: two of the mod tools (as in the
+      # Windows job); `ssx-assets` and the shader check build in invocations of their own
       - name: Build
         run: >-
-          cargo build --release -p avalanche-game -p avalanche-launcher -p ssx-movie
-          -p ssx-assets -p ssx-script -p ssx-physics
+          cargo build --release -p avalanche-game -p avalanche-launcher -p avalanche-movie
+          -p ssx-map-check -p ssx-script-check
       # as in the Windows job: the programs' packages and features the same with the mod tools as without them
       - name: The mod tools change nothing of the programs' build
         run: |
@@ -836,9 +836,9 @@ jobs:
           resolved() {
             cargo tree --color never "$@" -e normal,build --prefix none --format '{p} {f}' | sed 's/ (\*)$//' | sort -u
           }
-          resolved -p avalanche-game -p avalanche-launcher -p ssx-movie > ../programs-alone.txt
-          resolved -p avalanche-game -p avalanche-launcher -p ssx-movie -p ssx-assets -p ssx-script -p ssx-physics \
-            > ../programs-with-tools.txt
+          resolved -p avalanche-game -p avalanche-launcher -p avalanche-movie > ../programs-alone.txt
+          resolved -p avalanche-game -p avalanche-launcher -p avalanche-movie -p ssx-map-check \
+            -p ssx-script-check > ../programs-with-tools.txt
           awk 'NR == FNR { alone[$0]; package[$1 " " $2]; next }
                { together[$0] }
                !($0 in alone) && ($1 " " $2) in package { print "the mod tools add a build of " $0; wrong = 1 }
@@ -850,9 +850,12 @@ jobs:
       # its own cargo invocation: the game's and the launcher's features stay resolved as without the server
       - name: Build the dedicated server
         run: cargo build --release -p avalanche-server
+      # the asset tools, in an invocation of its own (its movie decoding is not the programs' build)
+      - name: Build the asset tools
+        run: cargo build --release -p ssx-assets-cli
       # the shader check, in an invocation of its own (as in the Windows job)
       - name: Build the shader check
-        run: cargo build --release -p ssx-bevy --features shader-check --bin ssx-shader-check
+        run: cargo build --release -p ssx-shader-check
       # the shipped movie decoder carries none of the sandbox probe's attempts (only the check job builds the probe)
       - name: The movie decoder is the shipped one
         run: |
@@ -864,11 +867,11 @@ jobs:
       - name: No development master in the release programs
         shell: bash
         run: |
-          if cargo tree -e features,normal,build -p avalanche-game -p avalanche-launcher -p ssx-movie -p avalanche-server \
-              -p ssx-assets -p ssx-script -p ssx-physics | grep -q dev-master; then
+          if cargo tree -e features,normal,build -p avalanche-game -p avalanche-launcher -p avalanche-movie -p avalanche-server \
+              -p ssx-assets-cli -p ssx-map-check -p ssx-script-check | grep -q dev-master; then
             echo "a release program's or a mod tool's build turns on ssx-core/dev-master"; exit 1
           fi
-          if cargo tree -e features,normal,build -p ssx-bevy --features shader-check | grep -q dev-master; then
+          if cargo tree -e features,normal,build -p ssx-shader-check | grep -q dev-master; then
             echo "the shader check's build turns on ssx-core/dev-master"; exit 1
           fi
           for exe in project-avalanche avalanche-game avalanche-movie avalanche-server ssx-assets ssx-script-check \

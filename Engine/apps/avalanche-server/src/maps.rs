@@ -238,7 +238,7 @@ mod tests {
     use std::path::{Path, PathBuf};
 
     use ssx_assets::content::GameContent;
-    use ssx_assets::content::modtool::{Template, new_package};
+    use ssx_modtool::content::modtool::{Template, new_package};
 
     use super::*;
 

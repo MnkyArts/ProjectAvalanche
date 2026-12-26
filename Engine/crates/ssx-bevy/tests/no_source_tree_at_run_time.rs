@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 const VAR: &str = "CARGO_MANIFEST_DIR";
 
 const TEST_MODULES: &[(&str, usize)] = &[
-    ("crates/ssx-assets/src/content/modtool/m6.rs", 1),
+    ("crates/ssx-modtool/src/content/modtool/m6.rs", 1),
     ("crates/ssx-ui/src/game/fe/ava/credits.rs", 2),
     ("apps/avalanche-server/src/data/manifest.rs", 1),
 ];
@@ -33,7 +33,7 @@ fn run_time_files(root: &Path, dir: &Path, out: &mut Vec<String>) {
 fn no_run_time_code_reads_the_source_tree() {
     let root = engine();
     let mut files = Vec::new();
-    for group in ["crates", "apps"] {
+    for group in ["crates", "apps", "tools"] {
         let mut members: Vec<PathBuf> = std::fs::read_dir(root.join(group))
             .expect("the workspace's members")
             .map(|e| e.expect("a member").path().join("src"))
@@ -45,7 +45,7 @@ fn no_run_time_code_reads_the_source_tree() {
         }
     }
     assert!(files.len() > 1000, "{} run-time files: the walk missed the workspace", files.len());
-    assert!(files.iter().any(|f| f == "crates/ssx-bevy/src/bin/ssx_shader_check.rs"));
+    assert!(files.iter().any(|f| f == "tools/ssx-shader-check/src/main.rs"));
     let mut found = Vec::new();
     let mut test_modules: Vec<(String, usize)> = Vec::new();
     for rel in &files {

@@ -12,13 +12,9 @@ doctest = false
 
 [features]
 shader-check = ["wgpu/noop", "wgpu/wgsl"]
+preview-server = ["dep:ssx-modtool"]
 net = ["dep:ssx-net", "dep:ssx-net-proto", "dep:ssx-net-join", "dep:ssx-gameplay", "ssx-ui/net", "ssx-script?/wire"]
 scripts = ["dep:ssx-script", "dep:toml", "dep:rfd", "dep:ssx-net-proto", "ssx-script/wire", "dep:ssx-gameplay"]
-
-[[bin]]
-name = "ssx-shader-check"
-path = "src/bin/ssx_shader_check.rs"
-required-features = ["shader-check"]
 
 [dependencies]
 ssx-assets.workspace = true
@@ -29,7 +25,31 @@ ssx-movie.workspace = true
 ssx-discord.workspace = true
 ssx-formats.workspace = true
 ssx-lua.workspace = true
-bevy = { workspace = true, features = ["default"] }
+bevy = { workspace = true, features = [
+    "std",
+    "multi_threaded",
+    "async_executor",
+    "reflect_auto_register",
+    "bevy_asset",
+    "bevy_log",
+    "bevy_clipboard",
+    "bevy_gilrs",
+    "bevy_winit",
+    "bevy_window",
+    "bevy_render",
+    "bevy_core_pipeline",
+    "bevy_pbr",
+    "bevy_anti_alias",
+    "bevy_gizmos",
+    "bevy_gizmos_render",
+    "bevy_ui",
+    "bevy_ui_render",
+    "bevy_text",
+    "default_font",
+    "sysinfo_plugin",
+    "x11",
+    "wayland",
+] }
 winit.workspace = true
 cpal.workspace = true
 anyhow.workspace = true
@@ -49,11 +69,9 @@ ssx-net-proto = { workspace = true, optional = true }
 ssx-net-join = { workspace = true, optional = true }
 ssx-gameplay = { workspace = true, optional = true }
 ssx-script = { workspace = true, optional = true }
+ssx-modtool = { workspace = true, optional = true }
 toml = { workspace = true, optional = true }
 rfd = { workspace = true, optional = true }
-
-[build-dependencies]
-ssx-winres.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc.workspace = true

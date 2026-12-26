@@ -41,7 +41,7 @@ pub struct GameContent {
     pub(super) presets: super::presets::PresetCache,
     pub(super) levels: super::level::LevelCache,
     pub(super) audio: super::audio::AudioCache,
-    pub(super) riders: super::characters::RiderCache,
+    pub riders: super::characters::RiderCache,
     pub(super) m6: super::m6::UiCache,
     pub(super) fmv: super::fmv::FmvCache,
     pub(super) data: super::data::DataCache,

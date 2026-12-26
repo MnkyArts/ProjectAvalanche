@@ -354,7 +354,21 @@ pub(super) fn shell_step(mut shell: ResMut<Shell>, mut ui: ResMut<GameUiRes>, mu
         let leaving = ui.fe.as_ref().is_some_and(|fe| !fe.in_drop);
         let gamertag = ui.values.str(0x22B).to_string();
         for g in l.take_ghost(ride, &gamertag, leaving) {
-            s.keep_ghost(g, &mut ui);
+            if g.upload || g.live {
+                let file =
+                    g.file.as_ref().and_then(|f| f.write().ok()).and_then(|b| ssx_formats::ghost::compress(&b).ok());
+                if g.live {
+                    ui.live_ghost_recording(file);
+                } else if let Some(run) = ui.fe.as_mut().and_then(|fe| fe.results_run.as_mut()) {
+                    run.recording(file);
+                }
+            }
+            if g.keep {
+                let kept = s.keep_ghost(g, &mut ui);
+                if let Some(run) = ui.fe.as_mut().and_then(|fe| fe.results_run.as_mut()) {
+                    run.local_saved(kept);
+                }
+            }
         }
     }
     if s.stage == Stage::Level
@@ -363,6 +377,20 @@ pub(super) fn shell_step(mut shell: ResMut<Shell>, mut ui: ResMut<GameUiRes>, mu
         && let Some(replay) = s.own_slot_load(&mut ui, drop, slot)
     {
         l.own_ghost_reloaded(replay);
+    }
+    if s.stage == Stage::Level
+        && let Some(l) = f.level.as_mut()
+        && let Some((drop, id)) = l.friend_ghost_fetch_due()
+        && let Some(replay) = s.friend_fetch(&mut ui, drop, id)
+    {
+        l.own_ghost_reloaded(replay);
+    }
+    if s.stage == Stage::Level
+        && let Some(l) = f.level.as_mut()
+        && let Some((drop, id)) = l.leader_ghost_fetch_due()
+        && let Some(replay) = s.leader_fetch(&mut ui, drop, id)
+    {
+        l.leader_ghost_fetched(replay);
     }
     let was_loading = s.loading.is_some();
     s.stage_step(&mut ui, f.level.as_deref(), f.ride.as_deref(), f.live.as_deref_mut());
@@ -463,8 +491,11 @@ pub(super) fn shell_step(mut shell: ResMut<Shell>, mut ui: ResMut<GameUiRes>, mu
             }
         }
     }
+    if let Some(fe) = ui.fe.as_mut() {
+        s.save.write_achievements(fe);
+    }
     if f.level.as_mut().is_some_and(|l| l.take_save()) {
-        ui.fe_call(|fe, _| fe.savemgr.request(ssx_ui::game::fe::savemgr::SaveEnd::Results));
+        ui.fe_call(|fe, env| ssx_ui::game::fe::savemgr::request(fe, env, ssx_ui::game::fe::savemgr::SaveEnd::Results));
     }
     s.device_frame(&mut ui, f.audio.as_deref(), f.ride.as_deref());
     s.update_save_icon(&mut ui);

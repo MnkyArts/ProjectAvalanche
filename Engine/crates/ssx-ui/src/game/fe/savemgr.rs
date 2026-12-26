@@ -2,6 +2,8 @@ use std::collections::VecDeque;
 
 use super::menus::saveload;
 use super::{FeEnv, FrontEnd};
+use crate::game::activity::while_out::{Ctx, Mode, Step, WhileOutJob};
+use crate::game::values::UiValues;
 
 pub const POPUP_DISABLE_INPUT: u16 = 0x1C0;
 
@@ -16,8 +18,10 @@ pub enum SaveEnd {
     FeManager,
     SignIn,
     Results,
+    WelcomeExit,
     Ghosts,
     LeadGhosts,
+    LiveEvent,
 }
 
 impl SaveEnd {
@@ -26,8 +30,10 @@ impl SaveEnd {
             SaveEnd::FeManager => "the front end's save",
             SaveEnd::SignIn => "the sign-in's",
             SaveEnd::Results => "results",
+            SaveEnd::WelcomeExit => "the welcome hub's exit",
             SaveEnd::Ghosts => "the ghosts group's save",
             SaveEnd::LeadGhosts => "the sign-in's new ghosts group",
+            SaveEnd::LiveEvent => "the live event's",
         }
     }
 }
@@ -38,10 +44,12 @@ pub enum Listener {
     Equipment,
     Music,
     Settings,
+    Friends,
+    Flow,
 }
 
 impl Listener {
-    const COUNT: usize = 4;
+    const COUNT: usize = 6;
 
     fn index(self) -> usize {
         self as usize
@@ -53,6 +61,8 @@ impl Listener {
             Listener::Equipment => "the equipment screen's",
             Listener::Music => "the music menu's",
             Listener::Settings => "the settings'",
+            Listener::Friends => "the friends screen's",
+            Listener::Flow => "the flow manager's",
         }
     }
 }
@@ -63,12 +73,12 @@ struct Listeners {
     owned: [bool; Listener::COUNT],
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 enum Kind {
-    Profile { write: bool },
+    Profile(Box<WhileOutJob>),
     Ghosts,
     Task { of: Option<u32>, group: Group },
-    SignIn { device: i32 },
+    SignIn { device: i32, onln: bool },
 }
 
 #[derive(Clone, Debug)]
@@ -78,6 +88,16 @@ struct Job {
     end: SaveEnd,
     state: u8,
     failed: bool,
+}
+
+#[cfg(test)]
+impl Job {
+    fn state(&self) -> u32 {
+        match &self.kind {
+            Kind::Profile(job) => job.state(),
+            _ => u32::from(self.state),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -118,9 +138,11 @@ pub enum Device {
 enum Event {
     Icon(bool),
     Dialog(Group),
-    End(SaveEnd),
+    End(SaveEnd, Option<crate::game::activity::while_out::JobResult>),
     Lead(bool),
     OnlineSignInFailed,
+    OnlineCheck(i32),
+    OnlineSignIn(i32, bool),
     SignedIn(i32),
 }
 
@@ -128,8 +150,7 @@ enum Event {
 pub struct SaveManager {
     jobs: Vec<Job>,
     next_id: u32,
-    // PORT(choice): the port has no Blaze (EA's servers) connection; every save takes the console's offline path.
-    blaze: Vec<u32>,
+    notes: Vec<String>,
     queue: VecDeque<Group>,
     flow: Option<Progress>,
     lead: Option<SaveFlow>,
@@ -138,18 +159,45 @@ pub struct SaveManager {
     answer: Option<i32>,
     listeners: Listeners,
     nav_idle: bool,
+    pub online: OnlineInputs,
     events: Vec<Event>,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OnlineInputs {
+    pub session: bool,
+    pub onln: bool,
+    pub check_ended: bool,
+}
+
 impl SaveManager {
-    pub fn request(&mut self, end: SaveEnd) {
-        let kind = match end {
-            SaveEnd::Ghosts => Kind::Ghosts,
-            SaveEnd::LeadGhosts => Kind::Task { of: None, group: Group::Ghosts },
-            SaveEnd::SignIn => Kind::Profile { write: false },
-            SaveEnd::FeManager | SaveEnd::Results => Kind::Profile { write: true },
+    pub fn request(
+        &mut self,
+        end: SaveEnd,
+        values: &UiValues,
+        counters: &crate::game::activity::Counters,
+        pass: bool,
+        executable: ssx_physics::executable::Executable,
+    ) {
+        let mode = match end {
+            SaveEnd::Ghosts => return self.request_ghosts(false),
+            SaveEnd::LeadGhosts => return self.request_ghosts(true),
+            SaveEnd::SignIn => Mode::Read,
+            SaveEnd::FeManager | SaveEnd::Results | SaveEnd::WelcomeExit | SaveEnd::LiveEvent => Mode::Write,
         };
-        self.push(kind, end);
+        self.push(Kind::Profile(Box::new(WhileOutJob::new(mode, values, counters, pass, executable))), end);
+    }
+
+    pub fn request_ghosts(&mut self, lead: bool) {
+        if lead {
+            self.push(Kind::Task { of: None, group: Group::Ghosts }, SaveEnd::LeadGhosts);
+        } else {
+            self.push(Kind::Ghosts, SaveEnd::Ghosts);
+        }
+    }
+
+    pub fn take_notes(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.notes)
     }
 
     fn push(&mut self, kind: Kind, end: SaveEnd) {
@@ -170,6 +218,10 @@ impl SaveManager {
         if let Some(i) = self.listeners.nodes.iter().position(|&n| n == listener) {
             self.listeners.nodes.remove(i);
         }
+    }
+
+    pub fn listening(&self, listener: Listener) -> bool {
+        self.listeners.owned[listener.index()]
     }
 
     pub fn destroyed(&mut self, listener: Listener) -> usize {
@@ -224,11 +276,15 @@ impl SaveManager {
         flow.into_iter().chain(self.lead.as_ref()).any(|s| s.state == SaveState::Answer)
     }
 
+    pub fn signing_in(&self) -> bool {
+        self.jobs.iter().any(|j| matches!(j.kind, Kind::SignIn { .. }))
+    }
+
     pub fn sign_in_lead_done(&mut self, device: i32) {
         self.next_id = self.next_id.wrapping_add(1);
         self.jobs.push(Job {
             id: self.next_id,
-            kind: Kind::SignIn { device },
+            kind: Kind::SignIn { device, onln: false },
             end: SaveEnd::SignIn,
             state: 5,
             failed: false,
@@ -245,15 +301,16 @@ impl SaveManager {
         self.lead = Some(SaveFlow { group: Group::Profile, state: SaveState::Write });
     }
 
-    fn step(&mut self, nav_idle: bool) -> Vec<Event> {
+    fn step(&mut self, nav_idle: bool, cx: &mut Ctx) -> Vec<Event> {
         self.nav_idle = nav_idle;
-        for id in std::mem::take(&mut self.blaze) {
-            if let Some(j) = self.jobs.iter_mut().find(|j| j.id == id && j.state == 1) {
-                j.state = 2;
+        for j in &mut self.jobs {
+            if let Kind::Profile(job) = &mut j.kind {
+                job.idle(cx);
+                self.notes.append(&mut job.take_notes());
             }
         }
         self.library();
-        self.op_processor();
+        self.op_processor(cx);
         std::mem::take(&mut self.events)
     }
 
@@ -288,10 +345,10 @@ impl SaveManager {
 }
 
 impl SaveManager {
-    fn op_processor(&mut self) {
+    fn op_processor(&mut self, cx: &mut Ctx) {
         let mut i = 0;
         while i < self.jobs.len() {
-            if self.step_job(i) {
+            if self.step_job(i, cx) {
                 self.jobs.remove(i);
             } else {
                 i += 1;
@@ -299,52 +356,76 @@ impl SaveManager {
         }
     }
 
-    fn step_job(&mut self, i: usize) -> bool {
-        let Job { id, kind, end, state, failed } = self.jobs[i].clone();
-        let set = |m: &mut Self, s: u8| m.jobs[i].state = s;
-        match kind {
-            Kind::Profile { write } => match state {
-                0 => {
-                    self.blaze.push(id);
-                    set(self, 1);
-                }
-                2 if write => {
-                    set(self, 5);
+    fn step_job(&mut self, i: usize, cx: &mut Ctx) -> bool {
+        let (id, end, state, failed) = {
+            let j = &self.jobs[i];
+            (j.id, j.end, j.state, j.failed)
+        };
+        if let Kind::Profile(job) = &mut self.jobs[i].kind {
+            let step = job.step(cx);
+            self.notes.append(&mut job.take_notes());
+            return match step {
+                Step::Wait => false,
+                Step::Save => {
                     self.push(Kind::Task { of: Some(id), group: Group::Profile }, end);
+                    false
                 }
-                2 | 4 | 6 => set(self, 7),
-                7 => {
-                    self.events.push(Event::End(end));
-                    return true;
+                Step::End(result) => {
+                    self.events.push(Event::End(end, Some(result)));
+                    true
                 }
-                _ => {}
-            },
+            };
+        }
+        let set = |m: &mut Self, s: u8| m.jobs[i].state = s;
+        match self.jobs[i].kind.clone() {
+            Kind::Profile(_) => {}
             Kind::Ghosts => match state {
                 0 => {
                     self.push(Kind::Task { of: Some(id), group: Group::Ghosts }, end);
                     set(self, 1);
                 }
                 2 => {
-                    self.events.push(Event::End(end));
+                    self.events.push(Event::End(end, None));
                     return true;
                 }
                 _ => {}
             },
-            Kind::SignIn { device } => match state {
+            Kind::SignIn { device, onln } => match state {
                 5 => set(self, 7),
-                // PORT(choice): the online states 7 to 10 (Xbox LIVE's sign-in, EA's servers: the PC port has neither)
-                // and their popup `fe_signin_failed_noretry` are not run. The job waits at 7 until the nav would take
-                // that popup's event (`fe_signin_failed`, queued behind the event in progress: here the save
-                // library's popup's close, `popPopup` with its view's exit, then `saveload_popup_close`), and the
-                // popup's OK (`fe_signin_cancel` → `do_bootlogin_fail`, [`super::flow::sign_in_online`]) runs then.
-                // The console offline: state 8 polled 10.7 s, state 10 waited 7.6 s for the OK (Xenia, 2026-11-30).
-                7 if self.nav_idle => {
+                7 => {
+                    set(self, 8);
+                    self.events.push(Event::OnlineCheck(device));
+                }
+                8 => {
+                    if !onln
+                        && self.online.onln
+                        && let Kind::SignIn { onln, .. } = &mut self.jobs[i].kind
+                    {
+                        *onln = true;
+                    }
+                    if self.online.check_ended {
+                        set(self, 9);
+                    }
+                }
+                9 if self.online.session => {
+                    set(self, 10);
+                    self.events.push(Event::OnlineSignIn(device, onln));
+                }
+                // PORT(choice): without the port's RiderNet session the online states 9 and 10 (the op's Xbox LIVE
+                // sign-in and EA's servers: the PC port has neither) and their popup `fe_signin_failed_noretry` are not
+                // run. The job waits at 9 until the nav would take that popup's event (`fe_signin_failed`, queued
+                // behind the event in progress: here the save library's popup's close, `popPopup` with its view's
+                // exit, then `saveload_popup_close`), and the popup's OK (`fe_signin_cancel` → `do_bootlogin_fail`,
+                // [`super::flow::sign_in_online`]) runs then. The console offline: state 8 polled 10.7 s, state 10
+                // waited 7.6 s for the OK (Xenia, 2026-11-30).
+                9 if self.nav_idle => {
                     set(self, 10);
                     self.events.push(Event::OnlineSignInFailed);
                 }
                 11 => {
                     self.events.push(Event::SignedIn(device));
-                    self.push(Kind::Profile { write: false }, SaveEnd::SignIn);
+                    let job = WhileOutJob::new(Mode::Read, cx.values, cx.counters, cx.pass, cx.executable);
+                    self.push(Kind::Profile(Box::new(job)), SaveEnd::SignIn);
                     return true;
                 }
                 _ => {}
@@ -358,14 +439,14 @@ impl SaveManager {
                     match of {
                         Some(of) => {
                             if let Some(o) = self.jobs.iter_mut().find(|j| j.id == of) {
-                                o.state = match (o.kind, failed) {
-                                    (Kind::Ghosts, _) => 2,
-                                    (_, false) => 6,
-                                    (_, true) => 7,
-                                };
+                                match &mut o.kind {
+                                    Kind::Ghosts => o.state = 2,
+                                    Kind::Profile(job) => job.saved(!failed),
+                                    Kind::Task { .. } | Kind::SignIn { .. } => {}
+                                }
                             }
                         }
-                        None => self.events.push(Event::End(end)),
+                        None => self.events.push(Event::End(end, None)),
                     }
                     return true;
                 }
@@ -472,7 +553,33 @@ impl SaveFlow {
 }
 
 pub fn update(fe: &mut FrontEnd, env: &mut FeEnv) {
-    for e in fe.savemgr.step(env.nav_idle) {
+    let pass = fe.signin.licensed;
+    let link = env.ridernet.link();
+    // PORT(choice): the platform's online test 0x830492B0('onln') is the port's link connected; the console asked
+    // its network layer, which the PC port does not have.
+    fe.savemgr.online = OnlineInputs {
+        session: link != crate::game::ridernet::Link::SignedOut,
+        onln: link == crate::game::ridernet::Link::Connected,
+        check_ended: fe.signin.take_boot_check().is_some(),
+    };
+    if let Some(end) = fe.signin.take_end(crate::game::signin::glue::Creator::Boot) {
+        boot_sign_in_ended(fe, env, end);
+    }
+    let events = {
+        let mut cx = Ctx {
+            online: env.ridernet.online(),
+            values: &mut *env.values,
+            counters: &mut fe.counters,
+            profile: &mut fe.profile,
+            pass,
+            executable: fe.executable,
+        };
+        fe.savemgr.step(env.nav_idle, &mut cx)
+    };
+    for note in fe.savemgr.take_notes() {
+        fe.note(note);
+    }
+    for e in events {
         match e {
             Event::Icon(on) => fe.busy.set_saving(env, on),
             Event::Dialog(group) => {
@@ -480,22 +587,56 @@ pub fn update(fe: &mut FrontEnd, env: &mut FeEnv) {
                 let d = saveload::save_failed(env.loc, group);
                 saveload::show(fe, env, d);
             }
-            Event::End(end) => ended(fe, env, end),
+            Event::End(end, result) => ended(fe, env, end, result),
             Event::Lead(ok) => saveload::lead_saved(fe, env, ok),
             Event::OnlineSignInFailed => super::flow::sign_in_online(fe, env),
+            Event::OnlineCheck(device) => {
+                let live = crate::game::signin::glue::live_bit(env.ridernet.link());
+                fe.signin.start_boot_check(device as u32, live);
+            }
+            Event::OnlineSignIn(device, onln) => {
+                let flags = crate::game::signin::Flags::boot(device as u32, onln);
+                fe.signin.start(crate::game::signin::glue::Creator::Boot, flags, env.values);
+            }
             Event::SignedIn(device) => super::flow::profile_job_done(fe, env, device),
         }
     }
 }
 
+fn boot_sign_in_ended(fe: &mut FrontEnd, env: &mut FeEnv, end: crate::game::signin::glue::End) {
+    let result = end.result;
+    if let Some(key) = end.text {
+        let text = env.loc.text(key).to_string();
+        env.values.set_str(super::popup::POPUP_BODY, text);
+    }
+    crate::game::signin::status::refresh_user(fe, env.values, env.ridernet.link());
+    if result == 0 {
+        fe.note("the online sign-in ended (0x824ADB28: result 0): message 0x7A2E5D3A {0}, the sign-in job's state 11");
+        fe.savemgr.online_sign_in_ended();
+        return;
+    }
+    fe.note(format!("the online sign-in ended (0x824ADB28: result {result}): message 0x7A2E5D3A {{1}}"));
+    super::flow::sign_in_online(fe, env);
+}
+
 pub fn fe_manager_save(fe: &mut FrontEnd, env: &mut FeEnv) {
     fe.input_lock += 1;
     env.values.set_bool(POPUP_DISABLE_INPUT, true);
-    fe.savemgr.request(SaveEnd::FeManager);
+    request(fe, env, SaveEnd::FeManager);
     fe.note("FE manager save (+0xC4 0x82405FB0): input locked, 0x1C0 on, 0x82457FE8 {user, 1}");
 }
 
-fn ended(fe: &mut FrontEnd, env: &mut FeEnv, end: SaveEnd) {
+pub fn request(fe: &mut FrontEnd, env: &mut FeEnv, end: SaveEnd) {
+    let pass = fe.signin.licensed;
+    fe.savemgr.request(end, env.values, &fe.counters, pass, fe.executable);
+}
+
+fn ended(
+    fe: &mut FrontEnd,
+    env: &mut FeEnv,
+    end: SaveEnd,
+    result: Option<crate::game::activity::while_out::JobResult>,
+) {
     match end {
         SaveEnd::FeManager => {
             fe.input_lock -= 1;
@@ -511,14 +652,31 @@ fn ended(fe: &mut FrontEnd, env: &mut FeEnv, end: SaveEnd) {
                     Listener::Equipment => super::equipment::save_ended(fe, env),
                     Listener::Music => super::music::save_ended(fe, env),
                     Listener::Settings => super::settings::save_ended(fe, env),
+                    Listener::Friends => super::ridernet::friends::save_ended(fe, env),
+                    Listener::Flow => super::notify::flow_saved(fe, env),
                 }
             }
         }
         SaveEnd::SignIn => super::flow::sign_in_save_ended(fe, env),
-        SaveEnd::Results => fe.note("the results' save ended (0x8251B9A0)"),
+        SaveEnd::Results => {
+            if let (Some(run), Some(result)) = (fe.results_run.as_mut(), result) {
+                run.saved(result);
+            }
+            fe.note(format!("the results' save ended (0x8251B9A0): result {result:?}"));
+        }
+        SaveEnd::WelcomeExit => {
+            fe.exit_save = false;
+            fe.note("the welcome hub's exit save ended (0x82401CE0): FE manager +0x48 = 0");
+        }
         SaveEnd::Ghosts => fe.note("the ghosts group's save ended (0x82556FB0)"),
         SaveEnd::LeadGhosts => saveload::lead_ghosts_saved(fe),
+        SaveEnd::LiveEvent => fe.note("the live event's save ended (0x8241C5C0: nothing)"),
     }
+}
+
+pub fn live_event_save(fe: &mut FrontEnd, env: &mut FeEnv) {
+    request(fe, env, SaveEnd::LiveEvent);
+    fe.note("the live event's save (0x82422558): 0x82457FE8 {user, 1}");
 }
 
 pub fn owner_destroyed(fe: &mut FrontEnd, listener: Listener) {
@@ -534,13 +692,112 @@ pub fn owner_destroyed(fe: &mut FrontEnd, listener: Listener) {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::ops::{Deref, DerefMut};
 
-    fn run(m: &mut SaveManager, from: usize, n: usize) -> Vec<(usize, Event)> {
+    use ssx_assets::career::profile::Profile;
+    use ssx_ridernet_proto::activityfeed::{PeekWhileOut, WhileOut, Withdraw};
+    use ssx_ridernet_proto::online::{Offline, Online};
+    use ssx_ridernet_proto::testkit::Scripted;
+
+    use super::*;
+    use crate::game::activity::{Counters, ui};
+    use ssx_physics::executable::Executable;
+
+    #[derive(Default)]
+    struct W<O> {
+        m: SaveManager,
+        online: O,
+        values: UiValues,
+        counters: Counters,
+        profile: Profile,
+        pass: bool,
+    }
+
+    type M = W<Offline>;
+
+    impl<O: Online + Default> W<O> {
+        fn of(m: SaveManager) -> Self {
+            Self { m, ..Default::default() }
+        }
+
+        fn step(&mut self, nav_idle: bool) -> Vec<Event> {
+            let mut cx = Ctx {
+                online: &mut self.online,
+                values: &mut self.values,
+                counters: &mut self.counters,
+                profile: &mut self.profile,
+                pass: self.pass,
+                executable: Executable::DISC,
+            };
+            self.m.step(nav_idle, &mut cx)
+        }
+
+        fn request(&mut self, end: SaveEnd) {
+            self.m.request(end, &self.values, &self.counters, self.pass, Executable::DISC);
+        }
+    }
+
+    impl<O> Deref for W<O> {
+        type Target = SaveManager;
+        fn deref(&self) -> &SaveManager {
+            &self.m
+        }
+    }
+
+    impl<O> DerefMut for W<O> {
+        fn deref_mut(&mut self) -> &mut SaveManager {
+            &mut self.m
+        }
+    }
+
+    fn wo(gwin: u32, gchl: u32, gern: u32, leea: u32, gcea: u32) -> WhileOut {
+        WhileOut { unk_gwin: gwin, unk_gchl: gchl, unk_gern: gern, unk_leea: leea, unk_gcea: gcea }
+    }
+
+    #[test]
+    fn a_signed_in_autosave_peeks_saves_and_withdraws_on_the_same_schedule() {
+        let mut m = W::<Scripted> { pass: true, ..Default::default() };
+        m.values.set_int(ui::EVENTS, 300);
+        m.values.set_int(ui::GHOST, 40);
+        m.counters = Counters { geocache: 1, ghost: 2, events: 3 };
+        m.online.answer::<PeekWhileOut>(&wo(250, 7, 60, 500, 9), 0).expect("scripted");
+        m.online.answer::<Withdraw>(&wo(250, 7, 40, 300, 0), 0).expect("scripted");
+        m.request(SaveEnd::FeManager);
+        let mut seen = Vec::new();
+        for u in 1..=7 {
+            seen.extend(m.step(true).into_iter().map(|e| (u, e)));
+        }
+        assert_eq!(seen, vec![(7, Event::Icon(true))]);
+        assert_eq!(m.take_write(), Some(Group::Profile));
+        assert_eq!(m.counters, Counters::default(), "booked and cleared at the save's start");
+        assert_eq!(m.values.int(ui::EVENTS), 500, "UI 3 = LEEA");
+        assert!(m.take_notes().iter().any(|n| n.starts_with("peekWhileOut (0x8250B748)")));
+        for _ in 8..=10 {
+            assert!(m.step(true).is_empty());
+        }
+        m.written(true);
+        let seen: Vec<_> = (11..=17).flat_map(|u| m.step(true).into_iter().map(move |e| (u, e))).collect();
+        assert_eq!(seen, vec![(13, Event::Icon(false)), (16, Event::End(SaveEnd::FeManager, Some(0)))]);
+        let sent = m.online.sent_request::<Withdraw>(1).expect("sent").expect("reads");
+        assert_eq!(sent, wo(250, 7, 40, 300, 0), "LEEA, GERN, GCEA no larger than UI 3 / 1 / 0 at the request");
+        assert_eq!(m.online.unused_scripts(), 0);
+        assert!(m.take_notes().iter().any(|n| n.starts_with("ECONWOUTEARN live=300")));
+        assert!(!m.busy());
+    }
+
+    #[test]
+    fn an_offline_save_logs_no_peek() {
+        let mut m = M::default();
+        m.request(SaveEnd::SignIn);
+        assert_eq!(run(&mut m, 0, 5), vec![(3, Event::End(SaveEnd::SignIn, Some(2)))]);
+        assert!(m.take_notes().is_empty());
+    }
+
+    fn run(m: &mut M, from: usize, n: usize) -> Vec<(usize, Event)> {
         (from + 1..=from + n).flat_map(|u| m.step(true).into_iter().map(move |e| (u, e))).collect()
     }
 
-    fn until_asked(m: &mut SaveManager, from: usize) -> (usize, Vec<(usize, Event)>) {
+    fn until_asked(m: &mut M, from: usize) -> (usize, Vec<(usize, Event)>) {
         let mut seen = Vec::new();
         for u in from + 1..from + 40 {
             seen.extend(m.step(true).into_iter().map(|e| (u, e)));
@@ -553,8 +810,8 @@ mod tests {
 
     #[test]
     fn an_autosave_runs_the_decoded_schedule() {
-        for end in [SaveEnd::FeManager, SaveEnd::Results] {
-            let mut m = SaveManager::default();
+        for end in [SaveEnd::FeManager, SaveEnd::Results, SaveEnd::LiveEvent] {
+            let mut m = M::default();
             m.request(end);
             assert!(m.busy());
             let (asked, seen) = until_asked(&mut m, 0);
@@ -565,46 +822,51 @@ mod tests {
             assert!(run(&mut m, 7, 3).is_empty());
             m.written(true);
             let seen = run(&mut m, 10, 6);
-            assert_eq!(seen, vec![(13, Event::Icon(false)), (15, Event::End(end))]);
+            assert_eq!(seen, vec![(13, Event::Icon(false)), (15, Event::End(end, Some(2)))]);
             assert!(!m.busy());
         }
     }
 
     #[test]
     fn the_boot_writes_through_the_online_sign_ins_end() {
-        let mut m = SaveManager::default();
+        let mut m = M::default();
         m.sign_in_lead_done(3);
-        assert!(m.step(false).is_empty());
-        assert!(m.step(false).is_empty() && m.step(false).is_empty(), "7 waits while the nav is busy");
+        assert!(m.step(false).is_empty(), "5 → 7");
+        assert_eq!(m.step(false), vec![Event::OnlineCheck(3)], "7 → 8 without the session too");
+        assert!(m.step(true).is_empty() && m.step(true).is_empty(), "8 waits for the check's callback");
+        m.m.online.check_ended = true;
+        assert!(m.step(false).is_empty(), "8 → 9");
+        m.m.online.check_ended = false;
+        assert!(m.step(false).is_empty() && m.step(false).is_empty(), "9 waits while the nav is busy");
         assert_eq!(m.step(true), vec![Event::OnlineSignInFailed]);
         m.online_sign_in_ended();
         m.request(SaveEnd::FeManager);
         assert_eq!(m.step(true), vec![Event::SignedIn(3)]);
-        let states: Vec<_> = m.jobs.iter().map(|j| (j.end, j.state)).collect();
+        let states: Vec<_> = m.jobs.iter().map(|j| (j.end, j.state())).collect();
         assert_eq!(states, vec![(SaveEnd::FeManager, 1), (SaveEnd::SignIn, 1)], "both stepped in the callback's pass");
         let (asked, seen) = until_asked(&mut m, 3);
-        assert_eq!(seen, vec![(5, Event::End(SaveEnd::SignIn)), (asked, Event::Icon(true))]);
+        assert_eq!(seen, vec![(5, Event::End(SaveEnd::SignIn, Some(2))), (asked, Event::Icon(true))]);
         assert_eq!(m.take_write(), Some(Group::Profile));
     }
 
     #[test]
     fn the_sign_in_job_writes_nothing() {
-        let mut m = SaveManager::default();
+        let mut m = M::default();
         m.request(SaveEnd::SignIn);
-        assert_eq!(run(&mut m, 0, 5), vec![(3, Event::End(SaveEnd::SignIn))]);
+        assert_eq!(run(&mut m, 0, 5), vec![(3, Event::End(SaveEnd::SignIn, Some(2)))]);
         assert_eq!(m.device(), Device::Idle);
     }
 
     #[test]
     fn without_saving_nothing_is_written() {
-        let mut m = SaveManager { no_saving: true, ..Default::default() };
+        let mut m = M::of(SaveManager { no_saving: true, ..Default::default() });
         m.request(SaveEnd::FeManager);
         let seen = run(&mut m, 0, 10);
-        assert_eq!(seen, vec![(6, Event::Icon(false)), (7, Event::End(SaveEnd::FeManager))]);
+        assert_eq!(seen, vec![(6, Event::Icon(false)), (7, Event::End(SaveEnd::FeManager, Some(1)))]);
         m.request(SaveEnd::Ghosts);
         let seen = run(&mut m, 0, 10);
         assert!(!seen.iter().any(|(_, e)| *e == Event::Icon(true)), "{seen:?}");
-        assert!(seen.iter().any(|(_, e)| *e == Event::End(SaveEnd::Ghosts)), "{seen:?}");
+        assert!(seen.iter().any(|(_, e)| *e == Event::End(SaveEnd::Ghosts, None)), "{seen:?}");
         assert_eq!(m.device(), Device::Idle);
         assert!(!m.busy());
     }
@@ -612,7 +874,7 @@ mod tests {
     #[test]
     fn a_failing_write_asks() {
         for answer in [0, 1, 2] {
-            let mut m = SaveManager::default();
+            let mut m = M::default();
             m.request(SaveEnd::FeManager);
             let (asked, _) = until_asked(&mut m, 0);
             assert_eq!(m.take_write(), Some(Group::Profile));
@@ -631,7 +893,8 @@ mod tests {
                 run(&mut m, 0, 6)
             };
             let ends: Vec<_> = seen.iter().map(|&(_, e)| e).collect();
-            assert_eq!(ends, vec![Event::Icon(false), Event::End(SaveEnd::FeManager)], "answer {answer}");
+            let result = if answer == 0 { 2 } else { 1 };
+            assert_eq!(ends, vec![Event::Icon(false), Event::End(SaveEnd::FeManager, Some(result))], "answer {answer}");
             assert_eq!(m.no_saving, answer == 2);
             assert!(!m.busy());
         }
@@ -639,36 +902,39 @@ mod tests {
 
     #[test]
     fn the_first_result_wakes_every_task() {
-        let mut m = SaveManager::default();
+        let mut m = M::default();
         m.request(SaveEnd::FeManager);
         m.request(SaveEnd::Results);
         let (asked, _) = until_asked(&mut m, 0);
         m.take_write();
         m.written(true);
         let seen = run(&mut m, asked, 5);
-        let ends: Vec<_> = seen.iter().filter(|(_, e)| matches!(e, Event::End(_))).collect();
+        let ends: Vec<_> = seen.iter().filter(|(_, e)| matches!(e, Event::End(..))).collect();
         assert_eq!(
             ends,
-            vec![&(asked + 5, Event::End(SaveEnd::FeManager)), &(asked + 5, Event::End(SaveEnd::Results))]
+            vec![
+                &(asked + 5, Event::End(SaveEnd::FeManager, Some(2))),
+                &(asked + 5, Event::End(SaveEnd::Results, Some(2)))
+            ]
         );
         assert!(m.busy(), "the second request's flow is still queued");
         let (_, seen) = until_asked(&mut m, 0);
         assert!(seen.iter().any(|(_, e)| *e == Event::Icon(true)));
     }
 
-    fn save_end_reaches(m: &mut SaveManager) -> Vec<Listener> {
+    fn save_end_reaches(m: &mut M) -> Vec<Listener> {
         m.request(SaveEnd::FeManager);
         let (asked, _) = until_asked(m, 0);
         m.take_write();
         m.written(true);
         let seen = run(m, asked, 6);
-        assert_eq!(seen.last(), Some(&(asked + 5, Event::End(SaveEnd::FeManager))));
+        assert_eq!(seen.last(), Some(&(asked + 5, Event::End(SaveEnd::FeManager, Some(2)))));
         m.send()
     }
 
     #[test]
     fn a_listener_lives_as_long_as_its_owner() {
-        let mut m = SaveManager::default();
+        let mut m = M::default();
         m.listen(Listener::Pause);
         assert_eq!(save_end_reaches(&mut m), vec![Listener::Pause]);
         assert_eq!(save_end_reaches(&mut m), vec![Listener::Pause], "still registered");
@@ -678,7 +944,7 @@ mod tests {
 
     #[test]
     fn a_second_registration_runs_the_handler_twice() {
-        let mut m = SaveManager::default();
+        let mut m = M::default();
         m.listen(Listener::Pause);
         m.listen(Listener::Pause);
         assert_eq!(save_end_reaches(&mut m), vec![Listener::Pause, Listener::Pause]);
@@ -686,7 +952,7 @@ mod tests {
 
     #[test]
     fn registered_twice_the_owner_gone_before_the_second_end() {
-        let mut m = SaveManager::default();
+        let mut m = M::default();
         m.listen(Listener::Pause);
         assert_eq!(save_end_reaches(&mut m), vec![Listener::Pause]);
         m.listen(Listener::Pause);
@@ -695,13 +961,13 @@ mod tests {
         let (asked, _) = until_asked(&mut m, 0);
         m.take_write();
         m.written(true);
-        assert!(run(&mut m, asked, 6).contains(&(asked + 5, Event::End(SaveEnd::FeManager))));
+        assert!(run(&mut m, asked, 6).contains(&(asked + 5, Event::End(SaveEnd::FeManager, Some(2)))));
         assert!(m.send().is_empty(), "no handler after the owner's destruction");
     }
 
     #[test]
     fn the_newest_registration_is_called_first() {
-        let mut m = SaveManager::default();
+        let mut m = M::default();
         m.listen(Listener::Settings);
         m.listen(Listener::Pause);
         m.listen(Listener::Pause);
@@ -716,7 +982,7 @@ mod tests {
 
     #[test]
     fn the_equipment_takes_its_listener_off_at_the_end() {
-        let mut m = SaveManager::default();
+        let mut m = M::default();
         for _ in 0..2 {
             m.unlisten(Listener::Equipment);
             m.listen(Listener::Equipment);
@@ -729,7 +995,7 @@ mod tests {
 
     #[test]
     fn a_save_is_busy_from_its_request_to_its_end() {
-        let mut m = SaveManager::default();
+        let mut m = M::default();
         assert!(!m.busy());
         m.request(SaveEnd::Results);
         let mut ended = false;
@@ -742,7 +1008,7 @@ mod tests {
                 m.answer(0);
             }
             for e in m.step(true) {
-                if e == Event::End(SaveEnd::Results) {
+                if matches!(e, Event::End(SaveEnd::Results, Some(_))) {
                     ended = true;
                 }
             }
@@ -754,19 +1020,59 @@ mod tests {
     #[test]
     fn the_ghosts_group_is_written_through_the_library() {
         for end in [SaveEnd::Ghosts, SaveEnd::LeadGhosts] {
-            let mut m = SaveManager::default();
+            let mut m = M::default();
             m.request(end);
             until_asked(&mut m, 0);
             assert_eq!(m.take_write(), Some(Group::Ghosts));
             m.written(true);
             let seen = run(&mut m, 0, 6);
-            assert!(seen.iter().any(|(_, e)| *e == Event::End(end)), "{seen:?}");
+            assert!(seen.iter().any(|(_, e)| *e == Event::End(end, None)), "{seen:?}");
         }
     }
 
     #[test]
+    fn the_fe_managers_save_unlocks_before_its_listeners_run() {
+        use crate::game::liveevents::cache::EventCache;
+        use crate::game::loc::{Language, Localization};
+        use crate::game::ridernet::NoRiderNet;
+        let mut fe = FrontEnd::without_data(ssx_assets::career::CareerDb::default());
+        let (mut values, mut loc) = (UiValues::new(), Localization::empty(Language::English));
+        let (mut nav, mut rn, mut cache) = (Vec::new(), NoRiderNet::default(), EventCache::default());
+        let geocache = crate::game::geocache::GeoCache::new(0);
+        let mut env = FeEnv {
+            values: &mut values,
+            loc: &mut loc,
+            nav_events: &mut nav,
+            nav_idle: true,
+            ridernet: &mut rn,
+            live_events: (&mut cache, 0),
+            geocache: &geocache,
+        };
+        fe.savemgr.listen(Listener::Settings);
+        fe.savemgr.listen(Listener::Music);
+        fe_manager_save(&mut fe, &mut env);
+        let mut updates = 0;
+        while env.nav_events.is_empty() {
+            assert!(fe.input_lock == 1 && env.values.bool(POPUP_DISABLE_INPUT), "locked at update {updates}");
+            update(&mut fe, &mut env);
+            if fe.savemgr.take_write().is_some() {
+                fe.savemgr.written(true);
+            }
+            updates += 1;
+            assert!(updates < 60, "the save did not end");
+        }
+        assert!(fe.input_lock == 0 && !env.values.bool(POPUP_DISABLE_INPUT));
+        assert_eq!(*env.nav_events, ["go_to_activity_feed_music_menu", "go_to_activity_feed_settings_menu"]);
+        assert!(
+            fe.log.iter().any(|l| l.contains("FE manager save ended (0x82405F50): input unlocked")),
+            "{:#?}",
+            fe.log
+        );
+    }
+
+    #[test]
     fn the_load_flows_save_ends_the_load() {
-        let mut m = SaveManager::default();
+        let mut m = M::default();
         m.lead_save();
         assert_eq!(run(&mut m, 0, 1), vec![]);
         assert_eq!(m.take_write(), Some(Group::Profile));

@@ -1,11 +1,10 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use ssx_script::host::game::reads::{HIDDEN_FIELDS, HudView, MAX_ENTRIES, MAX_TEXT, Tier, tier};
+use ssx_script::host::game::reads::{HIDDEN_FIELDS, HUD_OBJECTS, HudView, MAX_ENTRIES, MAX_TEXT, Tier, tier};
 use ssx_script::value::NetValue;
 use ssx_ui::game::GameUi;
 use ssx_ui::game::plain::Plain;
-use ssx_ui::game::value_names::UI_VALUE_NAMES;
 use ssx_ui::game::values::{UiValue, UiValues};
 
 #[derive(Default)]
@@ -38,17 +37,18 @@ pub(super) fn view_of<'a>(
     lent: &[(u16, Option<&UiValue>)],
     objects: impl Iterator<Item = (&'static str, &'a Plain)>,
 ) -> HudView {
+    let registry = values.registry();
     let values = values
         .slots()
         .filter_map(|(id, v)| match lent.iter().find(|l| l.0 == id) {
             Some(&(_, before)) => before.map(|b| (id, b)),
             None => Some((id, v)),
         })
-        .filter(|&(id, _)| UiValues::name(id).is_some_and(|n| tier(n) != Tier::Never))
+        .filter(|&(id, _)| values.name_of(id).is_some_and(|n| tier(n) != Tier::Never))
         .map(|(id, v)| (id, net(&v.plain())))
         .collect();
-    let objects: BTreeMap<_, _> = objects.map(|(n, p)| (n, net(p))).collect();
-    HudView { names: UI_VALUE_NAMES, values, objects }
+    let objects: BTreeMap<_, _> = objects.filter(|(n, _)| HUD_OBJECTS.contains(n)).map(|(n, p)| (n, net(p))).collect();
+    HudView { names: registry.names(), values, objects }
 }
 
 pub(super) fn net(p: &Plain) -> NetValue {

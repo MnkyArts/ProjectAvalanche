@@ -15,8 +15,28 @@ const CONTROLLERS_SCRIPT: &str = "world_entity_controllers_default.lua";
 const GEOCACHE_DIR: &str = "cache1/data/common/geocaches";
 
 pub const OFFLINE_SCHEMAS: [&str; 3] = ["OfflineGeoCacheTier1", "OfflineGeoCacheTier2", "OfflineGeoCacheTier3"];
+pub const ONLINE_SCHEMAS: [&str; 7] = [
+    "GeoCacheTier1",
+    "GeoCacheTier2",
+    "GeoCacheTier3",
+    "SelfGeoCacheTier1",
+    "PlaceableGeoCacheTier1",
+    "PlaceableGeoCacheTier2",
+    "PlaceableGeoCacheTier3",
+];
+
 pub const TIER2_LEVEL: u32 = 6;
 pub const TIER3_LEVEL: u32 = 8;
+
+pub fn placeable_schema(level: u32) -> usize {
+    if level >= 9 {
+        6
+    } else if level >= 7 {
+        5
+    } else {
+        4
+    }
+}
 
 pub fn offline_tier(level: u32) -> usize {
     if level >= TIER3_LEVEL {
@@ -49,7 +69,7 @@ const FIELD_SKELETON: u32 = fnv1("SkeletonFileRef");
 pub struct GeotagController {
     pub sets: Arc<StateSets>,
     pub set: usize,
-    pub default_states: [Option<String>; 3],
+    pub default_states: Vec<Option<String>>,
     pub collect_volume: String,
 }
 
@@ -68,7 +88,7 @@ pub fn geotag_controller(sets: Arc<StateSets>) -> Result<GeotagController> {
         .collect();
     let [volume] = volumes.as_slice() else { bail!("GeoCache: collect volumes {volumes:?}") };
     let collect_volume = volume.to_string();
-    Ok(GeotagController { sets, set, default_states: Default::default(), collect_volume })
+    Ok(GeotagController { sets, set, default_states: Vec::new(), collect_volume })
 }
 
 #[derive(Clone, Debug)]
@@ -79,7 +99,7 @@ pub struct GeotagObject {
     pub geometry: String,
     pub skeleton: Option<String>,
     pub material: Material,
-    pub burst: ParticleNode,
+    pub burst: Option<ParticleNode>,
     pub trigger_volume: (u32, u32),
     pub audio_name: Option<String>,
     pub unk_4fb2359a: Option<i32>,
@@ -92,6 +112,18 @@ pub struct GeotagAssets {
 }
 
 pub fn load(big_root: &Path, track: &str) -> Result<GeotagAssets> {
+    let a = load_schemas(big_root, track, &OFFLINE_SCHEMAS)?;
+    if let Some(o) = a.objects.iter().find(|o| o.burst.is_none()) {
+        bail!("{}: no particle node", o.schema);
+    }
+    Ok(a)
+}
+
+pub fn load_online(big_root: &Path, track: &str) -> Result<GeotagAssets> {
+    load_schemas(big_root, track, &ONLINE_SCHEMAS)
+}
+
+pub fn load_schemas(big_root: &Path, track: &str, names: &[&str]) -> Result<GeotagAssets> {
     let (schemas, _) = crate::avalanche_entities::batches(big_root, &[]).context("the schemas batch")?;
     let path = big_root.join(SCRIPTS_DIR).join(CONTROLLERS_SCRIPT);
     let src = std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?;
@@ -105,7 +137,7 @@ pub fn load(big_root: &Path, track: &str) -> Result<GeotagAssets> {
     let graph = crate::content::script_overrides::run_scripts(ssx_lua::game::Binder::StateSets, &[script]);
     let mut controller = geotag_controller(Arc::new(StateSets::from_graph(&graph)))?;
     let mut tiers = Vec::new();
-    for (i, s) in OFFLINE_SCHEMAS.iter().enumerate() {
+    for s in names {
         let schema = schemas.schemas.get(*s).with_context(|| format!("no schema {s}"))?;
         anyhow::ensure!(schema.controller.as_deref() == Some("GeoCache"), "{s}: controller {:?}", schema.controller);
         let object = schema
@@ -116,11 +148,11 @@ pub fn load(big_root: &Path, track: &str) -> Result<GeotagAssets> {
             .find(|(m, _)| m == "SetGameObjectName")
             .and_then(|(_, a)| a.first().and_then(|a| a.str()).map(str::to_string))
             .with_context(|| format!("{s}: no game object"))?;
-        controller.default_states[i] = schema.default_state.clone();
+        controller.default_states.push(schema.default_state.clone());
         tiers.push(object);
     }
     let objects = with_track_db(big_root, track, |db| {
-        OFFLINE_SCHEMAS
+        names
             .iter()
             .zip(&tiers)
             .map(|(s, object)| game_object(db, s, object).with_context(|| format!("{s} → {object}")))
@@ -144,9 +176,11 @@ fn game_object(db: &Db, schema: &str, name: &str) -> Result<GeotagObject> {
     };
     let models = field(FIELD_MODELS)?.context("no models")?;
     let model = first_ref(&models.data).context("no LOD-0 model")?;
-    let nodes = db.field(model.class, model.collection, FIELD_PARTICLE_NODES)?.context("no particle node")?;
-    let node = first_ref(&nodes.data).filter(|r| r.class == CLASS_PARTICLE_NODE).context("no particle node")?;
-    let burst = particle_node(db, node.collection)?;
+    let burst = match db.field(model.class, model.collection, FIELD_PARTICLE_NODES)?.and_then(|f| first_ref(&f.data)) {
+        Some(node) if node.class == CLASS_PARTICLE_NODE => Some(particle_node(db, node.collection)?),
+        Some(node) => bail!("a particle node of class {}", db.class_name(node.class)),
+        None => None,
+    };
     let meshes = db.field(model.class, model.collection, FIELD_MESHES)?.context("model without meshes")?;
     let mesh = first_ref(&meshes.data).context("no mesh")?;
     let fields = db.fields(mesh.class, mesh.collection)?;
@@ -261,6 +295,22 @@ t:AddCondition( TriggerVolumeCondition( "world_geotag_collect_group", "Player1",
 st = s:AddState( "Collecting" )
 s = CreateStateSet( "Tombstone" )
 "#;
+
+    #[test]
+    fn the_previews_by_level() {
+        let picked: Vec<&str> = [0, 6, 7, 8, 9, 15].iter().map(|&l| ONLINE_SCHEMAS[placeable_schema(l)]).collect();
+        assert_eq!(
+            picked,
+            [
+                "PlaceableGeoCacheTier1",
+                "PlaceableGeoCacheTier1",
+                "PlaceableGeoCacheTier2",
+                "PlaceableGeoCacheTier2",
+                "PlaceableGeoCacheTier3",
+                "PlaceableGeoCacheTier3"
+            ]
+        );
+    }
 
     #[test]
     fn the_controller_set_and_the_tiers() {

@@ -38,9 +38,11 @@ fn a_newer_list_is_left_by_every_operation() {
 #[test]
 fn a_profile_with_a_newer_file_is_not_played_and_the_others_are() {
     let ghosts = [&b"SSXMGHST"[..], &2u32.to_le_bytes(), b"rows"].concat();
-    let cases: [(&str, &[u8]); 4] = [
+    let cases: [(&str, &[u8]); 6] = [
         ("ssxvprofile.mods.toml", b"format = 2\n[\"a:b/c\"]\nx = []\n"),
         ("ssxvprofile.packages.toml", b"format = 2\n"),
+        ("ssxvprofile.achievements.toml", b"format = 2\n[unlocked]\n"),
+        ("ssxvprofile.credits.toml", b"format = 2\n[[save]]\n"),
         ("ssxvprofile.succession.toml", b"format = 7\nmoves = 1\n"),
         ("ssxvprofile.mods.ghosts", &ghosts),
     ];

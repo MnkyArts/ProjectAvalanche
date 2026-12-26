@@ -291,6 +291,7 @@ pub fn forced_win(event: &ssx_physics::event::EventManager, rows: &[u32]) -> ssx
         points: if trick { value } else { 0 },
         time_ms: if race { value } else { clock_ms },
         descent_mm: if race || trick { 0 } else { value },
+        heat_ms: if race { value } else { clock_ms },
         rewinds: 0,
         loops: 0,
         failed: false,

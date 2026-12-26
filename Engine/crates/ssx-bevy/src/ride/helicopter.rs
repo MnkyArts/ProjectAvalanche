@@ -33,7 +33,7 @@ use crate::render::objects::material::{
 };
 use crate::render::objects::{LoadedPart, MaterialHandle, part_from_mesh};
 use crate::render::warm_up;
-use crate::rider::anim::{JointRecord, interpolate_records, world_records};
+use crate::rider::anim::{JointRecord, interpolate_records, snapshot_block, world_records};
 
 pub const HELI_LAYER: usize = 2;
 
@@ -524,23 +524,6 @@ fn light_factor(fx: &ssx_physics::controllers::EntityFx, group: &str) -> Option<
         LightUpdate::Flicker { .. } => None,
         _ => Some(run.factor),
     }
-}
-
-fn snapshot_block(records: &[JointRecord], reference: Vec3) -> Vec<JointRecord> {
-    use ssx_formats::vmx::{add, pack_half, sub, unpack_half};
-    let half = |x: f32| unpack_half(pack_half(x));
-    let r = reference.to_array();
-    records
-        .iter()
-        .map(|j| {
-            let p = j.p.to_array();
-            JointRecord {
-                s: Vec3::from_array(j.s.to_array().map(half)),
-                q: Quat::from_array(j.q.to_array().map(half)),
-                p: Vec3::from_array(std::array::from_fn(|i| add(half(sub(p[i], r[i])), r[i]))),
-            }
-        })
-        .collect()
 }
 
 fn pose_records(

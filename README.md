@@ -69,7 +69,7 @@ SSX 2012 decomp or recomp. Project Avalanche is a different kind of port. The ta
 | Emulator (Xenia, RPCS3) | runs the unchanged console game in software that imitates the Xbox 360 or the PS3 | the console executable, as it is | no, a console is emulated |
 | Decomp (decompilation) | turns the game's machine code back into C or C++ source, function by function | source reconstructed from EA's code | yes, once the source is ported |
 | Recomp (static recompilation) | translates the console's PowerPC code into C++ ahead of time | EA's code in translated form | yes |
-| **Project Avalanche** (reimplementation) | reverse-engineers the formats and the behaviour, then writes a new program that reads your disc's data | **none**: new Rust code under the MIT License | yes, on Windows and Linux |
+| **Project Avalanche** (reimplementation) | reverse-engineers the formats and the behaviour, then writes a new program that reads your disc's data | **none**: new Rust code under the GNU GPL, version 3 or later | yes, on Windows and Linux |
 
 The original game is still the reference. We read its executable in Ghidra and its scripts and shaders from the
 disc to learn how it behaves, then write that behaviour as our own code. That is also why the port can have things
@@ -366,6 +366,11 @@ The Rust workspace is in `Engine/`:
 | `crates/ssx-install` | the install folder: which folders the program and the unpacked game data may go into, with the reason for every no, what a folder already holds, and how it is made ready for a build (`avalanche-setup`: the same for Setup) |
 | `tools/installer` | Setup for Windows: the Inno Setup scripts, their texts in English and German, the program that makes Setup out of finished files and the one that tries it |
 | `crates/ssx-winres` | the Windows programs' version data (product, description, version and build number), for the build scripts |
+| `crates/ssx-https` | HTTPS as the programs speak it to the outside: ureq 3 with rustls (the ring provider) and the system's trusted roots, no redirects, no proxy |
+| `crates/ssx-ridernet-proto` | RiderNet's wire types: every online command the game sends and every answer and notification it reads, as JSON with limits |
+| `crates/ssx-ridernet` | RiderNet's client: the game's online requests to the RiderNet service on a worker thread, each a handle the game polls per frame |
+| `crates/ssx-ridernet-auth` | signing in to RiderNet: OpenID Connect's authorization code flow with PKCE in the system browser, a loopback redirect, the session file |
+| `crates/ssx-ridernet-game` | the game's RiderNet: the client over the player's session, the online link the front end and the ride use, signing in from the game |
 | `crates/ssx-discord` | Discord Rich Presence: the Discord app's local connection (a Unix socket or a Windows named pipe), the activity the game shows, a thread of its own within Discord's rate limit; every reply read as hostile input; off unless the launcher's switch is on |
 | `vendor/` | eight third-party crates (lightyear's, bevy_replicon) as published, with the fixes their files mark "Project Avalanche patch" (`vendor/PATCHES.md`); the workspace uses them through `[patch.crates-io]` |
 
@@ -460,8 +465,10 @@ The engine:
 
 ## License
 
-The port's own code is under the [MIT License](LICENSE). That covers our code only: SSX (2012) and everything on
-its disc belong to Electronic Arts and are not part of this repository or its builds; the launcher's font (Saira
+The port's own code is free software under the [GNU General Public License, version 3 or later](LICENSE), with an
+additional permission that lets mods use any licence; [LICENSING.md](LICENSING.md) has the details, and says how the
+versions up to 0.4.x, which were MIT, stay MIT. That covers our code only: SSX (2012) and everything on its disc
+belong to Electronic Arts and are not part of this repository or its builds; the launcher's font (Saira
 Condensed) is under the SIL Open Font License (`Engine/apps/launcher/assets/fonts/OFL.txt`), and so are the Noto
 fallback fonts (`Engine/assets/fonts/OFL.txt`); the Rust crates we build on keep their own licenses.
 

@@ -1,4 +1,6 @@
-use super::purchase::{Catalog, CatalogEntry, OfferPurchase, PurchaseError, sell_price};
+use super::purchase::{
+    Catalog, CatalogEntry, OfferPurchase, PurchaseError, posts_update, purchase_wall_id, sell_price,
+};
 use super::*;
 use crate::career::data::{Description, StoreTables, StoreTemplate};
 use crate::career::profile::Profile;
@@ -171,7 +173,7 @@ fn refresh_fills_four_per_kind_and_purges() {
     s.update(&d, &c, false, 1);
     assert_eq!((s.stock[0].len(), s.stock[1].len()), (8, 4));
     assert_eq!(s.offers(&d, &c, KIND_SUIT as usize).len(), 4);
-    let online = StoreContext { geotags_online: true, ..c.clone() };
+    let online = StoreContext { geotags: Some(GeotagPrices { levels: vec![vec![10_000; 5]; 2] }), ..c.clone() };
     s.update(&d, &online, false, FIRST_SPECIAL_MS + 1);
     assert_eq!(s.stock.iter().flatten().filter(|i| i.special).count(), 1);
     assert!(s.special_due_ms >= FIRST_SPECIAL_MS + 1 + 12 * 60_000);
@@ -212,13 +214,17 @@ fn buying_and_selling() {
     p.add_credits(1_000_000, false);
     let offer = s.offers(&d, &c, 2)[0].clone();
     let before = p.credits();
-    let id = p.buy_offer(&mut s, &d, &c, OfferPurchase { kind: 2, id: offer.id, clock_s: 1234, now_ms: 0 }).unwrap();
+    let id =
+        p.buy_offer(&mut s, &d, &c, OfferPurchase { kind: 2, id: offer.id, clock_s: 1234, now_ms: 0 }, &mut 0).unwrap();
     assert_eq!((id, p.credits()), (0, before - offer.cost));
     assert_eq!(p.generated[&0].cost, offer.cost);
     assert!(p.gear_types() & (1 << 3) != 0);
     assert!(s.find(2, offer.id).is_none() && s.offers(&d, &c, 2).len() == 4);
     let next = s.offers(&d, &c, 2)[0].clone();
-    assert_eq!(p.buy_offer(&mut s, &d, &c, OfferPurchase { kind: 2, id: next.id, clock_s: 0, now_ms: 0 }).unwrap(), 1);
+    assert_eq!(
+        p.buy_offer(&mut s, &d, &c, OfferPurchase { kind: 2, id: next.id, clock_s: 0, now_ms: 0 }, &mut 0).unwrap(),
+        1
+    );
     let credits = p.credits();
     assert_eq!(p.sell_generated(&d, 0), Some(sell_price(offer.cost, 22)));
     assert_eq!(p.credits(), credits + offer.cost * 22 / 100);
@@ -226,7 +232,7 @@ fn buying_and_selling() {
     let dear = s.offers(&d, &c, 1).into_iter().find(|o| o.cost > 4500);
     if let Some(o) = dear {
         assert!(matches!(
-            poor.buy_offer(&mut s, &d, &c, OfferPurchase { kind: 1, id: o.id, clock_s: 0, now_ms: 0 }),
+            poor.buy_offer(&mut s, &d, &c, OfferPurchase { kind: 1, id: o.id, clock_s: 0, now_ms: 0 }, &mut 0),
             Err(PurchaseError::NotEnoughCredits { .. })
         ));
     }
@@ -247,7 +253,8 @@ fn a_purge_forgets_the_last_purchase() {
     let mut p = Profile::new();
     p.add_credits(1_000_000, false);
     let bought = s.offers(&d, &c, 2)[0].id;
-    let equip_id = p.buy_offer(&mut s, &d, &c, OfferPurchase { kind: 2, id: bought, clock_s: 1, now_ms: 0 }).unwrap();
+    let equip_id =
+        p.buy_offer(&mut s, &d, &c, OfferPurchase { kind: 2, id: bought, clock_s: 1, now_ms: 0 }, &mut 0).unwrap();
     assert_eq!(s.last_bought, Some((bought, equip_id)));
     s.update(&d, &c, false, 1);
     assert_eq!(s.last_bought, None, "−1 into +0x15C and +0x158 (0x825202A4 / 0x825202B4)");
@@ -334,4 +341,115 @@ fn the_shown_special_and_its_clock() {
     s.drop_expired_specials(2, due + 1);
     assert!(s.find(2, id).is_none());
     assert!(s.find(2, normal).is_some());
+}
+
+#[test]
+fn a_grant_is_a_special_stock_item_shown_to_its_rider() {
+    let d = data();
+    let mut s = Store::new(1);
+    let grant = StoreItem {
+        id: u32::MAX,
+        kind: 0,
+        slot: SLOT_SUIT_TOP,
+        charlock: 7,
+        descriptions: [1, 2],
+        mystery: true,
+        wall_id: 0x1234,
+        duration_ms: 5_000,
+        expires_ms: 6_000,
+        ..StoreItem::default()
+    };
+    assert_eq!(s.grant(&d, &grant, 8), Ok(FIRST_STOCK_ID));
+    let item = s.find(0, FIRST_STOCK_ID).expect("stocked").clone();
+    assert_eq!((item.special, item.mystery, item.charlock, item.descriptions), (true, false, 8, [3, 5]));
+    assert_eq!((item.wall_id, item.duration_ms, item.expires_ms), (0x1234, 5_000, 6_000), "the grant's timer kept");
+    assert_eq!(s.offered[0], [FIRST_STOCK_ID]);
+    assert_eq!(s.grant(&d, &grant, 9), Ok(FIRST_STOCK_ID + 1));
+    assert_eq!(s.find(0, FIRST_STOCK_ID + 1).map(|i| i.charlock), Some(7));
+    assert_eq!(s.offered[0], [FIRST_STOCK_ID]);
+    assert_eq!(s.grant(&d, &grant, 0), Ok(FIRST_STOCK_ID + 2));
+    assert_eq!(s.find(0, FIRST_STOCK_ID + 2).map(|i| (i.charlock, i.descriptions)), Some((0, [1, 2])));
+    assert_eq!(s.offered[0], [FIRST_STOCK_ID, FIRST_STOCK_ID + 2]);
+    let free = StoreItem { kind: 4, charlock: 0, ..grant.clone() };
+    assert_eq!(s.grant(&d, &free, 9), Ok(FIRST_STOCK_ID + 3));
+    assert_eq!(s.offered[4], [FIRST_STOCK_ID + 3]);
+    for kind in [5, 255, -1] {
+        assert_eq!(s.grant(&d, &StoreItem { kind, ..grant.clone() }, 8), Err(granted::GrantError::Kind(kind)));
+    }
+    assert_eq!(s.next_id, FIRST_STOCK_ID + 4);
+}
+
+#[test]
+fn a_purchase_s_wall_id_is_the_clock_or_one_past_the_last() {
+    let mut last = 0;
+    assert_eq!((purchase_wall_id(1_766_400_000, &mut last), last), (1_766_400_000, 0));
+    assert_eq!((purchase_wall_id(0, &mut last), last), (1, 1));
+    assert_eq!((purchase_wall_id(1, &mut last), last), (2, 2));
+    assert_eq!((purchase_wall_id(3, &mut last), last), (3, 2));
+    let mut top = u32::MAX;
+    assert_eq!((purchase_wall_id(5, &mut top), top), (0, 0));
+    let (d, c) = (data(), ctx());
+    let mut s = Store::new(5);
+    s.generate(&d, &c, 2, &Request { special: true, min_rarity: 4, ..Request::NORMAL }, 0);
+    let offer = s.stock[2].iter().find(|i| i.special).cloned().expect("a special gear offer");
+    assert!(posts_update(&offer));
+    assert!(!posts_update(&StoreItem { kind: 3, ..offer.clone() }), "a boost");
+    assert!(!posts_update(&StoreItem { special: false, ..offer.clone() }));
+    assert!(!posts_update(&StoreItem { wall_id: 7, ..offer.clone() }), "it has one");
+    let mut p = Profile::new();
+    p.add_credits(1_000_000, false);
+    let mut last = 9;
+    let id = p.buy_offer(&mut s, &d, &c, OfferPurchase { kind: 2, id: offer.id, clock_s: 4, now_ms: 0 }, &mut last);
+    let id = id.expect("bought");
+    assert_eq!((p.generated[&id].wall_id, last), (10, 10), "one past the last word");
+}
+
+#[test]
+fn the_granted_stock_stops_at_its_bound() {
+    use granted::{GrantError, MAX_GRANTED_STOCK};
+    let (d, c) = (data(), ctx());
+    let mut s = Store::new(5);
+    s.update(&d, &c, false, 0);
+    let generated = s.stock.iter().map(Vec::len).sum::<usize>();
+    assert!(generated > 0, "the store's own offers count too");
+    let grant =
+        StoreItem { kind: 1, wall_id: 0x1234, duration_ms: 10, expires_ms: 10, cost: 500, ..StoreItem::default() };
+    let first = s.next_id;
+    for n in 0..MAX_GRANTED_STOCK - generated {
+        assert_eq!(s.grant(&d, &grant, c.rider), Ok(first + n as u32), "the same post again: another copy");
+    }
+    assert_eq!(s.stock.iter().map(Vec::len).sum::<usize>(), MAX_GRANTED_STOCK);
+    let next = s.next_id;
+    for kind in [0, 1, 4] {
+        assert_eq!(s.grant(&d, &StoreItem { kind, ..grant.clone() }, c.rider), Err(GrantError::Full));
+    }
+    assert_eq!(s.next_id, next, "no id taken");
+    assert_eq!(s.grant(&d, &StoreItem { kind: 9, ..grant.clone() }, c.rider), Err(GrantError::Kind(9)));
+    s.purge(false, 11);
+    assert!(s.stock.iter().map(Vec::len).sum::<usize>() < MAX_GRANTED_STOCK);
+    assert!(s.grant(&d, &grant, c.rider).is_ok());
+}
+
+#[test]
+fn a_granted_cost_is_paid_as_the_console_pays_it() {
+    let (d, c) = (data(), ctx());
+    let mut s = Store::new(5);
+    let buy = |s: &mut Store, p: &mut Profile, cost: i64| {
+        let grant = StoreItem { kind: 1, wall_id: 0x1234, cost, duration_ms: 60_000, ..StoreItem::default() };
+        let id = s.grant(&d, &grant, c.rider).expect("stocked");
+        p.buy_offer(s, &d, &c, OfferPurchase { kind: 1, id, clock_s: 1, now_ms: 0 }, &mut 0)
+    };
+    let most = i64::from(i32::MAX);
+    let mut p = Profile::new();
+    p.add_credits(most - 1 - p.credits(), false);
+    assert_eq!(p.credits(), most - 1, "a new profile's bank and the rest");
+    assert_eq!(buy(&mut s, &mut p, most), Err(PurchaseError::NotEnoughCredits { cost: most, credits: most - 1 }));
+    p.add_credits(1, false);
+    assert!(buy(&mut s, &mut p, most).is_ok());
+    assert_eq!(p.credits(), 0, "the whole bank");
+    assert!(buy(&mut s, &mut p, 0).is_ok());
+    assert_eq!(p.credits(), 0, "a cost of 0 costs nothing");
+    p.add_credits(700, false);
+    assert!(buy(&mut s, &mut p, 500).is_ok());
+    assert_eq!(p.credits(), 200);
 }

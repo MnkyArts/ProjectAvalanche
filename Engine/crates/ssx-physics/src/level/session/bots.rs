@@ -5,6 +5,7 @@ use anyhow::{Context, Result};
 use glam::Vec3;
 use ssx_formats::attrib::collection::{self, FieldData};
 use ssx_formats::attrib::{Value, Vault, fnv1};
+use ssx_formats::vmx;
 
 use ssx_assets::career::random::GameRandom;
 
@@ -24,10 +25,18 @@ pub const GHOST_COLLISION_DISTANCE: f32 = 0.75;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct CatchUpCurve {
-    pub points: Vec<(f32, f32)>,
+    points: Vec<(f32, f32)>,
 }
 
 impl CatchUpCurve {
+    pub fn new(points: Vec<(f32, f32)>) -> Result<Self, String> {
+        if points.is_empty() || points.len() > 8 {
+            return Err(format!("{} points (1 to the struct's 8)", points.len()));
+        }
+        ssx_assets::content::data::vault_records::check_catchup_points(&points)?;
+        Ok(Self { points })
+    }
+
     pub fn from_raw(b: &[u8]) -> Option<Self> {
         let f = |o: usize| b.get(o..o + 4).map(|w| f32::from_be_bytes([w[0], w[1], w[2], w[3]]));
         let n = u32::from_be_bytes(b.get(0x10..0x14)?.try_into().ok()?) as usize;
@@ -35,22 +44,39 @@ impl CatchUpCurve {
             return None;
         }
         let points = (0..n).map(|k| Some((f(0x14 + 4 * k)?, f(0x34 + 4 * k)?))).collect::<Option<Vec<_>>>()?;
-        Some(Self { points })
+        Self::new(points).ok()
+    }
+
+    pub fn points(&self) -> &[(f32, f32)] {
+        &self.points
     }
 
     pub fn eval(&self, x: f32) -> f32 {
         let p = &self.points;
         let n = p.len();
-        if x <= p[0].0 {
+        if x.partial_cmp(&p[0].0) != Some(std::cmp::Ordering::Greater) {
             return p[0].1;
         }
-        let Some(i) = p.iter().position(|q| x < q.0) else { return p[n - 1].1 };
-        let (pm, p0, p1, p2) = (p[i.saturating_sub(2)], p[i - 1], p[i], p[(i + 1).min(n - 1)]);
-        let t = (x - p0.0) / (p1.0 - p0.0);
-        let (t2, t3) = (t * t, t * t * t);
-        let m0 = 0.5 * (p1.1 - pm.1);
-        let m1 = 0.5 * (p2.1 - p0.1);
-        (2.0 * t3 - 3.0 * t2 + 1.0) * p0.1 + (t3 - 2.0 * t2 + t) * m0 + (3.0 * t2 - 2.0 * t3) * p1.1 + (t3 - t2) * m1
+        let Some(k) = p.iter().position(|q| x < q.0) else { return p[n - 1].1 };
+        let ((_, ym), (x0, y0), (x1, y1), (_, y2)) = (p[k.saturating_sub(2)], p[k - 1], p[k], p[(k + 1).min(n - 1)]);
+        let t = (x - x0) / (x1 - x0);
+        let m1 = (y2 - y0) * 0.5;
+        let m0 = (y1 - ym) * 0.5;
+        let t2 = t * t;
+        let a = -t.mul_add(2.0, -3.0);
+        let t3 = t2 * t;
+        let t2x3 = t2 * 3.0;
+        let ay1 = a * y1;
+        let h10 = -t2.mul_add(2.0, -t3);
+        let h11 = t3 - t2;
+        let h00 = t3.mul_add(2.0, -t2x3);
+        let ay1t = ay1 * t;
+        let h10 = h10 + t;
+        let m1h11 = m1 * h11;
+        let h00 = h00 + 1.0;
+        let r = h10.mul_add(m0, m1h11);
+        let r = h00.mul_add(y0, r);
+        ay1t.mul_add(t, r)
     }
 }
 
@@ -59,7 +85,13 @@ pub fn catch_up_factor(curve: Option<&CatchUpCurve>, lead: f32, height_left: f32
         Some(c) if !finished => c.eval(lead),
         _ => 1.0,
     };
-    if height_left < CATCHUP_CLAMP_HEIGHT { f.clamp(0.0, 1.0) } else { f }
+    if height_left < CATCHUP_CLAMP_HEIGHT { held_to_unit(f) } else { f }
+}
+
+fn held_to_unit(f: f32) -> f32 {
+    let fsel = |a: f32, b: f32, c: f32| if a >= 0.0 { b } else { c };
+    let f = fsel(-f, 0.0, f);
+    fsel(1.0 - f, f, 1.0)
 }
 
 pub fn descent_and_height_left(start_y: f32, end_y: f32, y: f32) -> (f32, f32) {
@@ -67,7 +99,7 @@ pub fn descent_and_height_left(start_y: f32, end_y: f32, y: f32) -> (f32, f32) {
     ((start_y - y).max(0.0).min(range), (y - end_y).max(0.0).min(range))
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BotRequest {
     pub ghost_id: i32,
     pub ghost_type: u32,
@@ -84,6 +116,7 @@ pub struct BotRequest {
 
 pub const GHOST_TYPE_DISC: u32 = 5;
 pub const GHOST_TYPE_SAVED: u32 = 4;
+pub const GHOST_TYPE_FRIEND: u32 = 1;
 
 impl BotRequest {
     pub fn identity_kind(&self) -> u32 {
@@ -99,10 +132,11 @@ impl BotRequest {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RacerName {
     Character,
     Text(&'static str),
+    Player(String),
 }
 
 pub fn racer_label_colour(tint: u32, alpha: f32) -> u32 {
@@ -187,6 +221,12 @@ pub fn start_drop_racers(event_type: crate::event::EventType, free_ride: bool) -
     }
 }
 
+pub const GLOBAL_EVENT_GAME_MODE: i64 = 3;
+
+pub fn start_drop_runs(game_mode: i64) -> bool {
+    game_mode != GLOBAL_EVENT_GAME_MODE
+}
+
 pub const EXPLORE_RACER_TYPE: u32 = 2;
 
 pub fn explore_requests(def: &crate::event::EventDef) -> Vec<BotRequest> {
@@ -230,20 +270,18 @@ pub fn own_ghost_request(slot: usize) -> BotRequest {
     }
 }
 
+pub fn friend_ghost_request(ghost: i32, name: String) -> BotRequest {
+    BotRequest { ghost_id: ghost, ghost_type: GHOST_TYPE_FRIEND, name: RacerName::Player(name), ..own_ghost_request(0) }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct BotClock {
     pub seconds: f32,
-    pub last_step: f32,
 }
 
 impl BotClock {
-    pub fn advance(&mut self, factor: f32, time_scale_override: Option<f32>, dt_s: f32) {
-        self.last_step = factor * time_scale_override.unwrap_or(1.0) * dt_s;
-        self.seconds += self.last_step;
-    }
-
-    pub fn drawn(&self, behind: f32) -> f32 {
-        (self.seconds - self.last_step * behind.clamp(0.0, 1.0)).max(0.0)
+    pub fn advance(&mut self, speed: f32, dt_s: f32) {
+        self.seconds = speed.mul_add(dt_s, self.seconds);
     }
 }
 
@@ -266,8 +304,11 @@ pub fn playback_time_scale(scale: f32, avoid: Option<AvoidInputs>) -> (f32, bool
         }
         None => (1.0, 0.1),
     };
-    let s = scale + (target - scale).clamp(-rate, rate);
-    (s, (s - 1.0).abs() <= 1.192_092_9e-7)
+    let diff = vmx::sub(target, scale);
+    let size = vmx::abs(diff);
+    let step = if vmx::gt(size, rate) { vmx::mul(vmx::mul(vmx::recip(size), diff), rate) } else { diff };
+    let s = vmx::add(scale, step);
+    (s, !vmx::gt(vmx::abs(vmx::sub(s, 1.0)), 1.192_092_9e-7))
 }
 
 // TODO(guess): the `Distance Filter`'s `Comparison` 2 read as "closer than" (its inputs unresolved) and the `GameState Compare` filter as passed; settle: `DistanceQueryFilterAsset`'s and `ValueCompareQueryFilterAsset`'s evaluation (the query runtime's kernels).
@@ -353,18 +394,21 @@ pub const DEFAULT_BOT_SEED: u32 = 1;
 pub struct Bot {
     pub request: BotRequest,
     pub replay: ssx_assets::ghosts::GhostReplay,
+    pub playback: ssx_assets::ghosts::GhostPlayback,
     pub curve: Option<CatchUpCurve>,
     pub clock: BotClock,
     pub position: Vec3,
     pub velocity: Vec3,
+    pub idle: Option<StartIdle>,
+    pub pose: Option<ssx_assets::ghosts::GhostPose>,
     pub factor: f32,
     pub lead: f32,
     pub finish_ms: Option<u32>,
     pub removed: bool,
-    pub kept: Option<racers::KeptPin>,
+    pub kept: Option<Option<racers::KeptPin>>,
     pub ended: Option<f32>,
+    pub slot: u32,
     pub entry: Option<racers::RacerEntry>,
-    pub fed: bool,
     pub present: bool,
     pub trigger_wipeout: bool,
     pub player_is_grinding: bool,
@@ -374,6 +418,7 @@ pub struct Bot {
     pub player_velocity: Vec3,
     pub contacts: u32,
     pub wipeout: Option<wipeout::Wipeout>,
+    pub warp: crate::helicopter::WarpState,
 }
 
 impl Bot {
@@ -382,23 +427,27 @@ impl Bot {
         curve: Option<CatchUpCurve>,
         replay: ssx_assets::ghosts::GhostReplay,
         flow: Option<&wipeout::WipeoutFlow>,
+        idle: Option<StartIdle>,
     ) -> Self {
-        let position = Vec3::from_array(replay.position(0.0));
+        let position = idle.as_ref().map_or(Vec3::ZERO, StartIdle::position);
         Self {
             request,
             curve,
             replay,
+            playback: ssx_assets::ghosts::GhostPlayback::new(),
             clock: BotClock::default(),
             position,
             velocity: Vec3::ZERO,
+            idle,
+            pose: None,
             factor: 1.0,
             lead: 0.0,
             finish_ms: None,
             removed: false,
             kept: None,
             ended: None,
+            slot: 0,
             entry: None,
-            fed: false,
             present: false,
             trigger_wipeout: false,
             in_air: false,
@@ -408,8 +457,15 @@ impl Bot {
             player_velocity: Vec3::ZERO,
             contacts: 0,
             wipeout: flow.map(wipeout::Wipeout::new),
+            warp: crate::helicopter::WarpState::default(),
         }
     }
+}
+
+fn ghost_binding(s: &crate::rider::RiderState) -> Option<(&crate::nis::IntroState, crate::nis::Rt)> {
+    let intro = s.start.as_ref()?.intro.as_ref()?;
+    let (_, _, at) = intro.ghost()?;
+    Some((intro, at))
 }
 
 pub const GHOST_GRINDING_DISTANCE: f32 = 20.0;
@@ -441,7 +497,9 @@ impl GhostLatches {
 pub struct BotRace {
     pub bots: Vec<Bot>,
     pub own_request: Option<BotRequest>,
+    pub leader_request: Option<BotRequest>,
     pub wipeout: Option<std::sync::Arc<wipeout::WipeoutFlow>>,
+    pub idles: Option<std::sync::Arc<StartIdles>>,
     pub course: Option<crate::event::Course>,
     pub running: bool,
     pub ready_gate: bool,
@@ -450,11 +508,16 @@ pub struct BotRace {
     pub scores: Vec<u32>,
     pub live: Vec<live::LiveRacer>,
     pub live_slots: live::LiveSlots,
+    pub storage: storage::GhostStorage,
+    pub slots_made: u32,
+    pub spawner: Option<spawner::Spawner>,
+    pub streamed_rivals: rivals::StreamedRivals,
 }
 
 impl BotRace {
     pub fn load(
         big_root: &Path,
+        level: RacerLevel,
         def: &crate::event::EventDef,
         data: &BotData,
         rng: &mut dyn GameRandom,
@@ -464,11 +527,12 @@ impl BotRace {
         let known = |c: u32| data.characters.contains(&c);
         let reqs = bot_requests(&chars, &def.rivals, known, |n| rng.below(n as u32) as usize);
         let scores = reqs.iter().map(|r| r.score).collect();
-        Self::load_requests(big_root, reqs, scores, data, course)
+        Self::load_requests(big_root, level, reqs, scores, data, course)
     }
 
     pub fn for_event(
         big_root: &Path,
+        level: RacerLevel,
         def: &crate::event::EventDef,
         data: &BotData,
         rng: &mut dyn GameRandom,
@@ -476,18 +540,30 @@ impl BotRace {
         free_ride: bool,
     ) -> Option<(Self, Vec<String>)> {
         match start_drop_racers(def.event_type?, free_ride) {
-            StartDropRacers::Bots => Some(Self::load(big_root, def, data, rng, course)),
+            StartDropRacers::Bots => Some(Self::load(big_root, level, def, data, rng, course)),
             StartDropRacers::ExploreGhosts => {
-                Some(Self::load_requests(big_root, explore_requests(def), Vec::new(), data, course))
+                Some(Self::load_requests(big_root, level, explore_requests(def), Vec::new(), data, course))
             }
             StartDropRacers::None => None,
         }
     }
 
-    pub fn add_own_ghost(&mut self, request: BotRequest, replay: ssx_assets::ghosts::GhostReplay) {
-        self.own_request = Some(request);
-        let bot = Bot::new(request, None, replay, self.wipeout.as_deref());
+    pub fn add_own_ghost(&mut self, request: BotRequest, replay: ssx_assets::ghosts::GhostReplay) -> Result<()> {
+        self.own_request = Some(request.clone());
+        let idle = self.racer_idle(&request)?;
+        self.storage.take(&request, &replay)?;
+        let bot = Bot::new(request, None, replay, self.wipeout.as_deref(), idle);
         self.bots.insert(0, bot);
+        self.slot_made(0);
+        Ok(())
+    }
+
+    fn racer_idle(&self, r: &BotRequest) -> Result<Option<StartIdle>> {
+        self.idles.as_ref().map(|i| i.racer_idle(r)).transpose()
+    }
+
+    pub fn add_friend_ghost(&mut self, request: BotRequest, replay: ssx_assets::ghosts::GhostReplay) -> Result<()> {
+        self.add_own_ghost(request, replay)
     }
 
     pub fn request_own_ghost(&mut self, request: BotRequest) {
@@ -495,8 +571,9 @@ impl BotRace {
     }
 
     pub fn requests(&self) -> Vec<BotRequest> {
-        let vacant = self.own_request.filter(|_| self.own_vacant());
-        vacant.into_iter().chain(self.bots.iter().map(|b| b.request)).collect()
+        let vacant = self.own_request.clone().filter(|_| self.own_vacant());
+        let leader = self.leader_request.clone().filter(|_| self.leader_vacant());
+        vacant.into_iter().chain(self.bots.iter().map(|b| b.request.clone())).chain(leader).collect()
     }
 
     pub fn request_racer(&self, k: usize) -> Option<(usize, &Bot)> {
@@ -505,32 +582,62 @@ impl BotRace {
     }
 
     fn own_vacant(&self) -> bool {
-        self.own_request.is_some_and(|r| self.bots.first().is_none_or(|b| b.request != r))
+        self.own_request.as_ref().is_some_and(|r| self.bots.first().is_none_or(|b| b.request != *r))
+    }
+
+    pub fn friend_ghost(&self) -> Option<i32> {
+        let r = self.own_request.as_ref().filter(|r| r.ghost_type == GHOST_TYPE_FRIEND)?;
+        Some(r.ghost_id)
+    }
+
+    pub fn ghosts_module_reloaded(&mut self) -> bool {
+        let leader = self.remove_leader_ghost();
+        let own = self.own_request.clone();
+        let mut storage = std::mem::take(&mut self.storage);
+        storage.release();
+        self.forget_racers(|b| own.as_ref() == Some(&b.request) || storage.take(&b.request, &b.replay).is_ok());
+        self.storage = storage;
+        leader
     }
 
     pub fn own_ghost_slot(&self) -> Option<usize> {
-        self.own_request.filter(|r| r.ghost_type == GHOST_TYPE_SAVED).and_then(|r| usize::try_from(r.ghost_id).ok())
+        let r = self.own_request.as_ref().filter(|r| r.ghost_type == GHOST_TYPE_SAVED)?;
+        usize::try_from(r.ghost_id).ok()
     }
 
-    pub fn reload_own_ghost(&mut self, replay: Option<ssx_assets::ghosts::GhostReplay>) {
-        let Some(request) = self.own_request else { return };
-        self.bots.retain(|b| b.request != request);
+    pub fn reload_own_ghost(&mut self, replay: Option<ssx_assets::ghosts::GhostReplay>) -> Result<()> {
+        let Some(request) = self.own_request.clone() else { return Ok(()) };
+        self.forget_racers(|b| b.request != request);
         if let Some(replay) = replay {
-            let bot = Bot::new(request, None, replay, self.wipeout.as_deref());
+            let idle = self.racer_idle(&request)?;
+            self.storage.take(&request, &replay)?;
+            let bot = Bot::new(request, None, replay, self.wipeout.as_deref(), idle);
             self.bots.insert(0, bot);
+            self.slot_made(0);
         }
+        Ok(())
     }
 
     pub fn load_requests(
         big_root: &Path,
+        level: RacerLevel,
         reqs: Vec<BotRequest>,
         scores: Vec<u32>,
         data: &BotData,
         course: Option<crate::event::Course>,
     ) -> (Self, Vec<String>) {
         let (mut bots, mut problems) = (Vec::new(), Vec::new());
-        let flow = ssx_assets::anim_db::AssetDb::load(big_root, &[ssx_assets::rig_anim::RIG_BUNDLE])
-            .and_then(|db| wipeout::WipeoutFlow::load(&db));
+        let mut listed = Vec::new();
+        for r in reqs {
+            let (kind, id) = (r.ghost_type, r.ghost_id);
+            let twice = id != -1 && kind != 0;
+            if !storage::enter_list(&mut listed, r) && twice {
+                problems.push(format!("ghost request {{{kind}, {id}}}: in the request list already (0x8247C258)"));
+            }
+        }
+        let reqs = listed;
+        let db = ssx_assets::anim_db::AssetDb::load(big_root, &[ssx_assets::rig_anim::RIG_BUNDLE]);
+        let flow = db.as_ref().map_err(|e| anyhow::anyhow!("{e:#}")).and_then(wipeout::WipeoutFlow::load);
         let flow = match flow {
             Ok(f) => Some(std::sync::Arc::new(f)),
             Err(e) => {
@@ -538,18 +645,64 @@ impl BotRace {
                 None
             }
         };
+        let floats = ssx_assets::rig_anim::float_dofs(big_root);
+        let idles = match (&db, &floats) {
+            (Ok(db), Ok(floats)) => {
+                let (idles, failed) = StartIdles::load(big_root, level, db, floats, &reqs);
+                problems.extend(failed);
+                idles
+            }
+            (Err(e), _) | (_, Err(e)) => {
+                problems.push(format!("the racers' idles: {e:#}"));
+                std::sync::Arc::new(StartIdles::default())
+            }
+        };
+        let mut storage = storage::GhostStorage::default();
+        // PORT(choice): the disc ghosts take their buffers in the requests' order, before a drop screen's own or friend's
+        // ghost (the shell's load after the level's, `Self::add_own_ghost`) and a Global Event's leader (after the start's
+        // answer): the port reads its files one after another on the level's loading thread. The console started every
+        // request's load at once (`GhostCache_Update` state 2) and a buffer went to each load as it ended
+        // (`GhostManager_LoadGhostFile` 0x824B7480; the disc reads polled in the list's order, state 3 / 0x8253F5F0), so
+        // which of more than four ghosts got none followed the reads' timing. A disc event requests at most four: a bot
+        // event a generic row and three rival characters, an explore drop three medal ghosts and the picked row.
         for r in reqs {
+            let idle = match idles.racer_idle(&r) {
+                Ok(i) => i,
+                Err(e) => {
+                    problems.push(format!("bot ghost {}: {e:#}", r.ghost_id));
+                    continue;
+                }
+            };
             match ssx_assets::ghosts::GhostReplay::load(big_root, r.ghost_id as u32) {
-                Ok(replay) => bots.push(Bot::new(r, data.curves.get(&r.catchup).cloned(), replay, flow.as_deref())),
+                Ok(replay) => match storage.take(&r, &replay) {
+                    Ok(()) => {
+                        let curve = data.curves.get(&r.catchup).cloned();
+                        bots.push(Bot::new(r, curve, replay, flow.as_deref(), Some(idle)));
+                    }
+                    Err(full) => problems.push(format!("bot ghost {}: {full}", r.ghost_id)),
+                },
                 Err(e) => problems.push(format!("bot ghost {}: {e:#}", r.ghost_id)),
             }
         }
-        let race =
-            Self { bots, wipeout: flow, course, running: false, forced_wipeout: None, scores, ..Self::default() };
+        let idles = Some(idles);
+        let mut race = Self { bots, wipeout: flow, idles, course, scores, storage, ..Self::default() };
+        for i in 0..race.bots.len() {
+            race.slot_made(i);
+        }
         (race, problems)
     }
 
-    pub fn step(&mut self, s: &mut crate::rider::RiderState, race_start: bool, dt_s: f32) {
+    pub fn step(
+        &mut self,
+        s: &mut crate::rider::RiderState,
+        race_start: bool,
+        sim_dt_s: f32,
+        feed_dt_s: f32,
+        graph_ticks: f32,
+    ) {
+        for b in &mut self.bots {
+            let _no_request = b.warp.game_loop();
+        }
         if race_start {
             self.running = true;
             for b in &mut self.bots {
@@ -557,6 +710,14 @@ impl BotRace {
             }
         }
         if !self.running {
+            let bound = ghost_binding(s).is_some();
+            for (_, b) in self.bots.iter_mut().enumerate().filter(|(k, _)| !(bound && *k == 0)) {
+                if let Some(idle) = b.idle.as_mut() {
+                    let warped;
+                    (b.position, warped) = idle.update(graph_ticks);
+                    b.warp.this_frame |= warped;
+                }
+            }
             return;
         }
         let course = self.course.unwrap_or(crate::event::Course { start_y: 0.0, end_y: -1.0 });
@@ -568,18 +729,33 @@ impl BotRace {
             let (descent, height_left) = descent_and_height_left(course.start_y, course.end_y, b.position.y);
             b.lead = descent - player_descent;
             b.factor = catch_up_factor(b.curve.as_ref(), b.lead, height_left, b.finish_ms.is_some());
-            let scale = b.wipeout.as_ref().and_then(wipeout::Wipeout::time_scale_override);
+            let speed = if b.entry.is_some() {
+                let scale = b.wipeout.as_ref().and_then(wipeout::Wipeout::time_scale_override);
+                scale.map_or(b.factor, |scale| scale * b.factor)
+            } else {
+                1.0
+            };
             let before = b.clock.seconds;
-            b.clock.advance(b.factor, scale, dt_s);
-            if b.replay.finished(b.clock.seconds) {
+            b.clock.advance(speed, feed_dt_s);
+            if b.playback.update_at(&b.replay, b.clock.seconds) == ssx_assets::ghosts::Feed::Ended {
                 b.end_playback(before);
+                if b.removed
+                    && let Some(pose) = b.playback.pose(&b.replay)
+                {
+                    b.position = Vec3::from_array(pose.trajectory_position);
+                    b.velocity = Vec3::from_array(pose.velocity);
+                    b.in_air = pose.flags & ssx_formats::ghost::FLAG_IN_AIR != 0;
+                    b.pose = Some(pose);
+                }
                 continue;
             }
-            b.fed |= b.replay.times.first().is_some_and(|&first| b.clock.seconds > first);
-            let pose = b.replay.pose(b.clock.seconds);
-            b.position = Vec3::from_array(b.replay.position(b.clock.seconds));
-            b.velocity = Vec3::from_array(pose.velocity);
-            if let Some(w) = b.wipeout.as_mut().filter(|_| b.replay.times.len() >= 2) {
+            if let Some(pose) = b.playback.pose(&b.replay) {
+                b.position = Vec3::from_array(pose.trajectory_position);
+                b.velocity = Vec3::from_array(pose.velocity);
+                b.in_air = pose.flags & ssx_formats::ghost::FLAG_IN_AIR != 0;
+                b.pose = Some(pose);
+            }
+            if let Some(w) = b.wipeout.as_mut().filter(|_| b.playback.ring().len() >= 2) {
                 // TODO(guess): the ghost's velocity operand (rig set +0x58 entry +0x30) is taken as the replayed `VEC_Velocity`: the avoid branch of `RewindPlayback_GhostPose` 0x82C652B0 (0x82C65548…0x82C65930) takes `w` = that − `VEC_PlayerVelocity` beside `d` = rig set +0x44 entry +0x20 (the trajectory position) − `VEC_PlayerLocation`; settle: the rig set's writer.
                 crate::guess_hit!();
                 let avoid = (b.player_is_grinding && b.avoid_grind_collision).then_some(AvoidInputs {
@@ -604,10 +780,8 @@ impl BotRace {
             if forced == Some(k) {
                 b.trigger_wipeout = true;
             }
-            let in_air = pose.flags & ssx_formats::ghost::FLAG_IN_AIR != 0;
-            b.in_air = in_air;
             if let (Some(w), Some(flow)) = (b.wipeout.as_mut(), self.wipeout.as_deref()) {
-                w.update(flow, b.trigger_wipeout, b.player_is_grinding, in_air, dt_s * 60.0);
+                w.update(flow, b.trigger_wipeout, b.player_is_grinding, b.in_air, sim_dt_s * 60.0);
             }
         }
         if contact.is_some() {
@@ -617,14 +791,43 @@ impl BotRace {
 
     pub fn reset(&mut self) {
         (self.running, self.ready_gate) = (false, false);
+        if let Some(sp) = self.spawner.as_mut() {
+            sp.teardown();
+        }
+        self.slots_made = 0;
         for b in &mut self.bots {
+            b.slot = 0;
             b.clock = BotClock::default();
-            b.position = Vec3::from_array(b.replay.position(0.0));
+            (b.playback, b.pose) = (ssx_assets::ghosts::GhostPlayback::new(), None);
+            if let Some(idle) = b.idle.as_mut() {
+                idle.reset();
+            }
+            b.position = b.idle.as_ref().map_or(Vec3::ZERO, StartIdle::position);
             (b.velocity, b.factor, b.lead, b.finish_ms, b.removed) = (Vec3::ZERO, 1.0, 0.0, None, false);
-            (b.kept, b.ended, b.entry, b.fed, b.present) = (None, None, None, false, false);
+            (b.kept, b.ended, b.entry, b.present) = (None, None, None, false);
             (b.trigger_wipeout, b.player_is_grinding, b.contacts) = (false, false, 0);
             (b.avoid_grind_collision, b.player_location, b.player_velocity) = (false, Vec3::ZERO, Vec3::ZERO);
             b.wipeout = self.wipeout.as_deref().map(wipeout::Wipeout::new);
+            b.warp = crate::helicopter::WarpState::default();
+        }
+        for i in 0..self.bots.len() {
+            if self.own_request.as_ref() != Some(&self.bots[i].request) {
+                self.slot_made(i);
+            }
+        }
+    }
+
+    pub fn after_scene(&mut self, s: &crate::rider::RiderState) {
+        if let Some((intro, (_, p))) = ghost_binding(s)
+            && let Some(b) = self.bots.first_mut()
+        {
+            crate::nis::apply_warp_tags(intro.node_game_state_events(), &mut b.warp.this_frame);
+            if !self.running {
+                b.position = p;
+            }
+        }
+        for b in &mut self.bots {
+            b.warp.end_step();
         }
     }
 
@@ -638,7 +841,7 @@ impl BotRace {
         for (k, id) in self.live_slots.occupants() {
             if let Some(r) = self.live.iter().find(|r| r.id == id) {
                 out[k] = Some(crate::event::RacerInput {
-                    y: r.position.y,
+                    y: Some(r.position.y),
                     touching_end: touches_end(r.position),
                     points: 0.0,
                     trigger_wipeout: false,
@@ -649,22 +852,32 @@ impl BotRace {
         for (k, b) in self.bots.iter().take(crate::event::MAX_RACERS).enumerate() {
             let touching_end = !b.removed && touches_end(b.position);
             out[k] = Some(crate::event::RacerInput {
-                y: b.position.y,
+                y: Some(b.position.y),
                 touching_end,
-                points: b.replay.fed_score(b.clock.seconds),
+                points: b.playback.points(),
                 trigger_wipeout: b.trigger_wipeout,
                 in_air: b.in_air,
             });
+        }
+        for (k, entry) in self.streamed_rival_slots() {
+            out[k] = Some(self.streamed_rivals.input(entry, touches_end));
         }
         out
     }
 }
 
+pub mod idle;
+mod leader;
 pub mod live;
 pub mod racers;
 pub mod ribbon;
+pub mod rivals;
+pub mod spawner;
+pub mod storage;
 pub mod wipeout;
 
+pub use idle::{RacerLevel, StartIdle, StartIdles};
+pub use leader::{GHOST_TYPE_LIVE_EVENT, leader_ghost_request};
 pub use racers::{FADE_STEP_S, KeptPin, RACER_POOL, RACER_SPHERE_RADIUS, RacerEntry, RacersView};
 
 #[cfg(test)]

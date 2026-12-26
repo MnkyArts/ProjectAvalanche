@@ -30,7 +30,8 @@ pub struct Copied {
 pub fn copy(from: &Path, to: &Path, cancel: &AtomicBool, progress: &mut dyn FnMut(&Progress)) -> Result<Copied> {
     let _from = hold_folder(from)?;
     let source = folder::check(from);
-    let (Some(index), State::Complete { marked: true, .. }) = (source.index, source.state.clone()) else {
+    let whole = matches!(source.state, State::Complete { marked: true, .. } | State::NoExecutable { .. });
+    let (Some(index), true) = (source.index, whole) else {
         bail!("{}: the game data there are not whole ({}): repair them first", from.display(), source.state);
     };
     let text = read_index(from).map_err(anyhow::Error::msg)?.context("the index vanished")?;
@@ -123,7 +124,7 @@ pub fn copy(from: &Path, to: &Path, cancel: &AtomicBool, progress: &mut dyn FnMu
     write_marker(to, &finished)?;
     rows::remove(to)?;
     match folder::state(to) {
-        State::Complete { marked: true, .. } => Ok(copied),
+        State::Complete { marked: true, .. } | State::NoExecutable { .. } => Ok(copied),
         other => bail!("{}: the copy is not whole after all ({other})", to.display()),
     }
 }

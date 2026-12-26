@@ -31,6 +31,11 @@ members = [
     "crates/ssx-update",
     "crates/ssx-install",
     "apps/avalanche-publish",
+    "crates/ssx-ridernet",
+    "crates/ssx-ridernet-auth",
+    "crates/ssx-ridernet-proto",
+    "crates/ssx-https",
+    "crates/ssx-ridernet-game",
 ]
 exclude = ["vendor"]
 
@@ -38,7 +43,7 @@ exclude = ["vendor"]
 version = "0.5.0-dev"
 edition = "2024"
 rust-version = "1.97.1"
-license = "MIT"
+license = "GPL-3.0-or-later"
 publish = false
 
 [workspace.dependencies]
@@ -66,10 +71,16 @@ ssx-install = { path = "crates/ssx-install" }
 ssx-net-ops = { path = "crates/ssx-net-ops" }
 ssx-discord = { path = "crates/ssx-discord" }
 ssx-modindex = { path = "crates/ssx-modindex" }
+ssx-ridernet = { path = "crates/ssx-ridernet" }
+ssx-ridernet-auth = { path = "crates/ssx-ridernet-auth" }
+ssx-ridernet-proto = { path = "crates/ssx-ridernet-proto" }
+ssx-https = { path = "crates/ssx-https" }
+ssx-ridernet-game = { path = "crates/ssx-ridernet-game" }
 ssx-winres = { path = "crates/ssx-winres" }
 winresource = { version = "0.1.34", default-features = false }
 base64 = "0.22.1"
 url = "2.5.8"
+webbrowser = "1.2.6"
 bzip2 = "0.6.1"
 qbsdiff = "1.4.4"
 zstd = { version = "0.14.5", default-features = false }
@@ -122,6 +133,7 @@ tracing-subscriber = { version = "0.3.23", default-features = false, features = 
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
 rustls-native-certs = "0.8.5"
+ring = "0.17.14"
 socket2 = "0.6.5"
 md-5 = "0.10.6"
 quick-xml = "0.41.0"

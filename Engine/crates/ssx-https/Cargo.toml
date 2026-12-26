@@ -1,0 +1,16 @@
+[package]
+name = "ssx-https"
+description = "HTTPS as the port's programs speak it (port feature): ureq 3 without a TLS provider of its own, rustls with the ring provider installed as the process's default, the system's trusted roots read once. No game crate."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+ureq = { workspace = true, features = ["rustls-no-provider"] }
+rustls.workspace = true
+rustls-native-certs.workspace = true
+
+[lints]
+workspace = true

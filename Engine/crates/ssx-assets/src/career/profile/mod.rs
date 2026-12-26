@@ -96,13 +96,15 @@ pub struct BadgeText {
     pub order: i32,
 }
 
+pub const TRACK_BONUS_CATEGORY: i32 = 8;
+
 pub fn badge_texts(
     script: &ssx_lua::game::batch::BatchScript,
 ) -> (BTreeMap<u32, BadgeText>, BTreeMap<String, BadgeText>) {
     use ssx_lua::game::Binder;
     let g = crate::content::script_overrides::run_scripts(Binder::Badges, std::slice::from_ref(script));
     let (mut badges, mut bonuses) = (BTreeMap::new(), BTreeMap::new());
-    let mut order = 0;
+    let mut order = 0i32;
     for c in &g.calls {
         let text = |i: usize| c.arg(i).str().unwrap_or_default().to_string();
         let int = |i: usize| ssx_lua::number::to_int(c.arg(i).num().unwrap_or(0.0));
@@ -117,8 +119,7 @@ pub fn badge_texts(
                     credits: 0,
                     order,
                 };
-                order += 1;
-                badges.insert(fnv1(b.name.as_bytes()), b);
+                badges.entry(fnv1(b.name.as_bytes())).or_insert(b);
             }
             "InitTrackBonus" => {
                 let b = BadgeText {
@@ -127,13 +128,15 @@ pub fn badge_texts(
                     icon: text(3),
                     description: text(4),
                     credits: i64::from(int(5)),
-                    category: 0,
-                    order: 0,
+                    category: TRACK_BONUS_CATEGORY,
+                    order,
                 };
-                bonuses.insert(b.name.clone(), b);
+                badges.entry(fnv1(b.name.as_bytes())).or_insert_with(|| b.clone());
+                bonuses.entry(b.name.clone()).or_insert(b);
             }
-            _ => {}
+            _ => continue,
         }
+        order = order.wrapping_add(1);
     }
     (badges, bonuses)
 }
@@ -287,6 +290,9 @@ pub const ATTRIB_CTYP: u32 = u32::from_be_bytes(*b"CTYP");
 pub const ATTRIB_LAST_RIDER: u32 = u32::from_be_bytes(*b"LURI");
 pub const ATTRIB_FLAGS: u32 = u32::from_be_bytes(*b"GLFG");
 
+pub const MAX_CREDITS: i64 = i64::MAX;
+pub const SAVE_FIELD_MAX: i64 = i32::MAX as i64;
+
 pub const STAT_CURRENT_FUNDS: &str = "CurrentFunds";
 pub const STAT_LIFETIME_EARNINGS: &str = "LifetimeEarnings";
 pub const STAT_LIFETIME_SPENDING: &str = "LifetimeSpending";
@@ -311,6 +317,7 @@ pub struct Profile {
     pub unlocked_items: BTreeSet<u32>,
     pub generated: BTreeMap<u32, GeneratedItem>,
     pub collected_geotags: BTreeSet<u64>,
+    pub online_geotags: super::geotags::OnlineGeotags,
     pub explore_scores: BTreeMap<u32, ExploreScore>,
     pub drop_states: BTreeMap<u32, DropState>,
     pub peak_modes: BTreeMap<u32, [u32; 5]>,
@@ -455,8 +462,12 @@ impl Profile {
         if self.stats.awarded(key) {
             return false;
         }
-        let w = self.stats.awards.entry(key).or_insert(0);
-        *w = (*w & 0x00FF_FFFF) | 1 << 24;
+        let full = self.stats.awards.len() >= ssx_formats::save::chunks::MAX_AWARDS;
+        if let Some(w) = self.stats.awards.get_mut(&key) {
+            *w = (*w & 0x00FF_FFFF) | 1 << 24;
+        } else if !full {
+            self.stats.awards.insert(key, 1 << 24);
+        }
         self.recent_badges.insert(0, key);
         self.recent_badges.truncate(RECENT_BADGES);
         true
@@ -507,23 +518,23 @@ impl Profile {
     }
 
     pub fn add_credits(&mut self, amount: i64, earned: bool) {
-        // PORT(choice): the port's callers pass an i64; it is saturated to i32's range first. The console's parameter
-        // is a 32-bit int, so none of its callers can pass more; the balance's clamp gives the same result either way.
-        let amount = amount.clamp(i64::from(i32::MIN), i64::from(i32::MAX));
-        let max = i64::from(i32::MAX);
+        // PORT(choice): no credit cap (the user, 2026-12-25: "the credit cap is our option not an ingame option"):
+        // `BILL` takes the whole i64 amount and saturates at 0 and i64::MAX, `EARN` saturates at i64::MAX, and the save
+        // keeps what its 32-bit fields cannot hold in the port's record beside it (`career::save::credits`). The
+        // console's parameter is a 32-bit int and it clamps both: `BILL` to 0…0x7FFFFFFF (0x824A9E44…0x824A9E6C:
+        // 0x7FFFFFFF when 0x7FFFFFFF − amount is below it, else the sum, a negative one 0) and `EARN` to 0x7FFFFFFF
+        // (0x824A9EC0…0x824A9ED0: 0x7FFFFFFF when 0x7FFFFFFF − amount is not above it).
         let bill = match self.attribs.get(&ATTRIB_CREDITS) {
             None => amount.max(0),
-            Some(&cur) if amount < 1 || cur <= max - amount => (cur + amount).max(0),
-            Some(_) => max,
+            Some(&cur) => cur.saturating_add(amount).max(0),
         };
         self.attribs.insert(ATTRIB_CREDITS, bill);
         if earned && amount > 0 {
-            let earn =
-                self.attribs.get(&ATTRIB_EARNED).map_or(amount, |&e| if max - amount <= e { max } else { e + amount });
+            let earn = self.attribs.get(&ATTRIB_EARNED).map_or(amount, |&e| e.saturating_add(amount));
             self.attribs.insert(ATTRIB_EARNED, earn);
             self.add_persistent_stat(STAT_LIFETIME_EARNINGS, u32::try_from(amount).unwrap_or(u32::MAX));
         } else if amount < 0 {
-            self.add_persistent_stat(STAT_LIFETIME_SPENDING, u32::try_from(-amount).unwrap_or(u32::MAX));
+            self.add_persistent_stat(STAT_LIFETIME_SPENDING, u32::try_from(amount.unsigned_abs()).unwrap_or(u32::MAX));
         }
         self.add_persistent_stat(STAT_CURRENT_FUNDS, u32::try_from(bill).unwrap_or(u32::MAX));
     }
@@ -539,7 +550,9 @@ impl Profile {
         if switches.credits_never_spent {
             return 0;
         }
-        self.add_credits(-cost, true);
+        // PORT(choice): a cost of i64::MIN (only a package's data has one) takes −(i64::MAX) off; the console's costs
+        // are 32-bit words it negates in 32 bits (`neg` at 0x824986E0, a negative cost paid).
+        self.add_credits(cost.saturating_neg(), true);
         cost
     }
 

@@ -32,14 +32,18 @@ impl FrontEnd {
                 Some(self.popups.build(cx, values, loc, objective))
             }
             "dp_pause_menu_data" | "dp_pause_menu_index" => pause::build(self, cx, loc, dp),
-            "dp_race_results_upload" => {
-                let o = Value::Object(cx.new_object());
-                let _ = cx.set_member(&o, "isComplete", Value::Bool(values.bool(0x1B2)));
-                let _ = cx.set_member(&o, "uploadDescription", Value::str("  "));
-                Some(o)
+            crate::game::liveevents::results_screen::MENU | crate::game::liveevents::results_screen::MENU_INDEX => {
+                crate::game::liveevents::results_screen::build(self, cx, values, loc, dp)
             }
+            raceresults::DP_UPLOAD | raceresults::DP_CALLOUT => raceresults::build(self, cx, dp),
             "dp_loadingscreen_data" => Some(loading::build(self, cx, loc)),
-            "dp_globe_data" | "dp_drop_overlay_data" | "dp_profile_callout" => globe::build(self, cx, values, loc, dp),
+            "dp_globe_data"
+            | "dp_drop_overlay_data"
+            | globe::DP_PROFILE_CALLOUT
+            | globe::custom_list::DP_ENABLED
+            | globe::custom_list::DP_DATA
+            | globe::custom_list::DP_INDEX => globe::build(self, cx, values, loc, dp),
+            d if d.starts_with("dp_custom_event_") => globe::custom_event::build(self, cx, loc, d),
             notify::DP => self.notifications.current.is_some().then(|| notify::build(self, cx)),
             tutorial_pause::DP_POPUP | tutorial_pause::DP_MENU | tutorial_pause::DP_INDEX
                 if self.tutorial_pause.active =>
@@ -84,8 +88,23 @@ impl FrontEnd {
             | music::DP_CATEGORY_MUSIC
             | music::DP_SSX_MUSIC
             | music::DP_SCREEN => music::build(self, cx, loc, dp),
-            "dp_online_pass_enabled" | "dp_online_pass_data" | "dp_welcome_screen_data" => {
-                user::build_offline(self, cx, loc, dp)
+            "dp_welcome_screen_data" => user::build_welcome(self, cx),
+            onlinepass::DP_ENABLED => Some(onlinepass::build(cx, values)),
+            ridernet::friends::DP_ITEMS
+            | ridernet::friends::DP_DETAILS
+            | ridernet::friends::DP_HEADING
+            | ridernet::friends::DP_INDEX
+            | ridernet::friends::DP_CHALLENGES
+            | ridernet::friends::DP_CHALLENGE_INDEX
+            | ridernet::friends::DP_LOCKED
+                if self.friend_screen.active =>
+            {
+                ridernet::friends::build(self, cx, loc, dp)
+            }
+            wallmenu::DP_TYPE | wallmenu::DP_BILLBOARDS | wallmenu::DP_ROWS | wallmenu::global_event::GE_PUBLISH
+                if self.wall_menu.active =>
+            {
+                wallmenu::build(self, cx, values, loc, dp)
             }
             "dp_friends_online_status" => Some(Value::Bool(values.int(0x22F) != 0)),
             "dp_friends_locked_status" | "dp_profile_save_complete" => Some(Value::Bool(false)),

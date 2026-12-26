@@ -22,15 +22,17 @@ enum TrailSource {
     Replay(f32),
 }
 
-fn trail_source(b: &Bot, running: bool, in_nis: bool, drawn: Option<JointRecord>) -> Option<TrailSource> {
-    if in_nis || !running {
-        return drawn.map(|r| TrailSource::Still(r.p));
+fn trail_source(b: &Bot, running: bool, in_nis: bool, point: Option<JointRecord>) -> Option<TrailSource> {
+    let still = || point.map(|r| TrailSource::Still(r.p));
+    if in_nis || !running || b.playback.ring().len() < 2 {
+        return still();
     }
-    Some(match (b.kept, b.ended) {
-        (Some(pin), _) => TrailSource::Still(pin.position),
-        (None, Some(ended)) => TrailSource::Replay(ended),
-        (None, None) => TrailSource::Replay(b.clock.seconds),
-    })
+    match (b.kept, b.ended) {
+        (Some(Some(pin)), _) => Some(TrailSource::Still(pin.position)),
+        (Some(None), _) => still(),
+        (None, Some(ended)) => Some(TrailSource::Replay(ended)),
+        (None, None) => Some(TrailSource::Replay(b.clock.seconds)),
+    }
 }
 
 const TRAIL_POINTS_PER_STEP: u32 = 2;
@@ -45,9 +47,9 @@ pub(super) struct TrailStep<'a> {
     pub collision: &'a CollisionWorld,
 }
 
-pub(super) fn step(v: &mut BotVisual, k: usize, drawn: Option<JointRecord>, s: &TrailStep) {
+pub(super) fn step(v: &mut BotVisual, k: usize, point: Option<JointRecord>, s: &TrailStep) {
     let held = s.race.request_racer(k).filter(|(_, b)| b.entry.is_some());
-    let source = held.and_then(|(i, b)| trail_source(b, s.race.running, i == 0 && s.ghost, drawn));
+    let source = held.and_then(|(i, b)| trail_source(b, s.race.running, i == 0 && s.ghost, point));
     let r = &mut v.trail;
     let (racing, before) = (r.track.racing(), r.track.time());
     let mut laid = 0;
@@ -96,13 +98,16 @@ fn lay(r: &mut RacerTrail, b: &Bot, collision: &CollisionWorld, to: TrailSource,
         Some(TrailSource::Replay(a)) if a <= z => a,
         _ => z,
     };
-    if b.replay.jumped_between(from - PATH_REACH_S, z + PATH_REACH_S) {
+    let blocks = b.playback.played(&b.replay);
+    let Some(last) = blocks.trajectory_position(z) else { return };
+    if blocks.jumped_between(from - PATH_REACH_S, z + PATH_REACH_S) {
         r.trail.cut();
         r.path.clear();
         return;
     }
     let place = |t: f32| {
-        let (curve, rider) = (b.replay.trail_position(t), b.replay.trajectory_position(t));
+        let rider = blocks.trajectory_position(t).unwrap_or(last);
+        let curve = blocks.trail_position(t).unwrap_or(rider);
         over_snow(collision, Vec3::from_array(curve), Vec3::from_array(rider))
     };
     let n = TRAIL_POINTS_PER_STEP * steps;

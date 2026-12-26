@@ -101,6 +101,7 @@ fn write(x: &RivalExport<'_>, before: &mut Vec<Before>) -> Result<String> {
     let slot = row.slot.with_context(|| format!("{}: its best run was kept without a ghost", x.event))?;
     let container = ghosts.container(x.event, slot).context("the row's ghost")?.to_vec();
     let replay = GhostFile::from_container(&container).context("the own ghost")?;
+    ssx_content::package::check_ghost_values(&replay).map_err(|e| anyhow::anyhow!("the own ghost: {e}"))?;
     let end = replay.positions()?.last().copied().context("the own ghost has no position")?;
     let record_path = x.dir.join(&record);
     ensure!(

@@ -112,6 +112,7 @@ pub struct PortSettings {
     pub menu_focus: MenuFocus,
     pub button_icons: ButtonIcons,
     pub hud_layout: crate::game::hud::layout::HudLayout,
+    pub achievement_notices: bool,
     pub qol: Qol,
     #[cfg(feature = "net")]
     pub player_name: Option<String>,
@@ -158,6 +159,7 @@ impl Default for PortSettings {
             menu_focus: MenuFocus::FirstItem,
             button_icons: ButtonIcons::Xbox360,
             hud_layout: Default::default(),
+            achievement_notices: true,
             qol: Qol::default(),
             #[cfg(feature = "net")]
             player_name: None,
@@ -297,6 +299,7 @@ impl PortSettings {
             ("game_post", &mut s.game_post),
             ("game_sky", &mut s.game_sky),
             ("sfx", &mut s.sfx),
+            ("achievement_notices", &mut s.achievement_notices),
         ] {
             if let Some(x) = m.get(k) {
                 match x.as_bool() {
@@ -373,6 +376,7 @@ impl PortSettings {
             ("game_post", self.game_post),
             ("game_sky", self.game_sky),
             ("sfx", self.sfx),
+            ("achievement_notices", self.achievement_notices),
         ] {
             m.insert(k.into(), Json::Bool(b));
         }
@@ -480,6 +484,7 @@ pub enum Item {
     GlobeMemory,
     GearByPerk,
     ButtonIcons,
+    AchievementNotices,
     #[cfg(feature = "net")]
     DownloadLimit,
     #[cfg(feature = "net")]
@@ -522,7 +527,9 @@ impl Page {
             Page::Effects => &[Item::Particles, Item::SnowTracks, Item::LocalLights, Item::Post, Item::Sky],
             Page::Sound => &[Item::Music, Item::MusicVolume, Item::Sfx, Item::SfxVolume],
             Page::Movies => &[Item::RangeMovies, Item::BootMovie],
-            Page::Menus => &[Item::MenuFocus, Item::GlobeMemory, Item::GearByPerk, Item::ButtonIcons],
+            Page::Menus => {
+                &[Item::MenuFocus, Item::GlobeMemory, Item::GearByPerk, Item::ButtonIcons, Item::AchievementNotices]
+            }
             Page::Camera => &[Item::CameraCycle, Item::SmoothCloseCamera, Item::KeepCamera],
             #[cfg(feature = "net")]
             Page::Multiplayer => &[Item::DownloadLimit, Item::ResourceCache, Item::ServerScripts],
@@ -548,7 +555,7 @@ const NET_ITEMS: [Item; 3] = [Item::DownloadLimit, Item::ResourceCache, Item::Se
 #[cfg(not(feature = "net"))]
 const NET_ITEMS: [Item; 0] = [];
 
-const ALL: [Item; 32] = [
+const ALL: [Item; 33] = [
     Item::WindowMode,
     Item::RenderResolution,
     Item::Subdivide,
@@ -581,6 +588,7 @@ const ALL: [Item; 32] = [
     Item::GlobeMemory,
     Item::GearByPerk,
     Item::ButtonIcons,
+    Item::AchievementNotices,
 ];
 
 // PORT(choice): the game's Options step the view distance through these stops (the launcher's slider through every
@@ -629,6 +637,7 @@ impl Item {
             Item::GlobeMemory => "ava_opt_globe_memory",
             Item::GearByPerk => "ava_opt_gear_by_perk",
             Item::ButtonIcons => "ava_opt_button_icons",
+            Item::AchievementNotices => "ava_opt_achievement_notices",
             #[cfg(feature = "net")]
             Item::DownloadLimit => "ava_opt_download_limit",
             #[cfg(feature = "net")]
@@ -672,6 +681,7 @@ impl Item {
             Item::GlobeMemory => "TXT_AVA_OPT_GLOBE_MEMORY",
             Item::GearByPerk => "TXT_AVA_OPT_GEAR_BY_PERK",
             Item::ButtonIcons => "TXT_AVA_OPT_BUTTON_ICONS",
+            Item::AchievementNotices => "TXT_AVA_OPT_ACHIEVEMENT_NOTICES",
             #[cfg(feature = "net")]
             Item::DownloadLimit => "TXT_AVA_OPT_DOWNLOAD_LIMIT",
             #[cfg(feature = "net")]
@@ -708,6 +718,7 @@ impl Item {
             Item::KeepCamera => &mut s.qol.keep_camera,
             Item::GlobeMemory => &mut s.qol.globe_memory,
             Item::GearByPerk => &mut s.qol.gear_by_perk,
+            Item::AchievementNotices => &mut s.achievement_notices,
             #[cfg(feature = "net")]
             Item::ServerScripts => &mut s.resources.server_scripts,
             _ => return None,
@@ -1696,5 +1707,26 @@ mod tests {
         assert!(problems.is_empty());
         s.write_json(&mut m);
         assert_eq!(m["player_name"], " not checked here ");
+    }
+
+    #[test]
+    fn the_achievement_notices_are_on_by_default_and_kept() {
+        let mut s = PortSettings::default();
+        assert!(s.achievement_notices);
+        assert!(Page::Menus.items().contains(&Item::AchievementNotices) && ALL.contains(&Item::AchievementNotices));
+        assert_eq!(
+            (Item::AchievementNotices.name(), Item::AchievementNotices.title()),
+            ("ava_opt_achievement_notices", "TXT_AVA_OPT_ACHIEVEMENT_NOTICES")
+        );
+        assert!(Item::AchievementNotices.step(&mut s, true) && !s.achievement_notices);
+        let mut m = Map::new();
+        s.write_json(&mut m);
+        assert_eq!(m["achievement_notices"], Json::Bool(false));
+        let (back, problems) = PortSettings::from_json(&Json::Object(m));
+        assert!(problems.is_empty() && !back.achievement_notices);
+        Item::AchievementNotices.reset(&mut s, &PortSettings::default());
+        assert!(s.achievement_notices);
+        let (bad, p) = PortSettings::from_json(&serde_json::json!({ "achievement_notices": "off" }));
+        assert!(bad.achievement_notices && p.len() == 1 && p[0].contains("achievement_notices"), "{p:?}");
     }
 }

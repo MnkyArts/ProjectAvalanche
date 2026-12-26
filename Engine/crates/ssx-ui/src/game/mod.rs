@@ -1,22 +1,37 @@
+pub mod achievements;
+pub mod activity;
+pub mod bank;
+pub mod challenges;
 pub mod clip;
+pub mod drop_db;
+pub mod economy;
 pub mod fe;
 pub mod feed;
+pub mod friends;
+pub mod gamerpic;
+pub mod geocache;
 pub mod hud;
 pub mod icons;
 pub mod input;
 pub mod kept;
 pub mod leaderboard;
+pub mod liveevents;
 pub mod loc;
+pub mod locale;
 pub mod nav;
+pub mod notifications;
 pub mod perf_overlay;
 pub mod plain;
 pub mod pointer;
 pub mod port;
 pub mod presence;
 pub mod prompts;
+pub mod records;
 pub mod ride;
+pub mod ridernet;
 pub mod scripted;
 pub mod session_board;
+pub mod signin;
 pub mod sim_hold;
 pub mod stats;
 pub mod store;
@@ -53,12 +68,6 @@ pub const FE_HZ: f64 = 30.0;
 // `OnAllSwfsLoaded`, and gives up after 60 frames (two seconds of the movie's 30 a second); the console's boot runs
 // them in its UI's updates.
 pub const BOOT_FRAMES: usize = 60;
-
-const CPP_ACTIONS: &[(&str, &str)] = &[
-    ("gameactions", "A_GameQuitComplete"),
-    ("gameactions", "A_GameGameplayStarted"),
-    ("gameactions", "ControllerPull"),
-];
 
 #[derive(Clone, Debug)]
 struct ResourceRequest {
@@ -99,6 +108,7 @@ pub struct GameUi {
     pub event_type: i32,
     pub free_ride: bool,
     pub gear: [bool; 15],
+    pub run_value: u32,
     pub sounds: Vec<u32>,
     pub tutorial: tutorial::TutorialManager,
     pub stats: BridgeStats,
@@ -121,6 +131,9 @@ pub struct GameUi {
     icons: icons::IconPatch,
     pub published: plain::Published,
     pub scripted: scripted::ScriptProviders,
+    ridernet: ridernet::Held,
+    pub geocache: geocache::GeoCache,
+    pub live_events: liveevents::LiveEvents,
 }
 
 impl GameUi {
@@ -132,13 +145,23 @@ impl GameUi {
         let refused = apply_package_strings(files, &mut loc);
         let store = DataStore::load_files(files)?;
         let nav = nav::Nav::load(files)?;
-        let mut values = UiValues::new();
-        set_display(&mut values, 1280, 720);
         let mut stats = BridgeStats::default();
         for line in refused {
             stats.content_notices.push(line);
         }
-        Ok(GameUi {
+        Ok(Self::assemble(loc, store, nav, stats))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_tests(nav: nav::Nav) -> Self {
+        let loc = Localization::empty(Language::English);
+        Self::assemble(loc, DataStore::default(), nav, BridgeStats::default())
+    }
+
+    fn assemble(loc: Localization, store: DataStore, nav: nav::Nav, stats: BridgeStats) -> Self {
+        let mut values = UiValues::new();
+        set_display(&mut values, 1280, 720);
+        GameUi {
             values,
             loc,
             store,
@@ -150,6 +173,7 @@ impl GameUi {
             event_type: -1,
             free_ride: false,
             gear: [false; 15],
+            run_value: 0,
             sounds: Vec::new(),
             tutorial: Default::default(),
             stats,
@@ -172,7 +196,35 @@ impl GameUi {
             icons: icons::IconPatch::default(),
             published: plain::Published::default(),
             scripted: scripted::ScriptProviders::default(),
-        })
+            ridernet: ridernet::Held::default(),
+            geocache: geocache::GeoCache::default(),
+            live_events: liveevents::LiveEvents::default(),
+        }
+    }
+
+    pub fn set_ridernet(&mut self, ridernet: Box<dyn ridernet::RiderNet>) {
+        self.ridernet = ridernet::Held::new(ridernet);
+        // PORT(choice): the cache's constructor part on the user session runs when the shell hands the game its RiderNet
+        // (once, at the shell's start), the port's hub, which the game is made without; the console's hub existed from
+        // boot, and the cache's constructor 0x824173B0 (meta manager setup 0x8239B170) installed record 1 on it.
+        let notifications = self.ridernet.get().notifications().clone();
+        self.live_events.cache.construct(&notifications);
+    }
+
+    pub fn ridernet(&mut self) -> &mut dyn ridernet::RiderNet {
+        self.ridernet.get()
+    }
+
+    pub fn set_executable(&mut self, executable: ssx_physics::executable::Executable) {
+        self.live_events.executable = executable;
+        self.store.executable = executable;
+        if let Some(fe) = self.fe.as_mut() {
+            fe.feed.head_to_head = executable.runs_head_to_head();
+        }
+    }
+
+    pub fn online(&mut self) -> &mut dyn ssx_ridernet_proto::Online {
+        self.ridernet.get().online()
     }
 
     pub fn boot(
@@ -271,6 +323,8 @@ impl GameUi {
         self.fe.as_mut().map(|f| std::mem::take(&mut f.messages)).unwrap_or_default()
     }
 
+    const DATA_302: &'static [hud::DataObject] = &[fe::data::DROP_LIVE_302, hud::results::LIVEEVENT_DATA_302];
+
     fn publish(&mut self, cx: &mut Ctx) {
         let explicit: Vec<String> = self.fe.as_mut().map(|f| std::mem::take(&mut f.publish)).unwrap_or_default();
         let dimmer: Vec<(i32, String)> = match self.fe.as_mut() {
@@ -314,13 +368,29 @@ impl GameUi {
                 continue;
             }
             let asked = explicit.contains(&dp);
-            let objects = HUD_DATA.iter().chain(hud::results::RESULTS_DATA).chain(fe::data::FE_DATA);
+            let tu302: &[hud::DataObject] =
+                if self.live_events.executable.runs_head_to_head() { Self::DATA_302 } else { &[] };
+            let objects = tu302
+                .iter()
+                .chain(HUD_DATA)
+                .chain(hud::results::RESULTS_DATA)
+                .chain(fe::data::FE_DATA)
+                .chain(fe::onlinepass::FE_DATA);
             let reads = self.loc.worded_reads();
             let value = if let Some(obj) = objects.clone().find(|o| o.name == dp) {
-                if served && !obj.dirty(&self.values) && !asked {
+                if served && !obj.dirty(&self.values) && !hud::results::bound_dirty(obj.name, &self.values) && !asked {
                     continue;
                 }
                 let mut p = obj.plain(&self.values, &mut self.loc);
+                if dp == hud::results::LIVEEVENT_DATA {
+                    let survive = self.fe.as_ref().and_then(|f| f.career.event(f.current_drop)).map(|e| e.event_type);
+                    hud::results::liveevent_members(
+                        &mut p,
+                        &self.values,
+                        &mut self.loc,
+                        matches!(survive, Some(3 | 4)),
+                    );
+                }
                 if dp == "dp_race_results_campaign_data" {
                     let campaign = match self.fe.as_ref() {
                         Some(f) => f.results_campaign(&mut self.loc),
@@ -329,7 +399,7 @@ impl GameUi {
                     hud::results::campaign_fields(&mut p, campaign);
                 }
                 let v = p.to_value(cx);
-                if !fe::data::FE_DATA.iter().any(|o| o.name == obj.name) {
+                if !fe::data::FE_DATA.iter().chain(fe::onlinepass::FE_DATA).any(|o| o.name == obj.name) {
                     self.published.put(obj.name, p);
                 }
                 v
@@ -362,6 +432,22 @@ impl GameUi {
                 s.stack, s.current
             ));
         }
+        self.wall_menu_check(cx);
+    }
+
+    fn wall_menu_check(&mut self, cx: &mut Ctx) {
+        let Some(front) = self.fe.as_mut() else { return };
+        let Some(object) = fe::wallmenu::global_event::check(front, &self.values, &mut self.loc) else { return };
+        for s in self.store.subscribers.iter_mut() {
+            if s.provider != fe::wallmenu::PROVIDER || s.dp != fe::wallmenu::global_event::GE_PUBLISH {
+                continue;
+            }
+            let value = object.to_value(cx);
+            let ok = invoke_path(cx, &format!("{}.Publish", s.path), &[Value::str(&s.name), value]).is_some();
+            self.stats.published.push(format!("{} → {}{}", s.name, s.path, if ok { "" } else { " (no Publish)" }));
+            s.served = true;
+            self.stats.publishes += 1;
+        }
     }
 
     pub fn set_drop(&mut self, drop_key: u32, event_type: i32, free_ride: bool, nis_active: bool) {
@@ -373,6 +459,11 @@ impl GameUi {
         if let Some(fe) = self.fe.as_mut() {
             fe.level_start.nis = nis_active;
         }
+    }
+
+    pub fn drop_live(&self) -> drop_db::Live {
+        let key = self.nav.drop_key;
+        self.fe.as_ref().map_or(drop_db::Live::No, |f| drop_db::live(&f.drop_db, &f.career, key))
     }
 }
 

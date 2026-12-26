@@ -17,7 +17,9 @@ pub struct CourseLine {
 
 impl CourseLine {
     pub fn from_replay(r: &ssx_assets::ghosts::GhostReplay) -> Self {
-        let all: Vec<Vec3> = r.poses.iter().map(|p| Vec3::from_array(p.trajectory_position)).collect();
+        let taken = r.taken(crate::session::LOOP_STEP_S);
+        let r = &taken;
+        let all: Vec<Vec3> = r.gmpy.samples.iter().map(|p| Vec3::from_array(p.trajectory_position)).collect();
         let keep = forward_samples(&all);
         let points: Vec<Vec3> = keep.iter().map(|&i| all[i]).collect();
         let mut along = Vec::with_capacity(points.len());
@@ -28,7 +30,7 @@ impl CourseLine {
             }
             along.push(d);
         }
-        let poses: Vec<&ssx_assets::ghosts::GhostPose> = keep.iter().map(|&i| &r.poses[i]).collect();
+        let poses: Vec<&ssx_assets::ghosts::GhostPose> = keep.iter().map(|&i| &r.gmpy.samples[i]).collect();
         let mut line = CourseLine {
             jumps: Vec::new(),
             id: r.id,

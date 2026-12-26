@@ -94,6 +94,7 @@ pub struct HeliJump {
     pub outro: Option<Arc<IntroAssets>>,
     pub grab: GrabOutros,
     launch: Option<(Vec3, Vec3)>,
+    pub flow_game_mode: Option<i64>,
 }
 
 impl HeliJump {
@@ -117,6 +118,7 @@ impl HeliJump {
             outro: None,
             grab: GrabOutros::default(),
             launch: None,
+            flow_game_mode: None,
         }
     }
 
@@ -200,8 +202,9 @@ impl HeliJump {
         if let Some(request) = grab
             && self.outro.is_none()
         {
-            use crate::outro::{game_mode, track_end_reaction};
-            let reaction = ev.built.as_ref().and_then(|r| track_end_reaction(game_mode(&self.event), r));
+            use crate::outro::{reaction_mode, track_end_reaction};
+            let mode = reaction_mode(self.flow_game_mode, &self.event);
+            let reaction = ev.built.as_ref().and_then(|r| track_end_reaction(mode, r));
             let outros = self.grab.take(|| {
                 crate::outro::prepare_heli_grab(&self.big_root, &self.event, self.drop, &self.character).map(Arc::new)
             })?;

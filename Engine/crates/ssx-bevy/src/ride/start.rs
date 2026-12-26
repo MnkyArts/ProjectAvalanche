@@ -1,6 +1,6 @@
 use bevy::prelude::*;
 use ssx_physics::DT_TICKS;
-use ssx_physics::event::{Course, EventManager, EventSetup, level_event};
+use ssx_physics::event::{Course, EventDef, EventManager, EventSetup, EventType, level_event};
 use ssx_physics::rewind::{LiveRewindRule, RewindPad};
 use ssx_physics::rider::{RiderState, TrickInput, World as PhysicsWorld};
 use ssx_physics::session::Session;
@@ -155,12 +155,18 @@ impl Ride {
         let event = match &setup.map {
             Some(m) => EventManager::new(m.setup.clone()),
             None => {
-                EventManager::new(EventSetup { free_ride: setup.free_ride, ..EventSetup::new(def.as_ref(), course) })
+                let start_y = setup.spawn.0.y;
+                EventManager::new(EventSetup {
+                    free_ride: setup.free_ride,
+                    start_y,
+                    ..EventSetup::new(def.as_ref(), course)
+                })
             }
         };
         let workers: std::sync::Arc<dyn ssx_physics::workers::Workers> =
             std::sync::Arc::new(super::workers::PoolWorkers);
-        let mut session = Session { event, workers: Some(workers), ..Session::default() };
+        let stats = ssx_physics::stats::StatsStore::registered(setup.world.tuning.executable);
+        let mut session = Session { event, workers: Some(workers), stats, ..Session::default() };
         if let Some(m) = setup.map.as_mut() {
             m.gates.reset(&mut session);
         }
@@ -184,7 +190,8 @@ impl Ride {
             session.named_entities.push(e);
         }
         if let Some(rules) = setup.live {
-            session.bots = Some(live_rivals(&setup.big_root, def.as_ref(), rules, session.event.setup.course));
+            let level = racer_level(&setup);
+            session.bots = Some(live_rivals(&setup.big_root, level, def.as_ref(), rules, session.event.setup.course));
             let m = &mut session.manager;
             match rules.rewinds {
                 super::live::LiveRewinds::Event => {}
@@ -214,8 +221,16 @@ impl Ride {
                 );
             }
         }
+        if !start_drop_runs(setup.game_mode) {
+            info!(
+                "ride: game mode {:?} runs no GameMode_StartDrop: none of the drop's event's racers, no explore \
+                 request, none of its records",
+                setup.game_mode
+            );
+        }
         if let Some(d) = def.as_ref().filter(|d| {
-            setup.live.is_none() && d.event_type.is_some() && !crate::render::post::env_is("SSX_GHOSTS", "off")
+            builds_event_racers(setup.game_mode, setup.live.is_some(), d.event_type)
+                && !crate::render::post::env_is("SSX_GHOSTS", "off")
         }) {
             match ssx_physics::session::bots::BotData::load(&setup.big_root) {
                 Ok(data) => {
@@ -225,6 +240,7 @@ impl Ride {
                     let free_ride = session.event.setup.free_ride;
                     match ssx_physics::session::bots::BotRace::for_event(
                         &setup.big_root,
+                        racer_level(&setup),
                         d,
                         &data,
                         &mut rng,
@@ -245,24 +261,25 @@ impl Ride {
                 Err(e) => warn!("bots unavailable: {e:#}"),
             }
         }
+        let explore_racers =
+            hands_explore_request(setup.game_mode, setup.free_ride, def.as_ref().and_then(|d| d.event_type));
         if let Some((slot, replay)) = setup.own_ghost.take()
             && let Some(race) = session.bots.as_mut()
-            && !setup.free_ride
-            && def.as_ref().and_then(|d| d.event_type).is_some_and(|t| {
-                matches!(t, ssx_physics::event::EventType::RaceGhosts | ssx_physics::event::EventType::TrickGhosts)
-            })
+            && explore_racers
         {
             let request = ssx_physics::session::bots::own_ghost_request(slot);
             match replay {
                 Some(replay) => {
                     info!(
                         "own ghost: slot {slot}, {} samples over {:.2} s (gear {:#x}, score {})",
-                        replay.times.len(),
+                        replay.posi.times.len(),
                         replay.duration(),
                         replay.header.gear_flags,
                         replay.header.score
                     );
-                    race.add_own_ghost(request, replay);
+                    if let Err(e) = race.add_own_ghost(request, replay) {
+                        warn!("own ghost: slot {slot}: no racer: {e:#}");
+                    }
                 }
                 None => {
                     info!(
@@ -272,12 +289,42 @@ impl Ride {
                 }
             }
         }
+        if let Some(friend) = setup.friend_ghost.take()
+            && let Some(race) = session.bots.as_mut()
+            && explore_racers
+        {
+            let request = ssx_physics::session::bots::friend_ghost_request(friend.id, friend.name);
+            match friend.replay {
+                Some(replay) => {
+                    info!(
+                        "friend's ghost: content {}, {} samples over {:.2} s (score {})",
+                        friend.id,
+                        replay.posi.times.len(),
+                        replay.duration(),
+                        replay.header.score
+                    );
+                    if let Err(e) = race.add_friend_ghost(request, replay) {
+                        warn!("friend's ghost: content {}: no racer: {e:#}", friend.id);
+                    }
+                }
+                None => {
+                    info!("friend's ghost: content {} requested, its fetch gave no ghost: no racer", friend.id);
+                    race.request_own_ghost(request);
+                }
+            }
+        }
+        if setup.game_mode == Some(3) && setup.live.is_none() && !crate::render::post::env_is("SSX_GHOSTS", "off") {
+            leader_ghost_place(&setup, &mut session);
+        }
+        if setup.game_mode == Some(3) && setup.live.is_none() {
+            spawner_place(&setup, &mut session);
+        }
         if let Some(b) = session.bots.as_mut() {
             b.explore_mode = explore_game_mode(setup.game_mode, def.as_ref());
         }
         let own = setup.own_tombstone.as_ref();
-        if let Some(t) = def.as_ref().and_then(|d| ssx_physics::session::tombstones::Tombstones::for_event_with(d, own))
-        {
+        let online = setup.online_geotags.as_ref().and_then(|o| o.tombstones.clone());
+        if let Some(t) = start_tombstones(def.as_ref(), start_drop_runs(setup.game_mode), own, online) {
             for r in &t.pool {
                 info!("tombstone: {} {} m at {:?}", r.name, r.distance_m, r.position);
             }
@@ -392,7 +439,23 @@ impl Ride {
             .as_ref()
             .and_then(|l| l.intro.as_ref())
             .map(|i| ssx_physics::helicopter::Helicopter::with_flight(i, heli_flight.clone()));
-        if !crate::render::post::env_is("SSX_GEOTAGS", "off") && setup.map.is_none() {
+        let geotags_on = !crate::render::post::env_is("SSX_GEOTAGS", "off") && setup.map.is_none();
+        let online_collected: std::collections::BTreeSet<u64> =
+            setup.online_collected_geotags.iter().copied().collect();
+        if geotags_on && let Some(online) = setup.online_geotags.clone() {
+            match ssx_physics::session::geotags::GeotagData::load_online(&setup.big_root, &setup.track) {
+                Ok(data) => {
+                    let (own, previews) = (online.own.len(), online.preview_levels.len());
+                    let run = ssx_physics::session::geotags::GeotagRun::spawn_online(std::sync::Arc::new(data), online);
+                    info!(
+                        "geotags: online: {own} own, {previews} previews, {} of the drop's list",
+                        run.entities.len() - own - previews
+                    );
+                    session.geotags = Some(run);
+                }
+                Err(e) => warn!("geotags unavailable: {e:#}"),
+            }
+        } else if geotags_on {
             match ssx_physics::session::geotags::GeotagData::load(&setup.big_root, &setup.track) {
                 Ok(Some(data)) => {
                     let seed = crate::render::geotags::seed();
@@ -403,8 +466,10 @@ impl Ride {
                         |key| collected.contains(&key),
                         &mut rng,
                     );
-                    let ids: Vec<u32> = run.entities.iter().map(|e| e.record.row.id).collect();
+                    let ids: Vec<u32> = run.entities.iter().filter_map(|e| e.source.disc()).map(|r| r.row.id).collect();
                     info!("geotags: {} of {} rows placed (seed {seed:?}): {ids:?}", ids.len(), run.data.rows.len());
+                    let mut run = run;
+                    run.online_collected = online_collected;
                     session.geotags = Some(run);
                 }
                 Ok(None) => info!("geotags: {} has none", setup.track),
@@ -443,14 +508,16 @@ impl Ride {
             let name = def.as_ref().map_or("", |d| d.name.as_str());
             let drop = def.as_ref().map_or(ssx_assets::helicopter::DropRef::named(""), |d| d.drop_ref());
             info!("heli jump: the track's objectives{}", if outro_script { ", outro_heli_jump.lua" } else { "" });
-            session.heli_jump = Some(ssx_physics::session::heli_jump::HeliJump::new(
+            let mut heli_jump = ssx_physics::session::heli_jump::HeliJump::new(
                 data.clone(),
                 outro_script,
                 &setup.big_root,
                 name,
                 drop,
                 &setup.character,
-            ));
+            );
+            heli_jump.flow_game_mode = setup.game_mode;
+            session.heli_jump = Some(heli_jump);
             if let Some(s) =
                 ride_from_ghost(&setup.world, def.as_ref(), &setup.big_root, &data, &mut session, heli.as_mut(), None)
             {
@@ -494,6 +561,8 @@ impl Ride {
         Some(Self {
             camera_presets,
             viewer_camera_type: None,
+            vault_track: setup.vault_track,
+            start_index: setup.start_index,
             world: std::sync::Arc::new(setup.world),
             scripts_task: None,
             spawn: setup.spawn,
@@ -513,6 +582,7 @@ impl Ride {
             character: setup.character,
             wire_key: setup.wire_key,
             outro: None,
+            game_mode: setup.game_mode,
             bind: Default::default(),
             state,
             prev: pose,
@@ -624,19 +694,23 @@ pub(super) fn ride_from_ghost(
         None => def,
     }
     .and_then(|d| d.rivals.get(k))
-        && let Ok(replay) = ssx_assets::ghosts::GhostReplay::load(big_root, row.ghost_id as u32)
+        && let Ok(loaded) = ssx_assets::ghosts::GhostReplay::load(big_root, row.ghost_id as u32)
     {
+        let replay = loaded.taken(ssx_physics::session::LOOP_STEP_S);
+        let (times, positions) = (&replay.posi.times, &replay.posi.samples);
         let rail = data.rail_at_start();
-        let contact = replay
-            .times
+        let contact = times
             .iter()
-            .zip(&replay.positions)
+            .zip(positions)
             .find(|(_, p)| Vec3::from_array(**p).distance(rail) < ssx_physics::session::heli_jump::CONTACT_DISTANCE)
             .map_or(replay.duration(), |(t, _)| *t);
         let from = contact - before;
-        let i0 = replay.times.iter().position(|&t| t >= from).unwrap_or(replay.times.len().checked_sub(1)?);
-        let p0 = Vec3::from_array(*replay.positions.get(i0)?);
-        let v0 = Vec3::from_array(replay.pose(from).velocity);
+        let i0 = times.iter().position(|&t| t >= from).unwrap_or(times.len().checked_sub(1)?);
+        let p0 = Vec3::from_array(*positions.get(i0)?);
+        let mut play = ssx_assets::ghosts::GhostPlayback::running(&loaded);
+        play.update_at(&loaded, from);
+        let v0 =
+            Vec3::from_array(play.blended_pose(&loaded).or_else(|| loaded.gmpy.samples.first().cloned())?.velocity);
         let heading = Vec3::new(v0.x, 0.0, v0.z).normalize_or(Vec3::Z);
         if let Some(mut s) = RiderState::spawn(world, p0 + Vec3::Y, heading) {
             (s.velocity, s.traj_velocity, s.filtered_velocity) = (v0, v0, v0);
@@ -697,6 +771,74 @@ fn read_ahead(
     std::sync::Arc::new(assets)
 }
 
+fn leader_ghost_place(setup: &super::RideSetup, session: &mut ssx_physics::session::Session) {
+    use ssx_physics::session::bots::{BotData, BotRace};
+    if session.bots.is_none() {
+        match BotData::load(&setup.big_root) {
+            Ok(data) => {
+                let course = session.event.setup.course;
+                let (race, problems) =
+                    BotRace::load_requests(&setup.big_root, racer_level(setup), Vec::new(), Vec::new(), &data, course);
+                for p in problems {
+                    warn!("leader ghost: {p}");
+                }
+                session.bots = Some(race);
+            }
+            Err(e) => {
+                warn!("leader ghost: no racers' data, so no place for the leader's racer: {e:#}");
+                return;
+            }
+        }
+    }
+    if let Some(race) = session.bots.as_mut() {
+        race.reserve_leader_ghost();
+        info!("leader ghost: the race keeps a place for the Global Event's leader's racer");
+    }
+}
+
+fn spawner_place(setup: &super::RideSetup, session: &mut ssx_physics::session::Session) {
+    use ssx_physics::session::bots::BotRace;
+    let objects = match ssx_assets::ghosts::character_game_objects(&setup.big_root) {
+        Ok(o) => o,
+        Err(e) => {
+            warn!("spawner: the characters' game objects not read ({e:#}): a racer of type 1 or 2 finds style 0");
+            std::collections::BTreeMap::new()
+        }
+    };
+    let course = session.event.setup.course;
+    let race = session.bots.get_or_insert_with(|| BotRace { course, ..BotRace::default() });
+    race.attach_spawner(objects);
+    info!("spawner: the Global Event ride's racers' pool (4 entries) for its racers and streamed players");
+}
+
+fn start_drop_runs(game_mode: Option<i64>) -> bool {
+    game_mode.is_none_or(ssx_physics::session::bots::start_drop_runs)
+}
+
+fn builds_event_racers(game_mode: Option<i64>, live: bool, event_type: Option<EventType>) -> bool {
+    !live && event_type.is_some() && start_drop_runs(game_mode)
+}
+
+fn hands_explore_request(game_mode: Option<i64>, free_ride: bool, event_type: Option<EventType>) -> bool {
+    use ssx_physics::session::bots::{StartDropRacers, start_drop_racers};
+    start_drop_runs(game_mode)
+        && event_type.is_some_and(|t| start_drop_racers(t, free_ride) == StartDropRacers::ExploreGhosts)
+}
+
+fn start_tombstones(
+    def: Option<&EventDef>,
+    start_drop: bool,
+    own: Option<&ssx_physics::session::tombstones::OwnRecord>,
+    online: Option<ssx_physics::session::tombstones::OnlineStart>,
+) -> Option<ssx_physics::session::tombstones::Tombstones> {
+    use ssx_physics::session::tombstones::Tombstones;
+    let records = def.filter(|_| start_drop);
+    match online {
+        Some(o) => Some(Tombstones::online(records, own, o.held, o.entities)),
+        None => records.and_then(|d| Tombstones::for_event_with(d, own)),
+    }
+}
+
 fn explore_game_mode(game_mode: Option<i64>, def: Option<&ssx_physics::event::EventDef>) -> bool {
     match game_mode {
         Some(m) => m == 0,
@@ -708,6 +850,7 @@ fn explore_game_mode(game_mode: Option<i64>, def: Option<&ssx_physics::event::Ev
 
 fn live_rivals(
     big_root: &std::path::Path,
+    level: ssx_physics::session::bots::RacerLevel,
     def: Option<&ssx_physics::event::EventDef>,
     rules: super::live::LiveRules,
     course: Option<Course>,
@@ -725,7 +868,8 @@ fn live_rivals(
     }
     match BotData::load(big_root) {
         Ok(data) => {
-            let (race, problems) = BotRace::load_requests(big_root, explore_requests(d), Vec::new(), &data, course);
+            let (race, problems) =
+                BotRace::load_requests(big_root, level, explore_requests(d), Vec::new(), &data, course);
             for p in problems {
                 warn!("live: explore ghosts: {p}");
             }
@@ -736,6 +880,14 @@ fn live_rivals(
             warn!("live: the explore ghosts unavailable: {e:#}");
             empty()
         }
+    }
+}
+
+fn racer_level(setup: &super::RideSetup) -> ssx_physics::session::bots::RacerLevel<'_> {
+    ssx_physics::session::bots::RacerLevel {
+        track: setup.vault_track.as_deref(),
+        starts: setup.start_index.and_then(|i| setup.world.starts.get(i)),
+        world: &setup.world,
     }
 }
 
@@ -801,5 +953,91 @@ fn stream_start(world: &PhysicsWorld, drop_key: Option<u32>, spawn: Vec3) -> Vec
         // PORT(choice): a ride without a drop (a map's track, a test ride) streams from its spawn; the game always
         // rides a drop.
         None => spawn,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ssx_physics::event::{EventDef, EventType, Rival};
+    use ssx_physics::session::tombstones::{OnlineStart, OwnRecord, TOMBSTONE_ENTITIES};
+
+    use super::{builds_event_racers, hands_explore_request, start_drop_runs, start_tombstones};
+
+    fn event_types() -> impl Iterator<Item = EventType> {
+        (0..=8).map(|v| EventType::from_raw(v).expect("a UI_EventType"))
+    }
+
+    #[test]
+    fn a_global_event_ride_builds_none_of_the_drop_s_racers() {
+        use EventType::*;
+        for t in [TrickBots, RaceBots, RaceGhosts, TrickGhosts] {
+            for free_ride in [false, true] {
+                assert!(!builds_event_racers(Some(3), false, Some(t)), "{t:?} in a Global Event");
+                assert!(!hands_explore_request(Some(3), free_ride, Some(t)), "{t:?} in a Global Event");
+            }
+        }
+        for t in event_types() {
+            let explore = matches!(t, RaceGhosts | TrickGhosts);
+            for mode in [Some(0), Some(1), Some(2), None] {
+                assert!(builds_event_racers(mode, false, Some(t)), "{t:?} in game mode {mode:?}");
+                assert!(!builds_event_racers(mode, true, Some(t)), "{t:?} live in game mode {mode:?}");
+                assert_eq!(hands_explore_request(mode, false, Some(t)), explore, "{t:?} in game mode {mode:?}");
+                assert!(!hands_explore_request(mode, true, Some(t)), "{t:?} in a free ride");
+            }
+            assert!(!builds_event_racers(Some(3), false, Some(t)), "{t:?} in a Global Event");
+        }
+        assert!(!builds_event_racers(Some(0), false, None), "no event type");
+        assert!(start_drop_runs(None) && !start_drop_runs(Some(3)));
+    }
+
+    fn survive() -> EventDef {
+        let row = |score, at: [f32; 3]| Rival {
+            starting_idx: 0,
+            ghost_id: 1,
+            character: 0,
+            catchup: 0,
+            score,
+            tuned_score: u32::MAX,
+            lap: 0,
+            end_bits: at.map(f32::to_bits),
+        };
+        EventDef {
+            name: "exp_test_survive".into(),
+            key: 0,
+            drop_key: 0,
+            event_type: Some(EventType::SurviveToDeath),
+            scripts: Vec::new(),
+            rivals: vec![row(900_000, [1.0, 2.0, 3.0]), row(800_000, [4.0, 5.0, 6.0])],
+            required_equipment: Vec::new(),
+            avalanche_scripts: Vec::new(),
+            forced_rider: 0,
+            forced_items: [0; 5],
+            loadout: None,
+            objectives: None,
+            message: Default::default(),
+            places: None,
+            goal: None,
+            quick_select: false,
+            generated: None,
+        }
+    }
+
+    #[test]
+    fn a_global_event_ride_adds_none_of_the_drop_s_records() {
+        let def = survive();
+        let own = OwnRecord { score: 700_000, lap: 0, position: [7.0, 8.0, 9.0], name: "player".into() };
+        let online = || Some(OnlineStart { held: Vec::new(), entities: TOMBSTONE_ENTITIES });
+        let start_drop = start_drop_runs(Some(3));
+        assert!(start_tombstones(Some(&def), start_drop, Some(&own), None).is_none(), "offline");
+        let connected = start_tombstones(Some(&def), start_drop, Some(&own), online()).expect("the online pool");
+        assert!(connected.pool.is_empty(), "no record: {:?}", connected.pool);
+        assert_eq!(connected.entities.len(), TOMBSTONE_ENTITIES);
+        for mode in [Some(0), Some(1), Some(2), None] {
+            let start_drop = start_drop_runs(mode);
+            let offline = start_tombstones(Some(&def), start_drop, Some(&own), None).expect("the records");
+            assert_eq!(offline.pool.len(), 3, "two rows and the own record in game mode {mode:?}");
+            let connected = start_tombstones(Some(&def), start_drop, Some(&own), online()).expect("the online pool");
+            assert_eq!(connected.pool.len(), 3, "game mode {mode:?}, connected");
+        }
     }
 }

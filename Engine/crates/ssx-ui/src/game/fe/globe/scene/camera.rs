@@ -2,7 +2,7 @@ use super::*;
 
 impl GlobeScene {
     pub(super) fn node_targets(&self) -> Option<(f32, f32)> {
-        let r = self.data.range(self.focus)?;
+        let r = self.nodes.ranges.get(&self.focus)?;
         let (lat, lon) = (r.lon_lat[1].to_radians(), r.lon_lat[0].to_radians());
         let mut yaw = self.yaw.target;
         if lat > -std::f32::consts::FRAC_PI_2 && lat < std::f32::consts::FRAC_PI_2 {
@@ -64,7 +64,7 @@ impl GlobeScene {
     }
 
     pub(crate) fn camera_menu(&mut self, dt: f32) {
-        if self.data.range(self.focus).is_some() {
+        if self.nodes.ranges.contains_key(&self.focus) {
             self.follow_focus = true;
             self.wrap_yaw();
             let held = (self.pitch.target, self.yaw.target);
@@ -121,7 +121,7 @@ impl GlobeScene {
         let r = self.data.globe.radius;
         let disc = ScreenDisc::of(&vp, r, stage);
         let reach = disc.reach;
-        let focus_dir = self.data.range(self.focus).map_or_else(
+        let focus_dir = self.nodes.ranges.get(&self.focus).map_or_else(
             || node_direction(self.pitch.x, -self.yaw.x),
             |f| node_direction(f.lon_lat[1].to_radians(), f.lon_lat[0].to_radians()),
         );
@@ -130,7 +130,7 @@ impl GlobeScene {
         let sl = (sx * sx + sy * sy).sqrt().max(1e-6);
         let dir = [sx / sl, -sy / sl];
         let (mut best, mut best_cos, mut nearest, mut nearest_d) = (None, 0.7f32, None, reach);
-        for range in &self.data.ranges {
+        for range in self.nodes.ranges.values() {
             if !flow.range_valid(range.key) {
                 continue;
             }

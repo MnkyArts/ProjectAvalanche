@@ -205,7 +205,7 @@ impl Known {
         if let Some(c) = new.invoke_cycle() {
             return Err(format!("a cycle of internal events (`invoke`): {}", c.join(" → ")));
         }
-        Ok(())
+        super::signin::chart(new)
     }
 
     pub fn whole_chart(&self, new: &Chart, before: &Chart) -> Result<(), String> {
@@ -227,7 +227,7 @@ impl Known {
         if let Some(c) = new.invoke_cycle() {
             return Err(format!("a cycle of internal events (`invoke`): {}", c.join(" → ")));
         }
-        Ok(())
+        super::signin::chart(new)
     }
 }
 

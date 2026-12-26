@@ -139,22 +139,22 @@ pub fn port(root: &Json) -> Result<Patch, String> {
         return Err(format!("{what}: `format` must be 1"));
     }
     let mut p = Patch::default();
-    for s in list(m, "states", what, caps::PATCH_CHANGES)? {
+    for s in list(m, "states", what, caps::PORT_OVERLAY_ADDITIONS)? {
         let sm = members(s, "an added state", &["parent", "state"])?;
         let parent = name(sm, "parent", "an added state")?;
         let state = sm.get("state").filter(|v| v.is_object()).ok_or("an added state: `state` must be an object")?;
         name(state.as_object().ok_or("an added state: `state` must be an object")?, "name", "an added state")?;
         p.states.push((parent.to_string(), state.clone()));
     }
-    for t in list(m, "transitions", what, caps::PATCH_CHANGES)? {
+    for t in list(m, "transitions", what, caps::PORT_OVERLAY_ADDITIONS)? {
         let tm = members(t, "an added transition", &["state", "transition"])?;
         let state = name(tm, "state", "an added transition")?;
         let raw = tm.get("transition").ok_or("an added transition: `transition` is missing")?;
         transition(raw, &format!("the transition added to {state}"))?;
         p.transitions.push((state.to_string(), raw.clone()));
     }
-    if p.states.len() + p.transitions.len() > caps::PATCH_CHANGES {
-        return Err(format!("{what}: more than {} additions", caps::PATCH_CHANGES));
+    if p.states.len() + p.transitions.len() > caps::PORT_OVERLAY_ADDITIONS {
+        return Err(format!("{what}: more than {} additions", caps::PORT_OVERLAY_ADDITIONS));
     }
     Ok(p)
 }

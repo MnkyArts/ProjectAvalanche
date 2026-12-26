@@ -155,6 +155,82 @@ fn the_parsers_asserts_hold_for_a_chart() {
     let par = json!({"name": "p", "type": "parallel", "states": [
         {"name": "R1", "transitions": [{"event": "x", "targets": ["R2"]}]}, {"name": "R2"}]});
     assert!(Chart::read(&par).unwrap_err().contains("region"));
+    for (initial, error) in
+        [(json!({}), "no targets"), (json!({"targets": []}), "empty"), (json!({"targets": ["A", "Z"]}), "not a child")]
+    {
+        let mut c = chart();
+        c["initial"] = initial;
+        assert!(Chart::read(&c).unwrap_err().contains(error), "{}", c["initial"]);
+    }
+    let mut empty_par = par.clone();
+    empty_par["states"][0]["transitions"] = json!([]);
+    assert!(Chart::read(&empty_par).is_ok());
+    empty_par["initial"] = json!({"targets": []});
+    assert!(Chart::read(&empty_par).unwrap_err().contains("parallel"));
+    let mut leaf = chart();
+    leaf["states"][1]["initial"] = json!({"targets": ["A"]});
+    assert!(Chart::read(&leaf).unwrap_err().contains("not a child"));
+}
+
+#[test]
+fn the_invoke_graph_enters_and_exits_as_harel_does() {
+    let names = ["e_m", "x_m", "e_f", "x_f", "e_s", "e_p", "e_r1", "e_x", "e_r2", "x_r2", "x_n"];
+    let ev: Vec<_> = names.iter().map(|n| json!({"event": n, "targets": []})).collect();
+    let inv = |n: &str| json!([["invoke", [n]]]);
+    let c = Chart::read(&json!({"name": "root", "initial": {"targets": ["M"]}, "transitions": ev, "states": [
+        {"name": "M", "onEnter": inv("e_m"), "onExit": inv("x_m"), "transitions": [{"event": "to_m", "targets": ["M"]}],
+            "states": [
+            {"name": "F", "onEnter": inv("e_f"), "onExit": inv("x_f"), "transitions": [{"event": "to_s", "targets": ["S"]}]},
+            {"name": "S", "onEnter": inv("e_s")},
+            {"name": "P", "type": "parallel", "onEnter": inv("e_p"), "states": [
+                {"name": "R1", "initial": {"targets": ["X"]}, "onEnter": inv("e_r1"),
+                    "states": [{"name": "X0"}, {"name": "X", "onEnter": inv("e_x")}]},
+                {"name": "R2", "onEnter": inv("e_r2"), "onExit": inv("x_r2"),
+                    "transitions": [{"event": "in_r2", "targets": ["R2"]}]}]}]},
+        {"name": "N", "onExit": inv("x_n"), "transitions": [{"event": "to_x", "targets": ["X"]}]}
+    ]}))
+    .unwrap();
+    let g = c.invokes();
+    let edges = |e: &str| g[e].iter().copied().collect::<Vec<_>>();
+    assert_eq!(edges("to_x"), ["e_m", "e_p", "e_r1", "e_r2", "e_x", "x_n"]);
+    assert_eq!(edges("to_m"), ["e_f", "e_m", "x_f", "x_m", "x_r2"]);
+    assert_eq!(edges("to_s"), ["e_s", "x_f"]);
+    assert_eq!(edges("in_r2"), ["e_r2", "x_r2"]);
+    assert!(edges("e_m").is_empty());
+    assert_eq!(c.invoke_cycle(), None);
+}
+
+#[test]
+fn a_hand_built_chart_with_looping_initials_ends() {
+    let mut c = Chart::read(&json!({"name": "root", "initial": {"targets": ["A"]},
+        "onEnter": [["invoke", ["back"]]], "states": [
+        {"name": "A", "initial": {"targets": ["A1"]}, "states": [
+            {"name": "A1", "transitions": [{"event": "back", "targets": ["A"]}]}, {"name": "A2"}]},
+        {"name": "B", "transitions": [{"event": "to_b", "targets": ["B"]}]}
+    ]}))
+    .unwrap();
+    assert_eq!(c.invoke_cycle(), None);
+    let id = |c: &Chart, n: &str| c.by_name[n];
+    let (root, a, a1, a2, b) = (id(&c, "root"), id(&c, "A"), id(&c, "A1"), id(&c, "A2"), id(&c, "B"));
+    c.states[a].initial = vec!["root".into()];
+    assert_eq!(c.invoke_cycle(), Some(vec!["back".to_string(), "back".to_string()]));
+    c.states[a].initial = vec!["A".into()];
+    c.states[a1].initial = vec!["A2".into()];
+    c.states[a2].initial = vec!["A1".into()];
+    c.states[a1].children = vec![a2];
+    c.states[a2].children = vec![a1];
+    assert_eq!(c.invoke_cycle(), None);
+    c.states[root].parent = Some(a);
+    c.states[b].parent = Some(999);
+    c.states[b].children = vec![999, b];
+    c.by_name.insert("ghost".into(), 999);
+    c.states[b].transitions[0].targets = vec!["ghost".into(), "A1".into()];
+    assert_eq!(c.ancestors(a1).len(), c.states.len());
+    assert_eq!(c.ancestors(999), [999]);
+    assert_eq!(c.invokes().keys().copied().collect::<Vec<_>>(), ["back", "to_b"]);
+    if let Some(cycle) = c.invoke_cycle() {
+        assert!(cycle.len() >= 2 && cycle.first() == cycle.last(), "{cycle:?}");
+    }
 }
 
 fn fragment(j: serde_json::Value) -> Result<serde_json::Value, String> {
@@ -213,6 +289,30 @@ fn a_fragment_replaces_a_transition_once_and_closes_no_cycle() {
         "transitions": [{"state": "A", "transition": {"event": "shop:x", "targets": [], "actions": [["invoke", ["shop:y"]]]}},
                         {"state": "A", "transition": {"event": "shop:y", "targets": [], "actions": [["invoke", ["shop:x"]]]}}]});
     assert!(fragment(cycle).unwrap_err().contains("cycle"));
+    let menu = |first: serde_json::Value, second: serde_json::Value| {
+        json!({"format": 1,
+            "states": [{"parent": "root", "state": {"name": "shop:Menu", "transitions": [
+                {"event": "shop:back", "targets": ["A"]}, {"event": "shop:again", "targets": ["shop:Menu"]}],
+                "states": [{"name": "shop:First", "onEnter": first}, {"name": "shop:Second", "onEnter": second}]}}],
+            "transitions": [{"state": "A", "transition": {"event": "shop:open", "targets": ["shop:Menu"]}}]})
+    };
+    let again = json!([["invoke", ["shop:again"]]]);
+    assert!(fragment(menu(again.clone(), json!([]))).unwrap_err().contains("shop:again → shop:again"));
+    assert!(fragment(menu(json!([]), again.clone())).is_ok());
+    let up = json!({"format": 1,
+        "states": [{"parent": "root", "state": {"name": "shop:Menu", "initial": {"targets": ["shop:First"]},
+            "onExit": again, "transitions": [{"event": "shop:back", "targets": ["A"]}],
+            "states": [{"name": "shop:First", "transitions": [{"event": "shop:again", "targets": ["shop:Menu"]}]}]}}],
+        "transitions": [{"state": "A", "transition": {"event": "shop:open", "targets": ["shop:Menu"]}}]});
+    assert!(fragment(up).unwrap_err().contains("shop:again → shop:again"));
+    let regions = json!({"format": 1,
+        "states": [{"parent": "root", "state": {"name": "shop:Menu", "initial": {"targets": ["shop:P"]},
+            "transitions": [{"event": "shop:back", "targets": ["A"]}, {"event": "shop:z", "targets": ["shop:X"]}],
+            "states": [{"name": "shop:P", "type": "parallel", "states": [
+                {"name": "shop:R1", "states": [{"name": "shop:X"}]},
+                {"name": "shop:R2", "onEnter": [["invoke", ["shop:z"]]]}]}]}}],
+        "transitions": [{"state": "A", "transition": {"event": "shop:open", "targets": ["shop:Menu"]}}]});
+    assert!(fragment(regions).unwrap_err().contains("shop:z → shop:z"));
     let mut deep = json!({"name": "shop:S0", "transitions": [{"event": "shop:b", "targets": ["A"]}]});
     for i in 1..30 {
         deep = json!({"name": format!("shop:S{i}"), "initial": {"targets": [format!("shop:S{}", i - 1)]},
@@ -256,6 +356,37 @@ fn overrides_name_only_what_exists() {
     let pop = files::popup(&json!({"title": "T", "buttons": [{"label": "L", "event": "go_b"}]})).unwrap();
     assert!(check::popup(&pop, &["shop"], Some(&["go_b".to_string()])).is_ok());
     assert!(check::popup(&pop, &["shop"], None).is_err());
+}
+
+#[test]
+fn a_packages_fragment_stays_at_64_changes_and_the_ports_overlay_at_its_own_cap() {
+    assert_eq!((caps::PATCH_CHANGES, caps::PORT_OVERLAY_ADDITIONS), (64, 128));
+    let own = |i: usize| json!({"state": "A", "transition": {"event": format!("shop:e{i}"), "targets": []}});
+    let package = |n: usize| json!({"format": 1, "transitions": (0..n).map(own).collect::<Vec<_>>()});
+    assert_eq!(patch::parse(&package(caps::PATCH_CHANGES), &["shop"]).unwrap().transitions.len(), 64);
+    assert!(patch::parse(&package(caps::PATCH_CHANGES + 1), &["shop"]).unwrap_err().contains("(at most 64)"));
+    let state = |i: usize| {
+        json!({"parent": "root", "state": {"name": format!("shop:S{i}"),
+        "transitions": [{"event": "shop:back", "targets": ["A"]}]}})
+    };
+    let split = json!({"format": 1, "states": (0..32).map(state).collect::<Vec<_>>(),
+        "transitions": (0..33).map(own).collect::<Vec<_>>()});
+    assert!(patch::parse(&split, &["shop"]).unwrap_err().contains("65 changes (at most 64)"));
+
+    let port_transition = |i: usize| json!({"state": "A", "transition": {"event": format!("e{i}"), "targets": []}});
+    let port_state = |i: usize| json!({"parent": "root", "state": {"name": format!("S{i}")}});
+    let overlay = |states: usize, transitions: usize| {
+        json!({"format": 1, "states": (0..states).map(port_state).collect::<Vec<_>>(),
+            "transitions": (0..transitions).map(port_transition).collect::<Vec<_>>()})
+    };
+    let p = patch::port(&overlay(14, caps::PATCH_CHANGES)).unwrap();
+    assert_eq!((p.states.len(), p.transitions.len()), (14, 64));
+    assert_eq!(patch::port(&overlay(0, caps::PORT_OVERLAY_ADDITIONS)).unwrap().transitions.len(), 128);
+    assert_eq!(patch::port(&overlay(64, 64)).unwrap().states.len(), 64);
+    let long = patch::port(&overlay(0, caps::PORT_OVERLAY_ADDITIONS + 1)).unwrap_err();
+    assert!(long.contains("129 entries in `transitions` (at most 128)"), "{long}");
+    let together = patch::port(&overlay(64, 65)).unwrap_err();
+    assert!(together.contains("more than 128 additions"), "{together}");
 }
 
 mod plan {

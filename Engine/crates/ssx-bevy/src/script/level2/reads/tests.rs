@@ -2,7 +2,9 @@ use std::any::TypeId;
 
 use bevy::ecs::system::IntoSystem;
 use bevy::prelude::*;
-use ssx_script::host::game::reads::{HIDDEN_FIELDS, HUD_OBJECTS, MAX_ENTRIES, MAX_TEXT, NEVER_NAMES, RunningTrick};
+use ssx_script::host::game::reads::{
+    HIDDEN_FIELDS, HUD_OBJECTS, MAX_ENTRIES, MAX_TEXT, NEVER_NAMES, NEVER_OBJECTS, RunningTrick,
+};
 use ssx_script::value::NetValue;
 use ssx_ui::game::plain::Plain;
 use ssx_ui::game::value_names::UI_VALUE_NAMES;
@@ -53,9 +55,23 @@ fn the_reads_are_observed_after_the_frame_copy_a_frame_behind() {
 
 #[test]
 fn the_objects_read_are_the_huds_and_the_results() {
-    let ui: Vec<&str> =
+    let published: Vec<&str> =
         ssx_ui::game::hud::HUD_DATA.iter().chain(ssx_ui::game::hud::results::RESULTS_DATA).map(|o| o.name).collect();
-    assert_eq!(ui, HUD_OBJECTS);
+    for n in NEVER_OBJECTS {
+        assert!(published.contains(n), "{n}");
+    }
+    let read: Vec<&str> = published.into_iter().filter(|n| !NEVER_OBJECTS.contains(n)).collect();
+    assert_eq!(read, HUD_OBJECTS);
+}
+
+#[test]
+fn the_view_leaves_the_never_read_objects_out() {
+    let board = Plain::Record(vec![("leaderboardGamertagList", Plain::Str("Someone".into()))]);
+    let results = Plain::Record(vec![("isEnabled", Plain::Bool(true))]);
+    let objects =
+        [("dp_race_results_liveevent_data", &board), ("not_a_hud_object", &board), ("dp_race_results_data", &results)];
+    let v = view_of(&UiValues::new(), &[], objects.into_iter());
+    assert_eq!(v.objects.keys().copied().collect::<Vec<_>>(), ["dp_race_results_data"]);
 }
 
 #[test]

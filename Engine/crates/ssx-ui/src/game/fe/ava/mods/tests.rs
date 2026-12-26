@@ -199,3 +199,23 @@ fn a_slot_is_measured_in_stage_pixels() {
     assert_eq!(super::overlay::pixels(RectF::EMPTY), None);
     assert_eq!(super::overlay::pixels(RectF::new(0.0, 0.0, f32::INFINITY, 10.0)), None);
 }
+
+#[test]
+fn a_key_on_the_ride_waits_for_the_pause_menu_only_when_it_comes() {
+    use crate::game::fe::screens::id;
+    for hud in [false, true] {
+        let mut ui = crate::game::GameUi::for_tests(crate::game::nav::Nav::default());
+        let mut fe = crate::game::fe::FrontEnd::without_data(ssx_assets::career::CareerDb::default());
+        let menu = sample::settings();
+        let package = menu.package.clone();
+        fe.ava.mods.menus = vec![menu];
+        fe.screen = id::HUD;
+        ui.fe = Some(fe);
+        if hud {
+            ui.store.load_for_tests("hud", &["hud"]);
+        }
+        assert_eq!(ui.mod_hotkey(&package), hud);
+        let fe = ui.fe.as_ref().expect("the front end");
+        assert_eq!((fe.screen == id::PAUSE, fe.ava.mods.pending.is_some()), (hud, hud), "hud {hud}");
+    }
+}

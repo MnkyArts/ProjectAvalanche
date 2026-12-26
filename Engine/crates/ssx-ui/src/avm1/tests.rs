@@ -827,6 +827,33 @@ fn a_hosted_bind_is_answered_inside_the_call() {
 }
 
 #[test]
+fn dispatcher_action_is_registered_beside_data_action() {
+    let typeof_of = |var: &str, method: &str| {
+        let c = Asm::new().push(&[P::S(var), P::S("Dispatcher")]).op(0x1C).push(&[P::S(method)]).op(0x4E);
+        c.op(0x44).op(0x1D)
+    };
+    let mut c = append(typeof_of("t1", "Action"), typeof_of("t2", "DataAction"));
+    c = append(c, call("q", "Dispatcher", "Action", &[P::S("A_X"), P::I(7)]));
+    c = append(c, call("r", "Dispatcher", "DataAction", &[P::S("dp_x"), P::S("A_Y"), P::I(1)]));
+    let mut w = World::new();
+    w.run(c);
+    assert_eq!((w.text("t1"), w.text("t2")), ("function".to_string(), "function".to_string()));
+    let queued = w.vm.natives.take_queue();
+    let mut cx = w.cx();
+    let mut text = |v: &Value| cx.to_string(v).map(|s| s.to_string()).unwrap_or_default();
+    let got: Vec<(&str, &str, Vec<String>)> =
+        queued.iter().map(|q| (q.0, q.1, q.2.iter().map(&mut text).collect())).collect();
+    assert_eq!(
+        got,
+        [
+            ("Dispatcher", "Action", vec!["A_X".to_string(), "7".to_string()]),
+            ("Dispatcher", "DataAction", vec!["dp_x".to_string(), "A_Y".to_string(), "1".to_string()]),
+        ]
+    );
+    assert_eq!(w.errors(), 0);
+}
+
+#[test]
 fn a_script_the_host_calls_runs_on_the_callers_budget() {
     let mut w = World::new();
     w.run(Asm::new().func("f", &[], Asm::new().push(&[P::S("ran"), P::I(1)]).op(0x1D)));

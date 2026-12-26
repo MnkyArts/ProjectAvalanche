@@ -63,6 +63,16 @@ fn text_mode1(loc: &mut Localization, key: &str) -> String {
     loc.text_capitals(key)
 }
 
+pub fn geotag_earned(loc: &mut Localization) -> UnlockItem {
+    UnlockItem {
+        item_name: text_mode1(loc, "TXT_EQUIP_CAT5_NAME"),
+        category: 1,
+        priority: 0,
+        message: loc.text("TXT_GEOTAG_EARNED"),
+        image: format!("{SLIDES}unlock_geotag.dds"),
+    }
+}
+
 pub fn items_of(notice: &Notice, db: &CareerDb, loc: &mut Localization) -> Vec<UnlockItem> {
     let slide = |f: &str| format!("{SLIDES}{f}");
     match notice {

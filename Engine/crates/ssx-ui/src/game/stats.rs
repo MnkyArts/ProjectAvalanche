@@ -20,8 +20,8 @@ fn value(word: u32, kind: u32) -> StatValue {
     if kind == 1 { StatValue::Float(f32::from_bits(word)) } else { StatValue::Int(word) }
 }
 
-pub fn register(profile: &mut Profile) {
-    for (&key, r) in &StatsStore::default().maps[PERSISTENT] {
+pub fn register(profile: &mut Profile, executable: ssx_physics::executable::Executable) {
+    for (&key, r) in &StatsStore::registered(executable).maps[PERSISTENT] {
         let (v, kind) = word(r.value);
         let (initial, _) = word(r.initial);
         profile.stats.records.entry(key).or_insert(StatRecord {
@@ -43,8 +43,8 @@ pub fn into_session(store: &mut StatsStore, profile: &Profile, names: &BTreeMap<
             store.names.entry(r.key).or_insert_with(|| n.clone());
         }
     }
-    for (&k, _) in profile.stats.awards.iter().filter(|(k, _)| profile.stats.awarded(**k)) {
-        store.awarded[2].insert(k);
+    for (&k, &w) in &profile.stats.awards {
+        store.awards[2].insert(k, (w >> 24) as u8);
     }
 }
 
@@ -88,6 +88,9 @@ pub struct StatsLink {
     medals: BTreeMap<u32, [u32; 3]>,
     movies: BTreeSet<String>,
     tricks: BTreeMap<Arc<str>, [u32; 3]>,
+    badge_awards: u32,
+    badges_taken: u64,
+    achievements_taken: u64,
 }
 
 impl StatsLink {
@@ -100,7 +103,16 @@ impl StatsLink {
             medals: profile.medals.clone(),
             movies: profile.movies.clone(),
             tricks: store.added_tricks.clone(),
+            badge_awards: store.badge_awards,
+            badges_taken: store.badge_log.end(),
+            achievements_taken: store.achievement_log.end(),
         }
+    }
+
+    pub fn take_badge_awards(&mut self, store: &StatsStore) -> u32 {
+        let new = store.badge_awards.wrapping_sub(self.badge_awards);
+        self.badge_awards = store.badge_awards;
+        new
     }
 
     pub fn exchange<'a>(
@@ -169,13 +181,14 @@ impl StatsLink {
         }
         take_added_tricks(profile, store, &mut self.tricks);
         let mut new = Vec::new();
-        for k in &store.awarded[2] {
-            if let Some(b) = rules.badge_texts.get(k)
-                && profile.award_badge(*k)
+        for k in store.badge_log.since(self.badges_taken) {
+            if let Some(b) = rules.badge_texts.get(&k)
+                && profile.award_badge(k)
             {
                 new.push(b);
             }
         }
+        self.badges_taken = store.badge_log.end();
         new
     }
 }
@@ -205,7 +218,16 @@ pub fn level_take(ui: &mut GameUi, store: &StatsStore) -> Vec<BadgeText> {
 }
 
 fn announce(ui: &mut GameUi, new: Vec<BadgeText>, store: &StatsStore) -> Vec<BadgeText> {
+    let controller = ui.values.int(crate::game::fe::pads::USER_CONTROLLER_ID);
+    let signin = crate::game::signin::status::xam_state(ui.ridernet.get().link());
     if let Some(fe) = ui.fe.as_mut() {
+        if let Some(link) = fe.ride_stats.as_mut() {
+            fe.badge_awards = fe.badge_awards.wrapping_add_unsigned(link.take_badge_awards(store));
+            let log = &store.achievement_log;
+            let from = link.achievements_taken;
+            link.achievements_taken =
+                crate::game::achievements::take_calls(&mut fe.achievements, log, from, controller, signin);
+        }
         for b in &new {
             crate::game::fe::notify::post_badge(fe, &mut ui.loc, b);
         }
@@ -237,6 +259,7 @@ fn take_added_tricks(profile: &mut Profile, store: &StatsStore, taken: &mut BTre
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ssx_physics::executable::Executable;
 
     #[test]
     fn the_registration_keeps_a_loaded_profiles_values() {
@@ -249,13 +272,69 @@ mod tests {
         p.stats
             .records
             .insert(rider, StatRecord { key: rider, value: 3, key_again: rider, scope: 2, kind: 0, initial: 0 });
-        register(&mut p);
+        register(&mut p, Executable::DISC);
         assert_eq!(p.stats.records[&air], saved, "the saved value wins");
         assert_eq!(p.stats.records[&rider].value, 3);
         assert_eq!(p.stats.records[&grind].value, 0, "a stat the save did not hold joins at 0");
         let n = p.stats.records.len();
-        register(&mut p);
+        register(&mut p, Executable::DISC);
         assert_eq!(p.stats.records.len(), n);
+    }
+
+    #[test]
+    fn a_new_profile_saves_the_163_registered_records() {
+        let mut p = Profile::new();
+        register(&mut p, Executable::DISC);
+        let records = p.persistent_records();
+        assert_eq!(records.len(), 163);
+        assert_eq!(records.iter().filter(|r| r.kind == 1).count(), 19);
+        assert!(records.iter().all(|r| r.value == 0 && r.initial == 0 && r.scope == 2 && r.key_again == r.key));
+        assert!(records.windows(2).all(|w| w[0].key < w[1].key), "ascending keys");
+        let chunk = ssx_formats::save::chunks::StatsChunk { awards: Vec::new(), persistent: records };
+        assert_eq!(chunk.write().len(), 3_920);
+        for name in ["NumEarningsFromGlobalEvents", "TrickNumSuperUberPerformed_None", "GeoCacheNumCollectedFromFriend"]
+        {
+            assert!(p.stats.records.contains_key(&key(name)), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_3_02_profile_saves_the_game_update_time_stamp() {
+        let stamp = key("GameUpdateTimeStamp");
+        assert_eq!(stamp, 0xABEB_316C);
+        for (exe, n) in
+            [(Executable::DISC, 163), (Executable::TITLE_UPDATE_1_02, 163), (Executable::TITLE_UPDATE_3_02, 164)]
+        {
+            let mut p = Profile::new();
+            register(&mut p, exe);
+            let records = p.persistent_records();
+            assert_eq!(records.len(), n, "{exe:?}");
+            assert_eq!(p.stats.records.contains_key(&stamp), n == 164, "{exe:?}");
+            let chunk = ssx_formats::save::chunks::StatsChunk { awards: Vec::new(), persistent: records };
+            assert_eq!(chunk.write().len(), 8 + n * 24, "{exe:?}");
+        }
+        let mut p = Profile::new();
+        register(&mut p, Executable::TITLE_UPDATE_3_02);
+        let r = p.stats.records[&stamp];
+        assert_eq!((r.value, r.initial, r.scope, r.kind, r.key_again), (0, 0, 2, 0, stamp));
+    }
+
+    #[test]
+    fn saves_cross_between_the_disc_and_3_02_by_key() {
+        let stamp = key("GameUpdateTimeStamp");
+        let funds = key("CurrentFunds");
+        let mut disc = Profile::new();
+        register(&mut disc, Executable::DISC);
+        disc.stats.records.get_mut(&funds).unwrap().value = 900;
+        let mut under_302 = disc.clone();
+        register(&mut under_302, Executable::TITLE_UPDATE_3_02);
+        assert_eq!(under_302.stats.records[&funds].value, 900);
+        assert_eq!(under_302.stats.records[&stamp].value, 0);
+        under_302.stats.records.get_mut(&stamp).unwrap().value = 7;
+        let mut back = under_302.clone();
+        register(&mut back, Executable::DISC);
+        assert_eq!(back.stats.records[&stamp].value, 7, "the disc keeps 3.02's record");
+        assert_eq!(back.persistent_records().len(), 164);
     }
 
     fn key(name: &str) -> u32 {
@@ -265,7 +344,7 @@ mod tests {
     #[test]
     fn a_ride_stat_and_badge_reach_the_profile_and_come_back() {
         let mut p = Profile::new();
-        register(&mut p);
+        register(&mut p, Executable::DISC);
         let n = p.stats.records.len();
         assert!(n > 40, "the registered persistent stats ({n})");
         let mut rules = Rules::default();
@@ -273,15 +352,18 @@ mod tests {
         rules.badge_texts.insert(badge, BadgeText { name: "Badge_1".into(), ..Default::default() });
         let none = Arc::new(BTreeMap::new());
         let mut store = StatsStore::default();
+        store.badge_definitions = Arc::new([badge].into());
         let mut link = StatsLink::begin(&mut store, &mut p, none.clone());
         store.add_int_key(key("NumWipeouts"), PERSISTENT, 3, false);
-        store.award("Badge_1", 2);
-        store.award("Undefined", 2);
+        store.award_badge("Badge_1");
+        store.award_badge("Undefined");
         let new = link.take(&store, &mut p, &rules);
         assert_eq!(new.len(), 1);
         assert_eq!(p.recent_badges, vec![badge]);
         assert_eq!(p.stats.awards.get(&badge), Some(&(1 << 24)));
         assert_eq!(p.stats.records[&key("NumWipeouts")].value, 3);
+        assert_eq!(link.take_badge_awards(&store), 2, "both `DO_AwardBadge` calls, the undefined one too (0x824889C0)");
+        assert_eq!(link.take_badge_awards(&store), 0, "taken");
         let mut again = StatsStore::default();
         let mut link = StatsLink::begin(&mut again, &mut p, none);
         assert!(again.awarded(badge, 2));
@@ -290,10 +372,31 @@ mod tests {
     }
 
     #[test]
+    fn the_badges_of_one_frame_keep_their_order() {
+        let mut p = Profile::new();
+        let mut rules = Rules::default();
+        let names = ["Badge_z", "TrackBonus_4", "Badge_a"];
+        for n in names {
+            rules.badge_texts.insert(key(n), BadgeText { name: n.into(), ..Default::default() });
+        }
+        let defs = names.iter().map(|n| key(n)).collect();
+        let mut store = StatsStore::default();
+        store.badge_definitions = Arc::new(defs);
+        let mut link = StatsLink::begin(&mut store, &mut p, Arc::new(BTreeMap::new()));
+        for n in names {
+            store.award_badge(n);
+        }
+        let new: Vec<&str> = link.take(&store, &mut p, &rules).iter().map(|b| b.name.as_str()).collect();
+        assert_eq!(new, names);
+        assert_eq!(p.recent_badges, names.iter().rev().map(|n| key(n)).collect::<Vec<_>>(), "newest first");
+        assert!(link.take(&store, &mut p, &rules).is_empty(), "taken once");
+    }
+
+    #[test]
     fn the_profiles_writes_in_a_level_reach_the_store_and_survive_the_take() {
         let (rules, none) = (Rules::default(), Arc::new(BTreeMap::new()));
         let mut p = Profile::new();
-        register(&mut p);
+        register(&mut p, Executable::DISC);
         let mut store = StatsStore::default();
         let mut link = StatsLink::begin(&mut store, &mut p, none);
         let funds = |p: &Profile| p.persistent_stat("CurrentFunds");
@@ -343,7 +446,7 @@ mod tests {
         let modelled: BTreeMap<u32, String> =
             (0..3).map(|m| (key(&medal_stat_name(m, drop)), medal_stat_name(m, drop))).collect();
         let mut p = Profile::new();
-        register(&mut p);
+        register(&mut p, Executable::DISC);
         let mut store = StatsStore::default();
         let mut link = StatsLink::begin(&mut store, &mut p, Arc::new(modelled));
         let had = p.persistent_stat("CurrentFunds");
@@ -395,7 +498,7 @@ mod tests {
             },
         );
         let mut p = Profile::new();
-        register(&mut p);
+        register(&mut p, Executable::DISC);
         let mut store = StatsStore::default();
         let mut link = StatsLink::begin(&mut store, &mut p, none);
         p.apply_result(&rules, &EventOutcome { event: drop, rider: key("mac"), ..Default::default() });

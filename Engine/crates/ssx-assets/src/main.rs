@@ -1009,7 +1009,7 @@ fn setup(iso: &Path, out: Option<&Path>, inspect: bool) -> Result<()> {
         }
     })?;
     println!(
-        "{}: {} archives extracted, {} already done; {} members written, {} kept (the image's bytes), {} replaced (other bytes), {} failed; {} movies copied, {} kept, {} replaced; {} bytes written; content.tsv {} files; {:.1} s",
+        "{}: {} archives extracted, {} already done; {} members written, {} kept (the image's bytes), {} replaced (other bytes), {} failed; {} movies copied, {} kept, {} replaced; default.xex {}; {} bytes written; content.tsv {} files; {:.1} s",
         setup::big_root(out).display(),
         summary.extracted.len(),
         summary.already_done.len(),
@@ -1020,6 +1020,12 @@ fn setup(iso: &Path, out: Option<&Path>, inspect: bool) -> Result<()> {
         summary.movies_written,
         summary.movies_kept,
         summary.movies_replaced,
+        match (summary.executable_written, summary.executable_kept, summary.executable_replaced) {
+            (1, _, _) => "copied",
+            (_, 1, _) => "kept",
+            (_, _, 1) => "replaced",
+            _ => "already done",
+        },
         summary.bytes_written,
         summary.content_files,
         start.elapsed().as_secs_f32()

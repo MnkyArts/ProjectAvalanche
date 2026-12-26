@@ -1,3 +1,4 @@
+mod account;
 mod data;
 mod data_words;
 mod display;
@@ -79,6 +80,7 @@ impl Launcher {
                     tab,
                     SettingsTab::Controls
                         | SettingsTab::Profiles
+                        | SettingsTab::Account
                         | SettingsTab::Storage
                         | SettingsTab::Troubleshooting
                         | SettingsTab::About
@@ -102,6 +104,7 @@ impl Launcher {
             SettingsTab::Controls => self.controls_table(),
             SettingsTab::Gameplay => self.gameplay_table(),
             SettingsTab::Profiles => self.profiles_table(),
+            SettingsTab::Account => self.account_table(),
             SettingsTab::Privacy => self.privacy_table(),
             SettingsTab::Updates => self.updates_table(),
             SettingsTab::Launcher => self.launcher_table(),
@@ -144,6 +147,7 @@ impl Launcher {
         let done = self.apply_display(ctx, key, &input)
             || self.apply_game(key, &input)
             || self.apply_player(ctx, key, &input)
+            || self.apply_account(ctx, key, &input)
             || self.apply_launcher(ctx, key, &input)
             || self.apply_data(ctx, key, &input)
             || self.apply_help(ctx, key, &input);

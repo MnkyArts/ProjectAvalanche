@@ -115,7 +115,7 @@ impl StatsStore {
             }
             self.add_int_key(fnv1(format!("NumTimesUsedCharacter_{name}").as_bytes()), PERSISTENT, 1, true);
             self.add_int_key(fnv1(format!("NumTimesUsedCharacter_Track_{name}").as_bytes()), TRACK, 1, true);
-            if self.word(self.ids[id::MAX_CHARACTER_LEVEL], PERSISTENT) < level {
+            if self.word(self.key(id::MAX_CHARACTER_LEVEL), PERSISTENT) < level {
                 self.set_int(id::MAX_CHARACTER_LEVEL, PERSISTENT, level);
             }
             if r.explore {

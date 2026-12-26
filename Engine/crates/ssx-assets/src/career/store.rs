@@ -74,8 +74,21 @@ pub struct StoreContext {
     pub unk_gear_mask: u32,
     pub required_gear: u32,
     pub blocked: [bool; KINDS],
-    pub geotags_online: bool,
+    pub geotags: Option<GeotagPrices>,
     pub rarity_floor: i64,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GeotagPrices {
+    pub levels: Vec<Vec<u32>>,
+}
+
+impl GeotagPrices {
+    pub fn price(&self, level: i64, rarity: i64) -> Option<u32> {
+        let level = usize::try_from(level).ok()?;
+        let rarity = usize::try_from(rarity).ok()?;
+        self.levels.get(level)?.get(rarity).copied()
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -202,7 +215,7 @@ impl Store {
         if ctx.rider == 0 {
             return;
         }
-        let blocked = |k: usize| ctx.blocked[k] || (k == KIND_GEOTAG as usize && !ctx.geotags_online);
+        let blocked = |k: usize| ctx.blocked[k] || (k == KIND_GEOTAG as usize && ctx.geotags.is_none());
         for k in 0..KINDS {
             if blocked(k) {
                 continue;
@@ -271,5 +284,6 @@ pub fn fits_rider(data: &StoreData, item: &mut StoreItem, rider: u32) -> bool {
 }
 
 mod generate;
+pub mod granted;
 pub mod made;
 pub use generate::{Roll, score};

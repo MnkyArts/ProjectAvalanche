@@ -660,7 +660,7 @@ mod m6;
 mod movie;
 mod rider;
 pub use audio::audio_limits;
-pub use ghost::read_ghost;
+pub use ghost::{MAX_GHOST_COORDINATE, check_ghost_values, read_ghost};
 pub use m6::PackageStrings;
 pub use movie::PackageMovieHead;
 pub use rider::{ROLES as RIDER_ROLES, is_rider_kind};

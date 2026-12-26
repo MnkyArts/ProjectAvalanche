@@ -75,6 +75,10 @@ pub(crate) fn ui_drop_records(v: &Vaults) -> Result<Vec<ssx_rules::events::UiDro
     Ok(v.ui_drops()?.into_iter().map(|(key, r)| ssx_rules::events::ui_drop_record(key, &r.all_fields())).collect())
 }
 
+pub(crate) fn drop_parents(v: &Vaults) -> BTreeMap<u32, u32> {
+    v.keys_of(CLASS_UI_DROP).into_iter().map(|k| (k, v.parent(CLASS_UI_DROP, k))).filter(|&(_, p)| p != 0).collect()
+}
+
 pub(crate) fn events(v: &Vaults) -> Result<Vec<Event>> {
     let mut out = Vec::new();
     for (key, r) in v.ui_drops()? {
@@ -116,6 +120,10 @@ pub(crate) fn events(v: &Vaults) -> Result<Vec<Event>> {
             peak_ref: r.reference(0x8296_DA5A),
             helicopter: r.reference(0x2101_12EA),
             map_point: r.vector(0x5A0B_DB1E).and_then(|v| Some([*v.first()?, *v.get(1)?])).unwrap_or([0.0; 2]),
+            point: {
+                let v = r.vector(0x45B5_F74A).unwrap_or_default();
+                [0, 1, 2].map(|i| v.get(i).copied().unwrap_or(0.0))
+            },
         });
     }
     Ok(out)
@@ -141,6 +149,7 @@ pub(crate) fn riders(v: &Vaults) -> Result<Vec<Rider>> {
             default: r.int(0x349E_965B) == Some(1),
             score: r.int(0x940B_9B22).unwrap_or(0),
             stat_bonuses,
+            game_object: r.reference(0x030B_B788),
             portrait: r.text(0x2714_52A4).unwrap_or_default(),
             description: r.text(0x726F_CE94).unwrap_or_default(),
             round_icon: r.text(0xC0F1_B828).unwrap_or_default(),
@@ -195,30 +204,60 @@ pub(crate) fn is_fixed_item(parent: u32, kind: Option<i64>) -> bool {
 }
 
 pub(crate) fn templates(v: &Vaults) -> Result<Vec<StoreTemplate>> {
+    let all = v.keys_of(CLASS_EQUIPMENT);
+    let held: HashSet<u32> = all.iter().copied().collect();
     let mut out = Vec::new();
-    for k in v.keys_of(CLASS_EQUIPMENT).into_iter().filter(|&k| v.parent(CLASS_EQUIPMENT, k) == STORE_TEMPLATES) {
-        let r = v.rec(CLASS_EQUIPMENT, k)?;
-        let int = |f: u32| r.int(f).unwrap_or(0);
-        out.push(StoreTemplate {
-            key: k,
-            title: r.raw_text(0x6329_8D35, 0).unwrap_or_default(),
-            slot: r.int(0xCE9C_0603).unwrap_or(-1),
-            kind: r.int(0x972C_8CB2).unwrap_or(-1),
-            stats: r.ints(0x0A78_9FA7),
-            price_scale: r.float(0xB862_10C3).unwrap_or(0.0),
-            charlock_chance: int(0x2E98_BC3F),
-            bonus_chance: int(0xE120_8475),
-            min_level: int(0x5CAD_E5A0),
-            max_level: int(0xDEF5_B19A),
-            min_rarity: int(0xEC0D_8C05),
-            max_rarity: int(0x57CE_9BD3),
-            fixed_points: int(0xD867_E313),
-            bonus_stats: r.ints(0x20BF_EB89),
-            descriptions: r.refs(0xB251_4A1A),
-            members: r.refs(0x95DA_EEAD),
-        });
+    for k in all.into_iter().filter(|&k| v.parent(CLASS_EQUIPMENT, k) == STORE_TEMPLATES) {
+        out.push(template(v, k)?);
     }
+    let groups = v.rec(CLASS_EQUIPMENT, INFO)?.refs(0x1A3F_D5C3);
+    reached(&mut out, &groups, |k| held.contains(&k), |k| template(v, k))?;
     Ok(out)
+}
+
+fn reached(
+    out: &mut Vec<StoreTemplate>,
+    groups: &[u32],
+    held: impl Fn(u32) -> bool,
+    mut read: impl FnMut(u32) -> Result<StoreTemplate>,
+) -> Result<()> {
+    let mut have: HashSet<u32> = out.iter().map(|t| t.key).collect();
+    for &g in groups {
+        if held(g) && have.insert(g) {
+            out.push(read(g)?);
+        }
+    }
+    let rows: Vec<u32> =
+        groups.iter().filter_map(|g| out.iter().find(|t| t.key == *g)).flat_map(|t| t.members.clone()).collect();
+    for k in rows {
+        if held(k) && have.insert(k) {
+            out.push(read(k)?);
+        }
+    }
+    Ok(())
+}
+
+fn template(v: &Vaults, k: u32) -> Result<StoreTemplate> {
+    let r = v.rec(CLASS_EQUIPMENT, k)?;
+    let int = |f: u32| r.int(f).unwrap_or(0);
+    Ok(StoreTemplate {
+        key: k,
+        title: r.raw_text(0x6329_8D35, 0).unwrap_or_default(),
+        slot: int(0xCE9C_0603),
+        kind: int(0x972C_8CB2),
+        stats: r.ints(0x0A78_9FA7),
+        price_scale: r.float(0xB862_10C3).unwrap_or(0.0),
+        charlock_chance: int(0x2E98_BC3F),
+        bonus_chance: int(0xE120_8475),
+        min_level: int(0x5CAD_E5A0),
+        max_level: int(0xDEF5_B19A),
+        min_rarity: int(0xEC0D_8C05),
+        max_rarity: int(0x57CE_9BD3),
+        fixed_points: int(0xD867_E313),
+        bonus_stats: r.ints(0x20BF_EB89),
+        descriptions: r.refs(0xB251_4A1A),
+        members: r.refs(0x95DA_EEAD),
+    })
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -375,3 +414,6 @@ pub(crate) fn explore_rewards(v: &Vaults) -> Result<Vec<ExploreRewards>> {
     }
     Ok(out)
 }
+
+#[cfg(test)]
+mod tests;

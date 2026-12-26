@@ -109,7 +109,8 @@ impl Launcher {
                 if self.tuner.install.is_none()
                     && let Some(target) = target
                 {
-                    self.tuner.start_install(&ctx, root, target, source, true);
+                    let data = self.tuner_game_data();
+                    self.tuner.start_install(&ctx, root, target, source, true, data);
                 }
                 false
             }

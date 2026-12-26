@@ -9,13 +9,32 @@ pub fn advance(fe: &mut FrontEnd, env: &mut FeEnv) {
         fe.play_sound(3);
         return;
     }
+    if fe.globe.provider_content > 0 {
+        range_purchase(fe);
+        return;
+    }
     fe.free_ride_drop = None;
     select_drop_screen(fe, env);
-    fe.globe.advance_free = false;
+}
+
+fn range_purchase(fe: &mut FrontEnd) {
+    let content = std::mem::replace(&mut fe.globe.provider_content, -1);
+    fe.note(format!("A_GameAdvanceScreen: FERangePurchaseMessage {{{content}}} (0x825E9240)"));
 }
 
 pub fn freeride(fe: &mut FrontEnd, env: &mut FeEnv) {
-    if !fe.globe.advance_free || !fe.globe.provider_is_drop {
+    if !fe.globe.advance_free {
+        return;
+    }
+    if !fe.globe.provider_selectable {
+        fe.note("A_GameFreeride: the selected entry is not selectable (FE manager +0x88(3))");
+        fe.play_sound(3);
+        return;
+    }
+    if fe.globe.provider_content > 0 {
+        return;
+    }
+    if !fe.globe.provider_is_drop {
         return;
     }
     let drop = fe.globe.drop;
@@ -27,7 +46,6 @@ pub fn freeride(fe: &mut FrontEnd, env: &mut FeEnv) {
     fe.free_ride_drop = Some(drop);
     fe.note(format!("A_GameFreeride: drop {drop:#010x} as a free ride"));
     select_drop_screen(fe, env);
-    fe.globe.advance_free = false;
 }
 
 fn offers_free_ride(e: &ssx_assets::career::Event, purchased: bool) -> bool {
@@ -40,12 +58,31 @@ fn offers_free_ride(e: &ssx_assets::career::Event, purchased: bool) -> bool {
     drop_cost <= 0 && e.event_type != 4 && !matches!(e.drop_type, DropType::Custom | DropType::Type2)
 }
 
+pub(super) fn select_gate(fe: &FrontEnd, node: u32) -> bool {
+    use crate::game::liveevents::drops::fe_lookup;
+    if fe.game_mode != 1 {
+        return true;
+    }
+    if fe_lookup(&fe.career, &fe.quick_track.made, node).valid() {
+        return matches!(drop_word(fe, node), 1 | 2);
+    }
+    if fe.career.peak(node).is_some() {
+        return fe.profile.campaign_globe.has_peak(node);
+    }
+    fe.career.range(node).is_some()
+}
+
 pub(super) fn select_drop_screen(fe: &mut FrontEnd, env: &mut FeEnv) {
     let screen = fe.screen;
-    fe.note(format!("Globe_SelectDrop on screen {screen:#x}"));
     let node = fe.globe.provider_node;
+    if !select_gate(fe, node) {
+        fe.note(format!("Globe_SelectDrop on screen {screen:#x}: node {node:#010x} refused (0x82578148)"));
+        return;
+    }
+    fe.note(format!("Globe_SelectDrop on screen {screen:#x}"));
+    fe.globe.provider_selectable = false;
     match screen {
-        0x42 | 0xC => {
+        0x42 | 0xC | 0xF => {
             let range = if fe.career.range(node).is_some() { node } else { fe.globe.range };
             if screen == 0x42 {
                 fe.profile.campaign_globe.select_range(range);
@@ -60,18 +97,19 @@ pub(super) fn select_drop_screen(fe: &mut FrontEnd, env: &mut FeEnv) {
                 }
             }
             focus_range(fe, range);
-            fe.go_to_screen(env, if screen == 0x42 { 0x43 } else { 0xD });
+            fe.go_to_screen(env, screen + 1);
         }
-        0x43 | 0xD => {
+        0x43 | 0xD | 0x10 => {
             if fe.career.peak(node).is_some() {
                 focus_peak(fe, node);
             }
-            fe.go_to_screen(env, if screen == 0x43 { 0x44 } else { 0xE });
+            fe.go_to_screen(env, screen + 1);
         }
         0x44 | 0xE | 0x11 => select_drop(fe, env),
         _ => {}
     }
     fe.note("FEGlobeNodeSelection (0x32B67D88)");
+    fe.globe.advance_free = false;
 }
 
 fn range_movie_plays(fe: &mut FrontEnd, movie: &str) -> bool {
@@ -95,10 +133,6 @@ fn range_movie_plays(fe: &mut FrontEnd, movie: &str) -> bool {
 pub(super) fn select_drop(fe: &mut FrontEnd, env: &mut FeEnv) {
     let drop = fe.globe.drop;
     let state = fe.profile.drop_state(drop);
-    if state == DropState::Locked && fe.screen == 0x44 {
-        fe.note("drop locked");
-        return;
-    }
     if tutorial_launch(fe, env, drop) {
         return;
     }
@@ -111,9 +145,8 @@ pub(super) fn select_drop(fe: &mut FrontEnd, env: &mut FeEnv) {
         match fe.profile.buy_drop(&fe.rules, drop) {
             Ok(cost) => {
                 env.values.set_int(0xB9, drop as i32);
-                let adj = env.values.int(0x93);
                 let taken = ssx_assets::career::switches::current().spent(cost);
-                env.values.set_int(0x93, adj.wrapping_sub(i32::try_from(taken).unwrap_or(i32::MAX)));
+                crate::game::bank::adjust(env.values, taken.saturating_neg());
                 if cost > 0 {
                     fe.note(format!("Explore drop bought for {cost}"));
                 }
@@ -133,6 +166,9 @@ pub(super) fn select_drop(fe: &mut FrontEnd, env: &mut FeEnv) {
                 return;
             }
         }
+    }
+    if fe.screen == 0x11 && !super::live::select_global_drop(fe, env, drop) {
+        return;
     }
     fe.equipment.drop = drop;
     fe.note("message 0x759464C1; current drop set");
@@ -194,6 +230,13 @@ pub fn previous(fe: &mut FrontEnd, env: &mut FeEnv) {
     if !arrived(fe, env) {
         return;
     }
+    if fe.globe.custom_list_open {
+        super::custom_list::set_open(fe, env.values, false);
+        fe.play_sound(4);
+        let drop = fe.globe.custom_list_drop;
+        super::custom_list::select_node(fe, env, drop);
+        return;
+    }
     env.values.set_int(0x232, 2);
     env.nav_events.push("previous".into());
     fe.note("previous; FEGlobeNodeBackout (0xA63FDCA3)");
@@ -249,6 +292,7 @@ pub(crate) mod tests {
             peak_ref: 0,
             helicopter: 0,
             map_point: [0.0; 2],
+            point: [0.0; 3],
         }
     }
 

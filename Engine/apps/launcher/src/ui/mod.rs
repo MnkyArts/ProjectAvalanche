@@ -130,6 +130,7 @@ pub enum SettingsTab {
     Controls,
     Gameplay,
     Profiles,
+    Account,
     Privacy,
     Updates,
     Launcher,
@@ -143,7 +144,7 @@ pub enum SettingsTab {
 impl SettingsTab {
     pub const GROUPS: [(&'static str, &'static [SettingsTab]); 5] = [
         ("GAME", &[Self::Display, Self::Graphics, Self::Audio, Self::Controls, Self::Gameplay]),
-        ("PLAYER", &[Self::Profiles, Self::Privacy]),
+        ("PLAYER", &[Self::Profiles, Self::Account, Self::Privacy]),
         ("LAUNCHER", &[Self::Updates, Self::Launcher]),
         ("DATA", &[Self::GameData, Self::Storage]),
         ("HELP", &[Self::Troubleshooting, Self::DeveloperTools, Self::About]),
@@ -170,6 +171,7 @@ impl Section for SettingsTab {
         (Self::Controls, "Controls"),
         (Self::Gameplay, "Gameplay"),
         (Self::Profiles, "Profiles"),
+        (Self::Account, "Account"),
         (Self::Privacy, "Privacy & links"),
         (Self::Updates, "Updates"),
         (Self::Launcher, "Launcher"),
@@ -186,6 +188,7 @@ impl Section for SettingsTab {
         "controls",
         "gameplay",
         "profiles",
+        "account",
         "privacy",
         "updates",
         "launcher",
@@ -250,6 +253,10 @@ mod tests {
         assert_eq!(SettingsTab::parse("Privacy & links"), Some(SettingsTab::Privacy));
         assert_eq!(SettingsTab::parse("storage & backups"), Some(SettingsTab::Storage));
         assert_eq!(SettingsTab::Storage.group(), "DATA");
+        assert_eq!(
+            (SettingsTab::parse("account"), SettingsTab::Account.group()),
+            (Some(SettingsTab::Account), "PLAYER")
+        );
         for old in ["output", "movies", "menus", "multiplayer", "discord"] {
             assert_eq!(SettingsTab::parse(old), None, "{old}");
         }

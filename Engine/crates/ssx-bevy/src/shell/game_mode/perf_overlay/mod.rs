@@ -1,4 +1,4 @@
-mod fonts;
+pub(super) mod fonts;
 mod gpu;
 mod process;
 

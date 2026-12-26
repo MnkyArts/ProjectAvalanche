@@ -173,6 +173,7 @@ pub struct Library {
     import_depth: usize,
     text_images: HashMap<(Option<String>, String), Option<BitmapDef>>,
     text_image_budgets: HashMap<Option<String>, TextImageBudget>,
+    gamer_picture_movies: [Option<MovieId>; 2],
 }
 
 #[derive(Debug, Default)]
@@ -201,6 +202,74 @@ pub const MAX_TEXT_IMAGE_PIXELS: u64 = 1 << 26;
 pub const MAX_TEXT_IMAGE_SRC_BYTES: usize = 1024;
 pub const MAX_TEXT_IMAGE_LOG: usize = 16;
 pub const MAX_CSS_FILE_BYTES: usize = 1 << 20;
+
+pub const GAMER_PICTURE_ICON: &str = "assets/gamertagIcons/player.dds";
+const GAMER_PICTURE_TEXT_SOURCE: &str = "img://assets/gamertagIcons/player.dds";
+
+// PORT(choice): a gamer picture — a source of the `gamerpic:` scheme behind `img://` / `imgps://`, as the game's
+// builders format them (`img://gamerpic://%u_%s_%u.dds` and the `@local` form: the user, the gamertag, the size 0 or 1)
+// — that the console's handler opens ([`gamer_picture_side`]) draws the disc's default player icon
+// `assets/gamertagIcons/player.dds`, loaded through the library's normal path as a movie's or a text's file is (a
+// package's registry entry for it included), in the handler's texture size: 64 × 64 for the size 1, else 32 × 32
+// (0x82365760…0x82365784); the source's text never becomes a path. A PC has no Xbox Live gamer pictures, and the icon
+// is the one the console itself falls back to for the globe's `characterIcon` (0x82579EC8 returns it at 0x8257A200,
+// stored at 0x825EA2C8); every user and name draws it. A movie's `loadMovie` / `loadClip` of one is the icon's image
+// movie of that size; a text's gamer pictures of one size share one entry of the origin's text-image budget (one
+// source and the icon's 4 096 pixels) however many they are; a source past 1 024 bytes is refused as any other. One
+// the handler does not open draws nothing, as the console's image creator answers its failed open (0x82365D08 →
+// 0x825A41EC: no image). The console's handler (registered at 0x82364538, vtable 0x82006DB0) read the player's or a
+// friend's picture tile from Xbox Live (XamReadTileToTexture) into a 32 × 32 or 64 × 64 DDS.
+pub fn is_gamer_picture(src: &str) -> bool {
+    src.strip_prefix("img://")
+        .or_else(|| src.strip_prefix("imgps://"))
+        .is_some_and(|rest| rest.starts_with("gamerpic:"))
+}
+
+pub fn gamer_picture_side(src: &str) -> Option<u32> {
+    const SCHEME: &[u8] = b"gamerpic://";
+    let rest = src.strip_prefix("img://").or_else(|| src.strip_prefix("imgps://"))?;
+    let stem = rest.rfind('.').map_or(rest, |dot| &rest[..dot]).as_bytes();
+    let first = stem.iter().position(|&b| b == b'_')?;
+    let last = stem.iter().rposition(|&b| b == b'_')?;
+    if first >= last
+        || !stem.starts_with(SCHEME)
+        || !unsigned_field(&stem[SCHEME.len()..first]).is_some_and(|(_, after)| after.is_empty())
+    {
+        return None;
+    }
+    let (size, _) = unsigned_field(&stem[last + 1..])?;
+    Some(if size == 1 { 64 } else { 32 })
+}
+
+fn unsigned_field(s: &[u8]) -> Option<(u32, &[u8])> {
+    let s = &s[s.iter().take_while(|&&b| matches!(b, b'\t' | b'\n' | 0x0B | 0x0C | b'\r' | b' ')).count()..];
+    let (negative, s) = match s.first() {
+        Some(b'-') => (true, &s[1..]),
+        Some(b'+') => (false, &s[1..]),
+        _ => (false, s),
+    };
+    let digits = s.iter().take_while(|b| b.is_ascii_digit()).count();
+    if digits == 0 {
+        return None;
+    }
+    let value = s[..digits].iter().fold(0u64, |acc, d| acc.wrapping_mul(10).wrapping_add(u64::from(d - b'0'))) as u32;
+    Some((if negative { value.wrapping_neg() } else { value }, &s[digits..]))
+}
+
+fn gamer_picture_text_key(side: u32) -> String {
+    format!("gamerpic {side}")
+}
+
+fn gamer_picture_text_side(key: &str) -> Option<u32> {
+    key.strip_prefix("gamerpic ")?.parse().ok()
+}
+
+fn text_image_source(src: &str) -> String {
+    match gamer_picture_side(src) {
+        Some(side) if src.len() <= MAX_TEXT_IMAGE_SRC_BYTES => gamer_picture_text_key(side),
+        _ => src.to_string(),
+    }
+}
 
 pub const MAX_IMPORT_DEPTH: usize = 16;
 pub const MAX_MOVIES: usize = 8192;
@@ -258,6 +327,7 @@ impl Library {
             import_depth: 0,
             text_images: HashMap::new(),
             text_image_budgets: HashMap::new(),
+            gamer_picture_movies: [None; 2],
         }
     }
 
@@ -287,11 +357,14 @@ impl Library {
 
     fn text_image_key(&self, movie: MovieId, src: &str) -> Option<(Option<String>, String)> {
         (src.starts_with("img://") || src.starts_with("imgps://"))
-            .then(|| (self.origin(movie).map(|o| o.source.clone()), src.to_string()))
+            .then(|| (self.origin(movie).map(|o| o.source.clone()), text_image_source(src)))
     }
 
     fn text_image_file(&self, movie: MovieId, src: &str) -> Option<Result<String, String>> {
         let rest = src.strip_prefix("img://").or_else(|| src.strip_prefix("imgps://"))?;
+        if is_gamer_picture(src) {
+            return Some(Err(format!("{src}: a gamer picture the handler does not open")));
+        }
         let Some(rel) = contained(rest).filter(|r| !r.is_empty() && !rest.contains(':')) else {
             return Some(Err(format!("{src}: not a path inside the front end")));
         };
@@ -324,7 +397,9 @@ impl Library {
                 self.text_image_problem(&origin, format!("text image refused: {why}"));
                 continue;
             }
-            let Some(file) = self.text_image_file(movie, src) else { continue };
+            let gamer_side = gamer_picture_text_side(&key.1);
+            let file_src = if gamer_side.is_some() { GAMER_PICTURE_TEXT_SOURCE } else { key.1.as_str() };
+            let Some(file) = self.text_image_file(movie, file_src) else { continue };
             self.text_image_budgets.entry(origin.clone()).or_default().sources += 1;
             let file = match file {
                 Err(why) => {
@@ -364,6 +439,7 @@ impl Library {
                     None
                 }
             };
+            let loaded = loaded.map(|b| gamer_side.map_or(b, |side| BitmapDef { size: [side, side], ..b }));
             self.text_images.insert(key, loaded);
         }
     }
@@ -412,7 +488,9 @@ impl Library {
         for k in &keys {
             self.by_path.remove(k);
         }
-        keys.len()
+        let icon = changed(&format!("{FE_ROOT}{}", movie_key(GAMER_PICTURE_ICON)));
+        let gamer = if icon { self.gamer_picture_movies.iter_mut().filter_map(Option::take).count() } else { 0 };
+        keys.len() + gamer
     }
 
     pub fn japanese_wrap(&self) -> bool {
@@ -662,7 +740,7 @@ impl Library {
     }
 
     // TODO(guess): the image movie's layout (one frame, the bitmap at depth 1 at 0, 0, the stage the image's size, 30 fps) follows Flash's loadMovie of a bitmap; settle: Scaleform's load-queue image branch.
-    fn image_movie(&mut self, key: &str, file: &str, img: ImageData) -> Result<MovieId> {
+    fn sized_image_movie(&mut self, key: &str, file: &str, img: ImageData, size: [u32; 2]) -> MovieId {
         let (w, h) = (img.width, img.height);
         let image = self.insert_image(img);
         let id = self.movies.len();
@@ -688,13 +766,13 @@ impl Library {
         };
         let frame = FrameDef { tags: vec![FrameTag::Place(Arc::new(place))], ..Default::default() };
         let mut chars = HashMap::new();
-        chars.insert(1, Character::Bitmap(BitmapDef::of_rect(image, [0, 0, w, h])));
+        chars.insert(1, Character::Bitmap(BitmapDef { image, rect: [0, 0, w, h], size }));
         self.movies.push(MovieDef {
             path: key.to_string(),
             dir,
             version: 8,
             frame_rate: 30.0,
-            stage: RectF::new(0.0, 0.0, w as f32 * 20.0, h as f32 * 20.0),
+            stage: RectF::new(0.0, 0.0, size[0] as f32 * 20.0, size[1] as f32 * 20.0),
             background: None,
             swf_name: String::new(),
             root: Arc::new(TimelineDef { movie: id, id: 0, frames: vec![frame] }),
@@ -703,7 +781,32 @@ impl Library {
             imports: HashMap::new(),
             scaling_grids: HashMap::new(),
         });
+        id
+    }
+
+    fn image_movie(&mut self, key: &str, file: &str, img: ImageData) -> Result<MovieId> {
+        let size = [img.width, img.height];
+        let id = self.sized_image_movie(key, file, img, size);
         self.by_path.insert(key.to_string(), id);
+        Ok(id)
+    }
+
+    fn gamer_picture_movie(&mut self, side: u32) -> Result<MovieId> {
+        let slot = usize::from(side == 64);
+        if let Some(id) = self.gamer_picture_movies[slot] {
+            return Ok(id);
+        }
+        let key = movie_key(GAMER_PICTURE_ICON);
+        if self.movies.len() >= MAX_MOVIES {
+            anyhow::bail!("{key}: the library holds {MAX_MOVIES} movies already");
+        }
+        let file = format!("{FE_ROOT}{key}");
+        let img = match self.take_movie_image_ahead(&file) {
+            Some(img) => img,
+            None => image::load(self.fs.as_ref(), &file).with_context(|| format!("loading {file} as an image"))?,
+        };
+        let id = self.sized_image_movie(&key, &file, img, [side, side]);
+        self.gamer_picture_movies[slot] = Some(id);
         Ok(id)
     }
 
@@ -720,6 +823,12 @@ impl Library {
     }
 
     pub fn load_movie(&mut self, rel: &str) -> Result<MovieId> {
+        if is_gamer_picture(rel) {
+            let Some(side) = gamer_picture_side(rel) else {
+                anyhow::bail!("{}: a gamer picture the handler does not open, no image", crate::avm1::cut(rel, 128));
+            };
+            return self.gamer_picture_movie(side);
+        }
         let key = movie_key(rel);
         if let Some(&id) = self.by_path.get(&key) {
             return Ok(id);

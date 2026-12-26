@@ -1,12 +1,15 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use ssx_lua::game::objectives::{Cmp, StatKey, StatValue, fnv1};
 
 use crate::scoring::{BanksFlushed, ComboEnded, RecordKind, TrickRecord};
 
+mod awards;
 mod registry;
 mod writers;
 
+pub use awards::*;
 pub use registry::*;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -60,8 +63,13 @@ pub struct StatsStore {
     pub maps: [BTreeMap<u32, Record>; 3],
     pub names: BTreeMap<u32, String>,
     ids: Vec<u32>,
-    pub awarded: [BTreeSet<u32>; 3],
+    executable: crate::executable::Executable,
+    pub awards: [BTreeMap<u32, u8>; 3],
+    pub badge_definitions: Arc<BTreeSet<u32>>,
+    pub badge_log: BadgeLog,
+    pub achievement_log: AwardLog<AchievementCall>,
     pub badge_progress: BTreeMap<u32, f32>,
+    pub badge_awards: u32,
     pub tracker: Tracker,
     pub rider: Option<String>,
     pub added_tricks: BTreeMap<std::sync::Arc<str>, [u32; 3]>,
@@ -69,18 +77,29 @@ pub struct StatsStore {
 
 impl Default for StatsStore {
     fn default() -> Self {
+        Self::registered(crate::executable::Executable::DISC)
+    }
+}
+
+impl StatsStore {
+    pub fn registered(executable: crate::executable::Executable) -> Self {
         let mut s = StatsStore {
             writeable: true,
             maps: Default::default(),
             names: BTreeMap::new(),
             ids: Vec::new(),
-            awarded: Default::default(),
+            executable,
+            awards: Default::default(),
+            badge_definitions: Arc::default(),
+            badge_log: BadgeLog::default(),
+            achievement_log: AwardLog::default(),
             badge_progress: BTreeMap::new(),
+            badge_awards: 0,
             tracker: Tracker::default(),
             rider: None,
             added_tricks: BTreeMap::new(),
         };
-        for (name, kind, scopes) in STATS {
+        for (name, kind, scopes) in stats(executable) {
             let h = s.register(name, kind, scopes);
             s.ids.push(h);
         }
@@ -122,8 +141,12 @@ impl StatsStore {
         self.maps.get(scope)?.get(&fnv1(name.as_bytes())).map(|r| r.value)
     }
 
+    fn key(&self, disc_id: usize) -> u32 {
+        self.ids[image_id(self.executable, disc_id)]
+    }
+
     fn float(&self, i: usize, sc: usize) -> f32 {
-        match self.maps[sc].get(&self.ids[i]).map(|r| r.value) {
+        match self.maps[sc].get(&self.key(i)).map(|r| r.value) {
             Some(StatValue::Float(f)) => f,
             _ => 0.0,
         }
@@ -150,55 +173,37 @@ impl StatsStore {
     }
 
     fn add_int(&mut self, i: usize, sc: usize, amount: u32) {
-        self.add_int_key(self.ids[i], sc, amount, false);
+        self.add_int_key(self.key(i), sc, amount, false);
     }
 
     fn set_int(&mut self, i: usize, sc: usize, v: u32) {
-        if let (true, Some(Record { value: StatValue::Int(x), .. })) =
-            (self.writeable, self.maps[sc].get_mut(&self.ids[i]))
-        {
+        let h = self.key(i);
+        if let (true, Some(Record { value: StatValue::Int(x), .. })) = (self.writeable, self.maps[sc].get_mut(&h)) {
             *x = v;
         }
     }
 
     fn add_float(&mut self, i: usize, sc: usize, amount: f32) {
-        if let (true, Some(Record { value: StatValue::Float(x), .. })) =
-            (self.writeable, self.maps[sc].get_mut(&self.ids[i]))
-        {
+        let h = self.key(i);
+        if let (true, Some(Record { value: StatValue::Float(x), .. })) = (self.writeable, self.maps[sc].get_mut(&h)) {
             *x += amount;
         }
     }
 
     fn set_float(&mut self, i: usize, sc: usize, v: f32) {
-        if let (true, Some(Record { value: StatValue::Float(x), .. })) =
-            (self.writeable, self.maps[sc].get_mut(&self.ids[i]))
-        {
+        let h = self.key(i);
+        if let (true, Some(Record { value: StatValue::Float(x), .. })) = (self.writeable, self.maps[sc].get_mut(&h)) {
             *x = v;
         }
     }
 
     pub fn reset(&mut self, sc: usize) {
         if sc != TRICK {
-            self.awarded[if sc == TRACK { 0 } else { 2 }].clear();
+            self.awards[if sc == TRACK { 0 } else { 2 }].clear();
         }
         for r in self.maps[sc].values_mut() {
             r.value = r.initial;
         }
-    }
-
-    pub fn award(&mut self, name: &str, kind: usize) {
-        if self.writeable && kind < 3 {
-            self.awarded[kind].insert(fnv1(name.as_bytes()));
-            self.names.entry(fnv1(name.as_bytes())).or_insert_with(|| name.to_string());
-        }
-    }
-
-    pub fn awarded(&self, hash: u32, kind: usize) -> bool {
-        self.awarded.get(kind).is_some_and(|m| m.contains(&hash))
-    }
-
-    pub fn track_bonuses(&self) -> Vec<String> {
-        self.awarded[0].iter().filter_map(|h| self.names.get(h).cloned()).collect()
     }
 }
 

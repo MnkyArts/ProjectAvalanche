@@ -1,4 +1,22 @@
 pub const UI_VALUE_NAMES: &[(u16, &str)] = &[
+    (0x000, "ACTIVITYFEED_whileoutgeocacheearnings"),
+    (0x001, "ACTIVITYFEED_whileoutghostearnings"),
+    (0x002, "ACTIVITYFEED_whileoutghostwins"),
+    (0x003, "ACTIVITYFEED_whileoutglobaleventearnings"),
+    (0x004, "ACTIVITYFEED_whileoutglobaleventearningsCached"),
+    (0x005, "ACTIVITYFEED_whileoutgeocacheearningsCached"),
+    (0x006, "ACTIVITYFEED_whileoutghostearningsCached"),
+    (0x007, "ACTIVITYFEED_whileoutghostchallenges"),
+    (0x008, "ACTIVITYFEED_whileoutready"),
+    (0x009, "ACTIVITYFEED_activitylist"),
+    (0x00a, "ACTIVITYFEED_friendlist"),
+    (0x00b, "ACTIVITYFEED_friendchallengelist"),
+    (0x00c, "ACTIVITYFEED_selectedbucketid"),
+    (0x00d, "ACTIVITYFEED_welcomescreenready"),
+    (0x00e, "ACTIVITYFEED_numfinishedliveevents"),
+    (0x00f, "ACTIVITYFEED_finishedliveeventlist"),
+    (0x010, "ACTIVITYFEED_challengefrienddropid"),
+    (0x011, "ACTIVITYFEED_dockanimationstate"),
     (0x012, "ACTIVITYFEED_challengefriendblazeid"),
     (0x013, "AUDIOMUSIC_CustomGameModeOverrideTypeList"),
     (0x014, "AUDIOMUSIC_CustomItemNameList"),
@@ -251,6 +269,7 @@ pub const UI_VALUE_NAMES: &[(u16, &str)] = &[
     (0x10b, "HUD_LeaderIsActive"),
     (0x10c, "HUD_LeaderName"),
     (0x10d, "HUD_LeaderReward"),
+    (0x10e, "HUD_LeaderTime"),
     (0x10f, "HUD_Leaderboard"),
     (0x110, "HUD_LeaderboardIsActive"),
     (0x111, "HUD_MetersActive"),
@@ -331,6 +350,7 @@ pub const UI_VALUE_NAMES: &[(u16, &str)] = &[
     (0x15c, "LIVEEVENT_DROPSCREEN_GoalHeadingIcon"),
     (0x15d, "LIVEEVENT_DROPSCREEN_LeaderboardGamertagIconList"),
     (0x15e, "LIVEEVENT_DROPSCREEN_LeaderboardGamertagNameList"),
+    (0x15f, "LIVEEVENT_DROPSCREEN_LeaderboardGradeList"),
     (0x160, "LIVEEVENT_DROPSCREEN_LeaderboardGradeTextList"),
     (0x161, "LIVEEVENT_DROPSCREEN_LeaderboardHeading"),
     (0x162, "LIVEEVENT_DROPSCREEN_LeaderboardPlayerRank"),
@@ -411,6 +431,7 @@ pub const UI_VALUE_NAMES: &[(u16, &str)] = &[
     (0x1ad, "LOADING_QuickSelect"),
     (0x1ae, "LOADING_InLoadingScreen"),
     (0x1af, "LOGIN_DisplayBanner"),
+    (0x1b0, "LOGIN_ShowBanner"),
     (0x1b1, "LOGIN_BannerLoaded"),
     (0x1b2, "MODE_ispostcompleted"),
     (0x1b3, "MODE_ispostsuccessful"),
@@ -491,6 +512,7 @@ pub const UI_VALUE_NAMES: &[(u16, &str)] = &[
     (0x1fe, "SSXLOGIN_EA_EMAIL_ALLOWED"),
     (0x1ff, "SSXLOGIN_THIRD_PARTY_EMAIL_ALLOWED"),
     (0x200, "SSXLOGIN_DISPLAY_EA_EMAIL_OPTION"),
+    (0x201, "SSXLOGIN_DISPLAY_THIRD_PARTY_EMAIL_OPTION"),
     (0x202, "SSXLOGIN_EMAIL_PASSWORD_ERROR_PROMPT_TYPE"),
     (0x203, "SSXLOGIN_LOGIN_ERR_CODE"),
     (0x204, "SSXLOGIN_LOGIN_ERR_LOC_ID"),
@@ -556,3 +578,799 @@ pub const UI_VALUE_NAMES: &[(u16, &str)] = &[
     (0x240, "GAMESETUPDATA_Pants"),
     (0x241, "GAMESETUPDATA_SmokeCanister"),
 ];
+
+pub const UI_VALUE_NAMES_3_02: &[(u16, &str)] = &[
+    (0x000, "ACTIVITYFEED_whileoutgeocacheearnings"),
+    (0x001, "ACTIVITYFEED_whileoutghostearnings"),
+    (0x002, "ACTIVITYFEED_whileoutghostwins"),
+    (0x003, "ACTIVITYFEED_whileoutglobaleventearnings"),
+    (0x004, "ACTIVITYFEED_whileoutglobaleventearningsCached"),
+    (0x005, "ACTIVITYFEED_whileoutgeocacheearningsCached"),
+    (0x006, "ACTIVITYFEED_whileoutghostearningsCached"),
+    (0x007, "ACTIVITYFEED_whileoutghostchallenges"),
+    (0x008, "ACTIVITYFEED_whileoutready"),
+    (0x009, "ACTIVITYFEED_activitylist"),
+    (0x00a, "ACTIVITYFEED_friendlist"),
+    (0x00b, "ACTIVITYFEED_friendchallengelist"),
+    (0x00c, "ACTIVITYFEED_selectedbucketid"),
+    (0x00d, "ACTIVITYFEED_welcomescreenready"),
+    (0x00e, "ACTIVITYFEED_numfinishedliveevents"),
+    (0x00f, "ACTIVITYFEED_finishedliveeventlist"),
+    (0x010, "ACTIVITYFEED_challengefrienddropid"),
+    (0x011, "ACTIVITYFEED_dockanimationstate"),
+    (0x012, "ACTIVITYFEED_challengefriendblazeid"),
+    (0x013, "AUDIOMUSIC_CustomGameModeOverrideTypeList"),
+    (0x014, "AUDIOMUSIC_CustomItemNameList"),
+    (0x015, "AUDIOMUSIC_CustomItemTypeList"),
+    (0x016, "AUDIOMUSIC_LicensedMusicTitlePage"),
+    (0x017, "AUDIOMUSIC_LicensedMusicAlbumPage"),
+    (0x018, "AUDIOMUSIC_LicensedMusicArtistPage"),
+    (0x019, "AUDIOMUSIC_LicensedMusicOnOffPage"),
+    (0x01a, "AUDIOMUSIC_LicensedMusicNextPageAvailable"),
+    (0x01b, "AUDIOMUSIC_LicensedMusicPrevPageAvailable"),
+    (0x01c, "AUDIOMUSIC_UserMusicTitlePage"),
+    (0x01d, "AUDIOMUSIC_UserMusicItemTypePage"),
+    (0x01e, "AUDIOMUSIC_UserMusicNextPageAvailable"),
+    (0x01f, "AUDIOMUSIC_UserMusicPrevPageAvailable"),
+    (0x020, "AUDIOMUSIC_ValidOverrideTypeList"),
+    (0x021, "AUDIOSETTING_GameSoundEffectsVolume"),
+    (0x022, "AUDIOSETTING_PersonalMusicVolume"),
+    (0x023, "AUDIOSETTING_PilotSpeechVolume"),
+    (0x024, "AUDIOSETTING_Remix"),
+    (0x025, "AUDIOSETTING_ResetFlag"),
+    (0x026, "AUDIOSETTING_RiderSpeechVolume"),
+    (0x027, "AUDIOSETTING_SsxMusicVolume"),
+    (0x028, "AUDIOSETTING_TheatreMix"),
+    (0x029, "AUDIOSETTING_TrickyMusic"),
+    (0x02a, "AUDIOSETTING_UiSoundEffectsVolume"),
+    (0x02b, "BADGES_BadgeCollection"),
+    (0x02c, "BADGES_BadgeCategoryTitleCollection"),
+    (0x02d, "BADGES_RecentBadgeCollection"),
+    (0x02e, "BACKGROUND_Transition"),
+    (0x02f, "BOOT_BootLogoStarted"),
+    (0x030, "BOOT_BootFlowStarted"),
+    (0x031, "BOOT_ESRBPlayed"),
+    (0x032, "BOOT_ScreenHandleInput"),
+    (0x033, "BOOT_PlayScreenIntro"),
+    (0x034, "BOOT_AttractVideoStarted"),
+    (0x035, "BOOT_SkipIntro"),
+    (0x036, "BREADCRUMB_Mode"),
+    (0x037, "BREADCRUMB_Screen"),
+    (0x038, "CAMPAIGN_BestScore"),
+    (0x039, "CAMPAIGN_BestTime"),
+    (0x03a, "CAMPAIGN_DropDataIsEnabled"),
+    (0x03b, "CAMPAIGN_DropDetailImage"),
+    (0x03c, "CAMPAIGN_DropGoalDescBody"),
+    (0x03d, "CAMPAIGN_DropGoalDescTitleList"),
+    (0x03e, "CAMPAIGN_DropGoalImageList"),
+    (0x03f, "CAMPAIGN_DropIsH2H"),
+    (0x040, "CAMPAIGN_DropReward"),
+    (0x041, "CAMPAIGN_ExploreTrackKey"),
+    (0x042, "CAMPAIGN_GoalType"),
+    (0x043, "CAMPAIGN_MandatoryCharacter"),
+    (0x044, "CAMPAIGN_ModeDataIsEnabled"),
+    (0x045, "CAMPAIGN_PeakAsset"),
+    (0x046, "CAMPAIGN_PeakDescription"),
+    (0x047, "CAMPAIGN_PeakName"),
+    (0x048, "CAMPAIGN_PeakTitle"),
+    (0x049, "CAMPAIGN_PercentComplete"),
+    (0x04a, "CAMPAIGN_RangeDataIsEnabled"),
+    (0x04b, "CAMPAIGN_RequiredBoardKey"),
+    (0x04c, "CAMPAIGN_RequiredBoardString"),
+    (0x04d, "CAMPAIGN_RequiredKitKey"),
+    (0x04e, "CAMPAIGN_RequiredKitString"),
+    (0x04f, "CAMPAIGN_RequiredRiderKey"),
+    (0x050, "CAMPAIGN_RequiredRiderString"),
+    (0x051, "CAMPAIGN_RequiredScore"),
+    (0x052, "CAMPAIGN_RequiredTime"),
+    (0x053, "CAMPAIGN_TrackDescription"),
+    (0x054, "CAMPAIGN_TrackHasBeenCompleted"),
+    (0x055, "CAMPAIGN_TrackIsLocked"),
+    (0x056, "CAMPAIGN_TrackList"),
+    (0x057, "CAMPAIGN_TrackName"),
+    (0x058, "CAMPAIGN_Unlocks"),
+    (0x059, "CAMPAIGN_IsCampaignMode"),
+    (0x05a, "CAMPAIGN_IsHighlightedItemNew"),
+    (0x05b, "CAMPAIGN_IsJustFinished"),
+    (0x05c, "CAMPAIGN_NumDeadlyDescentsCompleted"),
+    (0x05d, "DROP_DropCost"),
+    (0x05e, "DROP_DropCostLocalized"),
+    (0x05f, "DROP_IsMember"),
+    (0x060, "DROP_SelectedDropData"),
+    (0x061, "EQUIPMENT_owned_list"),
+    (0x062, "EQUIPMENT_category_list"),
+    (0x063, "EQUIPMENT_current_category"),
+    (0x064, "EQUIPMENT_current_num_riders"),
+    (0x065, "EQUIPMENT_current_slot"),
+    (0x066, "EQUIPMENT_current_state"),
+    (0x067, "EQUIPMENT_inventory_list"),
+    (0x068, "EQUIPMENT_inventory_size"),
+    (0x069, "EQUIPMENT_last_rider_id"),
+    (0x06a, "EQUIPMENT_limited_time_offer"),
+    (0x06b, "EQUIPMENT_screen_state_advance"),
+    (0x06c, "EQUIPMENT_selected_gear"),
+    (0x06d, "EQUIPMENT_selected_rider"),
+    (0x06e, "EQUIPMENT_stage_loading"),
+    (0x06f, "EQUIPMENT_store_list"),
+    (0x070, "EQUIPMENT_survival_score"),
+    (0x071, "ERROR_lasterrormsg"),
+    (0x072, "EXPLORE_BronzeScore"),
+    (0x073, "EXPLORE_DropsComplete"),
+    (0x074, "EXPLORE_TotalDrops"),
+    (0x075, "EXPLORE_DROPSCREEN_GoalBody"),
+    (0x076, "EXPLORE_DROPSCREEN_GoalBodyIcon"),
+    (0x077, "EXPLORE_DROPSCREEN_GoalHeading"),
+    (0x078, "EXPLORE_DROPSCREEN_GoalHeadingIcon"),
+    (0x079, "EXPLORE_DROPSCREEN_GoalReward"),
+    (0x07a, "EXPLORE_DROPSCREEN_GoalRewardLabel"),
+    (0x07b, "EXPLORE_DROPSCREEN_GoalRewardRaw"),
+    (0x07c, "EXPLORE_DROPSCREEN_GoalObjectiveResults"),
+    (0x07d, "EXPLORE_DROPSCREEN_IsEnabled"),
+    (0x07e, "EXPLORE_DROPSCREEN_Leaderboard"),
+    (0x07f, "EXPLORE_DROPSCREEN_LeaderboardGhosts"),
+    (0x080, "EXPLORE_DROPSCREEN_LeaderboardHeading"),
+    (0x081, "EXPLORE_DROPSCREEN_LeaderboardNextPageString"),
+    (0x082, "EXPLORE_DROPSCREEN_LeaderboardPrevPageString"),
+    (0x083, "EXPLORE_DROPSCREEN_LeaderboardReset"),
+    (0x084, "EXPLORE_DROPSCREEN_LeaderboardRiderLabel"),
+    (0x085, "EXPLORE_DROPSCREEN_LeaderboardScoreLabel"),
+    (0x086, "EXPLORE_DROPSCREEN_LeaderboardUserRow"),
+    (0x087, "EXPLORE_DROPSCREEN_NumFriendsGeoCaches"),
+    (0x088, "EXPLORE_DROPSCREEN_ShowGoalBodyIcon"),
+    (0x089, "EXPLORE_GoalHolderGhostSource"),
+    (0x08a, "EXPLORE_GoalHolderId"),
+    (0x08b, "EXPLORE_GoalScore"),
+    (0x08c, "EXPLORE_GoldScore"),
+    (0x08d, "EXPLORE_ModeDataIsEnabled"),
+    (0x08e, "EXPLORE_PeakAsset"),
+    (0x08f, "EXPLORE_PeakDescription"),
+    (0x090, "EXPLORE_PeakName"),
+    (0x091, "EXPLORE_PeakTitle"),
+    (0x092, "EXPLORE_RangeDataIsEnabled"),
+    (0x093, "EXPLORE_RecordsHeld"),
+    (0x094, "EXPLORE_RivalPanelData"),
+    (0x095, "EXPLORE_RivalScore"),
+    (0x096, "EXPLORE_SilverScore"),
+    (0x097, "FE_BankAmount"),
+    (0x098, "FE_DisplaySet"),
+    (0x099, "FE_DisplayHeight"),
+    (0x09a, "FE_DisplayWidth"),
+    (0x09b, "FE_OffsetX"),
+    (0x09c, "FE_OffsetY"),
+    (0x09d, "FE_PopupBody"),
+    (0x09e, "FE_ShowBusyIcon"),
+    (0x09f, "FE_ShowBusyIconText"),
+    (0x0a0, "FE_ShowBusyIcon_LoadScreen"),
+    (0x0a1, "FE_POPUP_RESTART_NeverShowAgain"),
+    (0x0a2, "FE_POPUP_LOW_SURVIVE_NeverShowAgain"),
+    (0x0a3, "FLOW_PlayMovie"),
+    (0x0a4, "FLOW_PlayMovieName"),
+    (0x0a5, "FLOW_CampaignMenuEnabled"),
+    (0x0a6, "FLOW_ExploreMenuEnabled"),
+    (0x0a7, "FLOW_GlobalEventsMenuEnabled"),
+    (0x0a8, "FLOW_GotoGame"),
+    (0x0a9, "FLOW_PostRaceMenuOptions"),
+    (0x0aa, "FLOW_RecieveNotifications"),
+    (0x0ab, "GAMESETUPDATA_CharacterKey"),
+    (0x0ac, "GAMESETUPDATA_HelicopterAudioKey"),
+    (0x0ad, "GAMESETUPDATA_HelicopterRenderKey"),
+    (0x0ae, "GEOCACHE_ActiveNumber"),
+    (0x0af, "GEOCACHE_TimeRemaining"),
+    (0x0b0, "GEOCACHE_NumCollected"),
+    (0x0b1, "GEOCACHE_NumSurvived"),
+    (0x0b2, "GEOCACHE_CollectedBy"),
+    (0x0b3, "GEOCACHE_CollectedEarnings"),
+    (0x0b4, "GEOCACHE_SurvivedEarnings"),
+    (0x0b5, "GEOCACHE_ResultList"),
+    (0x0b6, "GLOBE_DataList"),
+    (0x0b7, "GLOBE_DataListType"),
+    (0x0b8, "GLOBE_DropId"),
+    (0x0b9, "GLOBE_DropIndicatorCoordinateX"),
+    (0x0ba, "GLOBE_DropIndicatorCoordinateY"),
+    (0x0bb, "GLOBE_DropName"),
+    (0x0bc, "GLOBE_DropPanelData"),
+    (0x0bd, "GLOBE_ExploreDropPurchasedAnimKey"),
+    (0x0be, "GLOBE_InputLockCount"),
+    (0x0bf, "GLOBE_IsTransitioning"),
+    (0x0c0, "SPONSOREDGLOBE_IsTransitioning"),
+    (0x0c1, "GLOBE_PeakId"),
+    (0x0c2, "GLOBE_PeakName"),
+    (0x0c3, "GLOBE_ProgressionAnimComplete"),
+    (0x0c4, "GLOBE_ProgressionAnimKey"),
+    (0x0c5, "GLOBE_ProgressionAnimType"),
+    (0x0c6, "GLOBE_RangeId"),
+    (0x0c7, "GLOBE_RangeName"),
+    (0x0c8, "GLOBE_RecommendationBody"),
+    (0x0c9, "GLOBE_RecommendationDropBody"),
+    (0x0ca, "GLOBE_RecommendationEnabled"),
+    (0x0cb, "GLOBE_RecommendationGamertagIcon"),
+    (0x0cc, "GLOBE_RecommendationGamertagId"),
+    (0x0cd, "GLOBE_RecommendationGamertagName"),
+    (0x0ce, "GLOBE_RecommendationTitle"),
+    (0x0cf, "GLOBE_RecommendationTitleIcon"),
+    (0x0d0, "GLOBE_TwitterFeedWallItemIsActive"),
+    (0x0d1, "GLOBE_TwitterFeedWallItemId"),
+    (0x0d2, "GLOBE_TwitterFeedWallItem"),
+    (0x0d3, "HUDMESSAGE_DropsSurvivedLabel"),
+    (0x0d4, "HUDMESSAGE_DropsSurvivedText"),
+    (0x0d5, "HUDMESSAGE_IsEnabled"),
+    (0x0d6, "HUDMESSAGE_IsSurvivalLoopMsg"),
+    (0x0d7, "HUDMESSAGE_Message"),
+    (0x0d8, "HUDMESSAGE_Title"),
+    (0x0d9, "HUDMESSAGE_TotalDescentLabel"),
+    (0x0da, "HUDMESSAGE_TotalDescentText"),
+    (0x0db, "HUDMESSAGE_RIVAL_GamerTagIcon"),
+    (0x0dc, "HUDMESSAGE_RIVAL_IsEnabled"),
+    (0x0dd, "HUDMESSAGE_RIVAL_RewardHeading"),
+    (0x0de, "HUDMESSAGE_RIVAL_RewardValue"),
+    (0x0df, "HUDMESSAGE_RIVAL_RivalName"),
+    (0x0e0, "HUDMESSAGE_RIVAL_Title"),
+    (0x0e1, "HUD_Armour"),
+    (0x0e2, "HUD_AwesomeWarnTier"),
+    (0x0e3, "HUD_BoostNotification"),
+    (0x0e4, "HUD_BoostNotificationEnabled"),
+    (0x0e5, "HUD_BoostPercent"),
+    (0x0e6, "HUD_ComboBonusPoints"),
+    (0x0e7, "HUD_ComboCurrentTimerPercentage"),
+    (0x0e8, "HUD_ComboIndicatorActive"),
+    (0x0e9, "HUD_ComboLevel"),
+    (0x0ea, "HUD_ComboSuccess"),
+    (0x0eb, "HUD_ComboTotalPoints"),
+    (0x0ec, "HUD_ComboTrickList"),
+    (0x0ed, "HUD_ComboTrickPoints"),
+    (0x0ee, "HUD_DescentActive"),
+    (0x0ef, "HUD_DynamicLeaderboardEnabled"),
+    (0x0f0, "HUD_EXPLORE_LeaderboardIsActive"),
+    (0x0f1, "HUD_EndElevation"),
+    (0x0f2, "HUD_EventTimerActive"),
+    (0x0f3, "HUD_EventTimer_ShowSponsor"),
+    (0x0f4, "HUD_EventTimer_SponsorImage"),
+    (0x0f5, "HUD_EventTimer_HideToAvoidScreenOverlap"),
+    (0x0f6, "HUD_FinishMessage"),
+    (0x0f7, "HUD_FinishMessageActive"),
+    (0x0f8, "HUD_FlowLevel"),
+    (0x0f9, "HUD_Ghost1Name"),
+    (0x0fa, "HUD_Ghost1Rank"),
+    (0x0fb, "HUD_Ghost1Time"),
+    (0x0fc, "HUD_Ghost2Name"),
+    (0x0fd, "HUD_Ghost2Rank"),
+    (0x0fe, "HUD_Ghost2Time"),
+    (0x0ff, "HUD_GhostList"),
+    (0x100, "HUD_GhostTime"),
+    (0x101, "HUD_HeadLampLevel"),
+    (0x102, "HUD_Health"),
+    (0x103, "HUD_HealthMax"),
+    (0x104, "HUD_IceAxeEffectiveness"),
+    (0x105, "HUD_IsAwesome"),
+    (0x106, "HUD_IsBoosting"),
+    (0x107, "HUD_IsDeathPermanent"),
+    (0x108, "HUD_IsEnabled"),
+    (0x109, "HUD_IsOxygenUseRequested"),
+    (0x10a, "HUD_IsPlayingScoreAnim"),
+    (0x10b, "HUD_IsRewinding"),
+    (0x10c, "HUD_IsSuperAwesome"),
+    (0x10d, "HUD_IsThermalRequired"),
+    (0x10e, "HUD_LEADERBOARD_UnitsString"),
+    (0x10f, "HUD_LeaderIsActive"),
+    (0x110, "HUD_LeaderName"),
+    (0x111, "HUD_LeaderReward"),
+    (0x112, "HUD_LeaderTime"),
+    (0x113, "HUD_Leaderboard"),
+    (0x114, "HUD_LeaderboardIsActive"),
+    (0x115, "HUD_MetersActive"),
+    (0x116, "HUD_NISPromptActive"),
+    (0x117, "HUD_NISPromptCallout"),
+    (0x118, "HUD_NISPromptMessage"),
+    (0x119, "HUD_NISPromptPopupIsActive"),
+    (0x11a, "HUD_NISTitleActive"),
+    (0x11b, "HUD_NISTitleEnabled"),
+    (0x11c, "HUD_NISTitleInitialized"),
+    (0x11d, "HUD_NISTitleMessage"),
+    (0x11e, "HUD_NONISPROMPT"),
+    (0x11f, "HUD_OxygenTankLevel"),
+    (0x120, "HUD_PlayerDescent"),
+    (0x121, "HUD_PlayerDescentWithLaps"),
+    (0x122, "HUD_PlayerRank"),
+    (0x123, "HUD_PlayerSpeed"),
+    (0x124, "HUD_PulseGoggleLevel"),
+    (0x125, "HUD_RaceStarted"),
+    (0x126, "HUD_RaceTime"),
+    (0x127, "HUD_RankIsActive"),
+    (0x128, "HUD_Ready"),
+    (0x129, "HUD_RewindCount"),
+    (0x12a, "HUD_RewindCountEnabled"),
+    (0x12b, "HUD_RewindCountInfinite"),
+    (0x12c, "HUD_RewindCountInitial"),
+    (0x12d, "HUD_RewindIsActive"),
+    (0x12e, "HUD_RewindPosX"),
+    (0x12f, "HUD_RewindPosY"),
+    (0x130, "HUD_RewindScore"),
+    (0x131, "HUD_SPLITS_SplitsCallout"),
+    (0x132, "HUD_SPLITS_SplitsCalloutEnabled"),
+    (0x133, "HUD_SPLITS_SplitsCalloutForceOff"),
+    (0x134, "HUD_Score"),
+    (0x135, "HUD_ScoreActive"),
+    (0x136, "HUD_ScoreString1"),
+    (0x137, "HUD_ScoreString2"),
+    (0x138, "HUD_ScoreString3"),
+    (0x139, "HUD_ScoreString4"),
+    (0x13a, "HUD_ScoreTimerActive"),
+    (0x13b, "HUD_SpeedActive"),
+    (0x13c, "HUD_StartElevation"),
+    (0x13d, "HUD_SuperAwesomeActivationPercentage"),
+    (0x13e, "HUD_Temperature"),
+    (0x13f, "HUD_TemperatureMax"),
+    (0x140, "HUD_TimeActive"),
+    (0x141, "HUD_TombstoneList"),
+    (0x142, "HUD_TrickAirDist"),
+    (0x143, "HUD_TrickAirPosX"),
+    (0x144, "HUD_TrickAirPosY"),
+    (0x145, "HUD_TrickFlipOrSpin"),
+    (0x146, "HUD_TrickGrabName"),
+    (0x147, "HUD_TrickGrabPosX"),
+    (0x148, "HUD_TrickGrabPosY"),
+    (0x149, "HUD_TrickIndicatorActive"),
+    (0x14a, "HUD_TrickIsDuplicate"),
+    (0x14b, "HUD_TrickRotationDegrees"),
+    (0x14c, "HUD_TrickRotationPosX"),
+    (0x14d, "HUD_TrickRotationPosY"),
+    (0x14e, "HUD_TrickTier"),
+    (0x14f, "HUD_WingsuitActive"),
+    (0x150, "HUD_WingsuitEffectiveness"),
+    (0x151, "HUD_WingsuitTimerPosX"),
+    (0x152, "HUD_WingsuitTimerPosY"),
+    (0x153, "HUD_WingsuitUsage"),
+    (0x154, "KEYBOARD_result"),
+    (0x155, "KEYBOARD_resultstring"),
+    (0x156, "LIVEEVENT_DropCostRange"),
+    (0x157, "LIVEEVENT_DropDataIsEnabled"),
+    (0x158, "LIVEEVENT_DROPSCREEN_CustomEventKeys"),
+    (0x159, "LIVEEVENT_DROPSCREEN_CustomEventNames"),
+    (0x15a, "LIVEEVENT_DROPSCREEN_IsCustomEvent"),
+    (0x15b, "LIVEEVENT_DROPSCREEN_IsCustomSeed"),
+    (0x15c, "LIVEEVENT_DROPSCREEN_SettingWinnerTakeAll"),
+    (0x15d, "LIVEEVENT_DROPSCREEN_SettingShowGhost"),
+    (0x15e, "LIVEEVENT_DROPSCREEN_SettingNetworkSize"),
+    (0x15f, "LIVEEVENT_DROPSCREEN_SettingRewindEnabled"),
+    (0x160, "LIVEEVENT_DROPSCREEN_SettingCountDownSpeedH2H"),
+    (0x161, "LIVEEVENT_DROPSCREEN_GoalHeadingIcon"),
+    (0x162, "LIVEEVENT_DROPSCREEN_LeaderboardGamertagIconList"),
+    (0x163, "LIVEEVENT_DROPSCREEN_LeaderboardGamertagNameList"),
+    (0x164, "LIVEEVENT_DROPSCREEN_LeaderboardGradeList"),
+    (0x165, "LIVEEVENT_DROPSCREEN_LeaderboardGradeTextList"),
+    (0x166, "LIVEEVENT_DROPSCREEN_LeaderboardHeading"),
+    (0x167, "LIVEEVENT_DROPSCREEN_LeaderboardPlayerRank"),
+    (0x168, "LIVEEVENT_DROPSCREEN_LeaderboardOnlineStatusList"),
+    (0x169, "LIVEEVENT_DROPSCREEN_LeaderboardScoreList"),
+    (0x16a, "LIVEEVENT_DROPSCREEN_durationTimeDisplayText"),
+    (0x16b, "LIVEEVENT_DROPSCREEN_remainingTimeDisplayText"),
+    (0x16c, "LIVEEVENT_DROPSCREEN_remainingTimeState"),
+    (0x16d, "LIVEEVENT_IsEventTimeZero"),
+    (0x16e, "LIVEEVENT_IsEventFinished"),
+    (0x16f, "LIVEEVENT_LeaderGamertag"),
+    (0x170, "LIVEEVENT_LeaderScore"),
+    (0x171, "LIVEEVENT_LeaderboardEnabled"),
+    (0x172, "LIVEEVENT_LeaderboardUseCompactState"),
+    (0x173, "LIVEEVENT_LifetimeEarnings"),
+    (0x174, "LIVEEVENT_ModeDataIsEnabled"),
+    (0x175, "LIVEEVENT_NextBracketEarnings"),
+    (0x176, "LIVEEVENT_NextBracketEarningsLoc"),
+    (0x177, "LIVEEVENT_NextBracketScore"),
+    (0x178, "LIVEEVENT_NextBracket"),
+    (0x179, "LIVEEVENT_NumCustomEvents"),
+    (0x17a, "LIVEEVENT_NumFriendsCompeting"),
+    (0x17b, "LIVEEVENT_NumLiveEvents"),
+    (0x17c, "LIVEEVENT_NumUserActiveEvents"),
+    (0x17d, "LIVEEVENT_NumUsers"),
+    (0x17e, "LIVEEVENT_PotSize"),
+    (0x17f, "LIVEEVENT_PotSizeRange"),
+    (0x180, "LIVEEVENT_RangeDataIsEnabled"),
+    (0x181, "LIVEEVENT_TopFriendsList"),
+    (0x182, "LIVEEVENT_UserBest"),
+    (0x183, "LIVEEVENT_UserBestString"),
+    (0x184, "LIVEEVENT_UserBracket"),
+    (0x185, "LIVEEVENT_UserBracketBestResultLabel"),
+    (0x186, "LIVEEVENT_UserBracketIcon"),
+    (0x187, "LIVEEVENT_UserBracketString"),
+    (0x188, "LIVEEVENT_UserPotShare"),
+    (0x189, "LIVEEVENT_UserPotShareLocalized"),
+    (0x18a, "LIVEEVENT_UserRank"),
+    (0x18b, "LIVEEVENT_currentscore"),
+    (0x18c, "LIVEEVENT_dropname"),
+    (0x18d, "LIVEEVENT_EndedWhilePaused"),
+    (0x18e, "LIVEEVENT_eventname"),
+    (0x18f, "LIVEEVENT_iseventover"),
+    (0x190, "LIVEEVENT_peakname"),
+    (0x191, "LIVEEVENT_postresult"),
+    (0x192, "LIVEEVENT_prevbest"),
+    (0x193, "LIVEEVENT_prevrank"),
+    (0x194, "LIVEEVENT_remainingms"),
+    (0x195, "LIVEEVENT_duration"),
+    (0x196, "LIVEEVENT_resetcost"),
+    (0x197, "LIVEEVENT_ResultsScore"),
+    (0x198, "LIVEEVENT_scoreid"),
+    (0x199, "LIVEEVENT_CreateCost"),
+    (0x19a, "LIVEEVENT_CreateDuration"),
+    (0x19b, "LIVEEVENT_CreateH2HEvent"),
+    (0x19c, "LIVEEVENT_CreateMaxGearLevel"),
+    (0x19d, "LIVEEVENT_CreateType"),
+    (0x19e, "LIVEEVENT_CreateHideLeaderboard"),
+    (0x19f, "LIVEEVENT_CreateShowLeaderGhost"),
+    (0x1a0, "LIVEEVENT_CreateWinnerTakeAll"),
+    (0x1a1, "LIVEEVENT_CreateNetworkSize"),
+    (0x1a2, "LIVEEVENT_CreateHeatTimer"),
+    (0x1a3, "LIVEEVENT_CreateDisallowGear"),
+    (0x1a4, "LIVEEVENT_CreateDisallowWingsuit"),
+    (0x1a5, "LIVEEVENT_CreateDisallowRewind"),
+    (0x1a6, "LIVEEVENT_BracketPlayerScore"),
+    (0x1a7, "LIVEEVENT_InGameLeaderboardBrackets"),
+    (0x1a8, "LIVEEVENT_IsHeadToHeadEnabled"),
+    (0x1a9, "LIVEEVENT_IsHeadToHeadEvent"),
+    (0x1aa, "LIVEEVENT_IsHeadToHeadHeatFinished"),
+    (0x1ab, "LIVEEVENT_HeadToHeadServerState"),
+    (0x1ac, "LIVEEVENT_ProjectedCurrentRunBracketIndex"),
+    (0x1ad, "LIVEEVENT_ShowLeaderGhost"),
+    (0x1ae, "LIVEEVENT_ShowLeaderboard"),
+    (0x1af, "LIVEEVENT_DisallowWingSuit"),
+    (0x1b0, "LIVEEVENT_DisallowIceAxe"),
+    (0x1b1, "LIVEEVENT_DisallowArmour"),
+    (0x1b2, "LIVEEVENT_DisallowThermal"),
+    (0x1b3, "LIVEEVENT_DisallowOxygen"),
+    (0x1b4, "LIVEEVENT_DisallowHeadLamp"),
+    (0x1b5, "LIVEEVENT_DisallowPulseGoggles"),
+    (0x1b6, "LIVEEVENT_DisallowRewind"),
+    (0x1b7, "LIVEEVENT_GearLevelRestriction"),
+    (0x1b8, "LIVEEVENT_Ended_Message"),
+    (0x1b9, "LOADING_QuickSelect"),
+    (0x1ba, "LOADING_InLoadingScreen"),
+    (0x1bb, "LOGIN_DisplayBanner"),
+    (0x1bc, "LOGIN_ShowBanner"),
+    (0x1bd, "LOGIN_BannerLoaded"),
+    (0x1be, "MODE_ispostcompleted"),
+    (0x1bf, "MODE_ispostsuccessful"),
+    (0x1c0, "NAVIGATE_LockInputForMainMenu"),
+    (0x1c1, "NAVIGATE_PendingNavigation"),
+    (0x1c2, "NAVIGATE_PendingSplashScreenRemove"),
+    (0x1c3, "NIS_IsActive"),
+    (0x1c4, "PAUSE_IsInSysMenu"),
+    (0x1c5, "PAUSE_IsInPauseMenu"),
+    (0x1c6, "PAUSE_IsExitingBE"),
+    (0x1c7, "PAUSE_MenuDisable"),
+    (0x1c8, "POPUP_dialogbuttons"),
+    (0x1c9, "POPUP_dialogdefaultbutton"),
+    (0x1ca, "POPUP_dialogimageasset"),
+    (0x1cb, "POPUP_dialogmsg"),
+    (0x1cc, "POPUP_disable_input"),
+    (0x1cd, "POPUP_isActive"),
+    (0x1ce, "POPUP_type"),
+    (0x1cf, "RADIO_IsEnabled"),
+    (0x1d0, "RADIO_IsUserInGroup"),
+    (0x1d1, "RADIO_IsListValid"),
+    (0x1d2, "RADIO_ListIndex"),
+    (0x1d3, "RADIO_List"),
+    (0x1d4, "RADIO_JoinResult"),
+    (0x1d5, "RECOMMENDS_isRival"),
+    (0x1d6, "RECOMMENDS_recommendationDescription"),
+    (0x1d7, "RECOMMENDS_recommendationList"),
+    (0x1d8, "RECOMMENDS_recommendationTitle"),
+    (0x1d9, "RENDER_isWideScreen"),
+    (0x1da, "RESULT_BONUS_DescriptionList"),
+    (0x1db, "RESULT_BONUS_DescriptionRewardList"),
+    (0x1dc, "RESULT_BONUS_DescriptionValueList"),
+    (0x1dd, "RESULT_BONUS_Heading"),
+    (0x1de, "RESULT_BONUS_IconList"),
+    (0x1df, "RESULT_BONUS_LabelList"),
+    (0x1e0, "RESULT_BONUS_TotalLabel"),
+    (0x1e1, "RESULT_BONUS_TotalRewardListRaw"),
+    (0x1e2, "RESULT_BONUS_ZeroCredits"),
+    (0x1e3, "RESULT_CampaignTrackSuccess"),
+    (0x1e4, "RESULT_DeathBody"),
+    (0x1e5, "RESULT_Descended"),
+    (0x1e6, "RESULT_GameMode"),
+    (0x1e7, "RESULT_GOAL_Heading"),
+    (0x1e8, "RESULT_GOAL_Icon"),
+    (0x1e9, "RESULT_GOAL_IsComplete"),
+    (0x1ea, "RESULT_GOAL_PlayerScore"),
+    (0x1eb, "RESULT_GOAL_PlayerScoreLabel"),
+    (0x1ec, "RESULT_GOAL_Reward"),
+    (0x1ed, "RESULT_GOAL_SuccessLabel"),
+    (0x1ee, "RESULT_GOAL_TargetLabel"),
+    (0x1ef, "RESULT_GOAL_TargetScore"),
+    (0x1f0, "RESULT_GOAL_Medal"),
+    (0x1f1, "RESULT_LEADERBOARD_BracketList"),
+    (0x1f2, "RESULT_LEADERBOARD_IsEnabled"),
+    (0x1f3, "RESULT_LEADERBOARD_Leaderboard"),
+    (0x1f4, "RESULT_LEADERBOARD_TotalPassedCount"),
+    (0x1f5, "RESULT_LEADERBOARD_TotalReward"),
+    (0x1f6, "RESULT_LEVELUP_CharacterPic"),
+    (0x1f7, "RESULT_LEVELUP_OldPercent"),
+    (0x1f8, "RESULT_LEVELUP_OldLevel"),
+    (0x1f9, "RESULT_LEVELUP_NewPercent"),
+    (0x1fa, "RESULT_LEVELUP_NewLevel"),
+    (0x1fb, "RESULT_LEVELUP_XpGained"),
+    (0x1fc, "RESULT_MoneyPrevious"),
+    (0x1fd, "RESULT_Points"),
+    (0x1fe, "RESULT_RewindCount"),
+    (0x1ff, "RESULT_ScreenDataReadyForPublish"),
+    (0x200, "RESULT_Time"),
+    (0x201, "RESULT_UnlockItemList"),
+    (0x202, "SETTINGS_GAMEPLAY_ControllerScheme"),
+    (0x203, "SETTINGS_GAMEPLAY_ResetTutorialMessages"),
+    (0x204, "SETTINGS_SettingsCategory"),
+    (0x205, "SETTINGS_IsInPauseMenu"),
+    (0x206, "ONLINE_RECONNECTING_MODE"),
+    (0x207, "SSXLOGIN_TOS_TEXT_PTR"),
+    (0x208, "SSXLOGIN_PRIVACY_TEXT_PTR"),
+    (0x209, "SSXLOGIN_LEGAL_DOC_TYPE"),
+    (0x20a, "SSXLOGIN_OPERATION_MODE"),
+    (0x20b, "SSXLOGIN_PERSONA_NAME"),
+    (0x20c, "SSXLOGIN_EMAIL"),
+    (0x20d, "SSXLOGIN_PASSWORD"),
+    (0x20e, "SSXLOGIN_OLD_PASSWORD"),
+    (0x20f, "SSXLOGIN_RECONFIRM_PASSWORD"),
+    (0x210, "SSXLOGIN_EA_EMAIL_ALLOWED"),
+    (0x211, "SSXLOGIN_THIRD_PARTY_EMAIL_ALLOWED"),
+    (0x212, "SSXLOGIN_DISPLAY_EA_EMAIL_OPTION"),
+    (0x213, "SSXLOGIN_DISPLAY_THIRD_PARTY_EMAIL_OPTION"),
+    (0x214, "SSXLOGIN_EMAIL_PASSWORD_ERROR_PROMPT_TYPE"),
+    (0x215, "SSXLOGIN_LOGIN_ERR_CODE"),
+    (0x216, "SSXLOGIN_LOGIN_ERR_LOC_ID"),
+    (0x217, "SSXLOGIN_LOGIN_ERR_INTERNAL_NAME"),
+    (0x218, "SSXLOGIN_LOGIN_ERR_RETRY_LOC_ID"),
+    (0x219, "SSXLOGIN_LOGIN_ERR_CANCEL_LOC_ID"),
+    (0x21a, "SSXLOGIN_LOGIN_ERR_EXITLOGIN_LOC_ID"),
+    (0x21b, "SSXLOGIN_LOGIN_INFO_CODE"),
+    (0x21c, "SSXLOGIN_LOGIN_INFO_TITLE_LOC_ID"),
+    (0x21d, "SSXLOGIN_LOGIN_INFO_TITLE_LOC"),
+    (0x21e, "SSXLOGIN_LOGIN_INFO_SUBTITLE_LOC_ID"),
+    (0x21f, "SSXLOGIN_LOGIN_INFO_SUBTITLE_LOC"),
+    (0x220, "SSXLOGIN_LOGIN_INFO_LOC_ID"),
+    (0x221, "SSXLOGIN_LOGIN_INFO_LOC"),
+    (0x222, "SSXLOGIN_LOGIN_INFO_OK_LOC_ID"),
+    (0x223, "TRACK_PopulateIndex"),
+    (0x224, "TRACK_PopulateKey"),
+    (0x225, "TUTORIALGEAR_Entry"),
+    (0x226, "TUTORIALHINT_Key"),
+    (0x227, "TUTORIALHINT_Desc"),
+    (0x228, "TUTORIALHINT_NoInput"),
+    (0x229, "TUTORIALHINT_IsDone"),
+    (0x22a, "TUTORIALPOPUP_Icon"),
+    (0x22b, "TUTORIALPOPUP_IsEnabled"),
+    (0x22c, "TUTORIALPOPUP_MenuType"),
+    (0x22d, "TUTORIALPOPUP_Message"),
+    (0x22e, "TUTORIALPOPUP_LowerMessage"),
+    (0x22f, "TUTORIALPOPUP_Title"),
+    (0x230, "TUTORIALTRICK_IsDirty"),
+    (0x231, "TUTORIALTRICK_IsEnabled"),
+    (0x232, "TUTORIALTRICK_Help"),
+    (0x233, "TUTORIALTRICK_Objective"),
+    (0x234, "TUTORIALTRICK_Summary"),
+    (0x235, "TUTORIALTRICK_Success"),
+    (0x236, "TUTORIALTRICK_ButtonId"),
+    (0x237, "TUTORIALTRICK_ButtonLocation"),
+    (0x238, "TUTORIALTRICK_ButtonString"),
+    (0x239, "TUTORIALTRICK_TweakLeft"),
+    (0x23a, "TUTORIALTRICK_TweakRight"),
+    (0x23b, "USER_bank"),
+    (0x23c, "USER_controllerid"),
+    (0x23d, "USER_controllerid_selected"),
+    (0x23e, "USER_gamertag"),
+    (0x23f, "USER_imageurl"),
+    (0x240, "USER_isonlinenabled"),
+    (0x241, "USER_hasonlineprivilege"),
+    (0x242, "USER_onlinestatus"),
+    (0x243, "USER_EAServerNotAvailable"),
+    (0x244, "USER_reserved_drop_cost"),
+    (0x245, "WALL_DestScreenIfBypassingWall"),
+    (0x246, "GAMESETUPDATA_Board"),
+    (0x247, "GAMESETUPDATA_Wingsuit"),
+    (0x248, "GAMESETUPDATA_IceAxe"),
+    (0x249, "GAMESETUPDATA_Armour"),
+    (0x24a, "GAMESETUPDATA_Thermal"),
+    (0x24b, "GAMESETUPDATA_Oxygen"),
+    (0x24c, "GAMESETUPDATA_HeadLamp"),
+    (0x24d, "GAMESETUPDATA_PulseGoggles"),
+    (0x24e, "GAMESETUPDATA_Boost1"),
+    (0x24f, "GAMESETUPDATA_Boost2"),
+    (0x250, "GAMESETUPDATA_Boost3"),
+    (0x251, "GAMESETUPDATA_Boost4"),
+    (0x252, "GAMESETUPDATA_Jacket"),
+    (0x253, "GAMESETUPDATA_Pants"),
+    (0x254, "GAMESETUPDATA_SmokeCanister"),
+];
+
+pub const UI_VALUE_KEYS_3_02_ONLY: [(u16, &str); 19] = [
+    (0x242, "BOOT_ESRBPlayed"),
+    (0x243, "BOOT_ScreenHandleInput"),
+    (0x244, "BOOT_PlayScreenIntro"),
+    (0x245, "BOOT_AttractVideoStarted"),
+    (0x246, "LIVEEVENT_DROPSCREEN_SettingCountDownSpeedH2H"),
+    (0x247, "LIVEEVENT_CreateH2HEvent"),
+    (0x248, "LIVEEVENT_CreateHeatTimer"),
+    (0x249, "LIVEEVENT_CreateDisallowGear"),
+    (0x24a, "LIVEEVENT_IsHeadToHeadEnabled"),
+    (0x24b, "LIVEEVENT_IsHeadToHeadEvent"),
+    (0x24c, "LIVEEVENT_IsHeadToHeadHeatFinished"),
+    (0x24d, "LIVEEVENT_HeadToHeadServerState"),
+    (0x24e, "RADIO_IsEnabled"),
+    (0x24f, "RADIO_IsUserInGroup"),
+    (0x250, "RADIO_IsListValid"),
+    (0x251, "RADIO_ListIndex"),
+    (0x252, "RADIO_List"),
+    (0x253, "RADIO_JoinResult"),
+    (0x254, "TUTORIALHINT_Desc"),
+];
+
+// PORT(choice): the port's UI table keeps one key space for every image: a name the disc registers is keyed by its disc
+// id, a name only 3.02 registers by [`UI_VALUE_KEYS_3_02_ONLY`]'s key after the disc's last id; nothing saved, sent or
+// shown carries a key (chunk 9 stores values, the movies bind through the providers, a script reads by name). The
+// console had one table per image, indexed by that image's ids (the disc's 0x8256CAA8, 3.02's TU2 0x82537670).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Registry {
+    #[default]
+    Disc,
+    Tu302,
+}
+
+static SLOTS_3_02: [(u16, &str); 597] = slots_3_02();
+
+const fn slots_3_02() -> [(u16, &'static str); 597] {
+    let mut out = [(0u16, ""); 597];
+    let mut i = 0;
+    while i < UI_VALUE_NAMES.len() {
+        out[i] = UI_VALUE_NAMES[i];
+        i += 1;
+    }
+    let mut j = 0;
+    while j < UI_VALUE_KEYS_3_02_ONLY.len() {
+        out[i + j] = UI_VALUE_KEYS_3_02_ONLY[j];
+        j += 1;
+    }
+    out
+}
+
+impl Registry {
+    pub fn of(executable: ssx_physics::executable::Executable) -> Self {
+        if executable.title_update == Some(ssx_physics::executable::TITLE_UPDATE_3_02) {
+            Self::Tu302
+        } else {
+            Self::Disc
+        }
+    }
+
+    pub fn image_names(self) -> &'static [(u16, &'static str)] {
+        match self {
+            Self::Disc => UI_VALUE_NAMES,
+            Self::Tu302 => UI_VALUE_NAMES_3_02,
+        }
+    }
+
+    pub fn names(self) -> &'static [(u16, &'static str)] {
+        match self {
+            Self::Disc => UI_VALUE_NAMES,
+            Self::Tu302 => &SLOTS_3_02,
+        }
+    }
+
+    pub fn key(self, name: &str) -> Option<u16> {
+        self.names().iter().find(|&&(_, n)| n == name).map(|&(k, _)| k)
+    }
+
+    pub fn name(self, key: u16) -> Option<&'static str> {
+        let names = self.names();
+        names.binary_search_by_key(&key, |&(k, _)| k).ok().map(|i| names[i].1)
+    }
+
+    pub fn image_id(self, key: u16) -> Option<u16> {
+        let name = self.name(key)?;
+        self.image_names().iter().find(|&&(_, n)| n == name).map(|&(id, _)| id)
+    }
+
+    pub fn key_of_image_id(self, id: u16) -> Option<u16> {
+        let names = self.image_names();
+        let name = names.binary_search_by_key(&id, |&(i, _)| i).ok().map(|i| names[i].1)?;
+        self.key(name)
+    }
+}
+
+pub const fn ui_key(name: &str) -> u16 {
+    let mut i = 0;
+    while i < UI_VALUE_NAMES.len() {
+        if same(UI_VALUE_NAMES[i].1, name) {
+            return UI_VALUE_NAMES[i].0;
+        }
+        i += 1;
+    }
+    let mut j = 0;
+    while j < UI_VALUE_KEYS_3_02_ONLY.len() {
+        if same(UI_VALUE_KEYS_3_02_ONLY[j].1, name) {
+            return UI_VALUE_KEYS_3_02_ONLY[j].0;
+        }
+        j += 1;
+    }
+    panic!("not a name of the UI value registrations")
+}
+
+const fn same(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ssx_physics::executable::Executable;
+    use std::collections::{BTreeMap, BTreeSet};
+
+    #[test]
+    fn the_3_02_registration_holds_the_disc_s_names_and_19_more() {
+        assert_eq!(UI_VALUE_NAMES_3_02.len(), 597);
+        assert!(UI_VALUE_NAMES_3_02.iter().enumerate().all(|(i, &(id, _))| usize::from(id) == i));
+        let disc: BTreeMap<&str, u16> = UI_VALUE_NAMES.iter().map(|&(id, n)| (n, id)).collect();
+        let tu: BTreeMap<&str, u16> = UI_VALUE_NAMES_3_02.iter().map(|&(id, n)| (n, id)).collect();
+        assert_eq!((disc.len(), tu.len()), (578, 597), "unique names");
+        assert!(disc.keys().all(|n| tu.contains_key(n)), "no name gone");
+        let own: Vec<(u16, &str)> =
+            UI_VALUE_NAMES_3_02.iter().copied().filter(|(_, n)| !disc.contains_key(n)).collect();
+        assert_eq!(own.iter().map(|o| o.1).collect::<Vec<_>>(), UI_VALUE_KEYS_3_02_ONLY.map(|k| k.1).to_vec());
+        let mut shifts = BTreeMap::new();
+        for (n, &id) in &disc {
+            *shifts.entry(tu[n] - id).or_insert(0) += 1;
+        }
+        let expected = [(0, 49), (4, 299), (5, 58), (6, 6), (8, 4), (12, 35), (18, 82), (19, 45)];
+        assert_eq!(shifts.into_iter().collect::<Vec<_>>(), expected.to_vec());
+    }
+
+    #[test]
+    fn the_slot_keys_are_the_disc_s_ids_then_3_02_s_own() {
+        let keys: Vec<u16> = Registry::Tu302.names().iter().map(|&(k, _)| k).collect();
+        assert_eq!(keys, (0..=0x254).collect::<Vec<u16>>());
+        let names: BTreeSet<&str> = Registry::Tu302.names().iter().map(|&(_, n)| n).collect();
+        let image: BTreeSet<&str> = UI_VALUE_NAMES_3_02.iter().map(|&(_, n)| n).collect();
+        assert_eq!(names, image);
+        assert_eq!(Registry::Disc.names(), UI_VALUE_NAMES);
+        assert_eq!(Registry::of(Executable::DISC), Registry::Disc);
+        assert_eq!(Registry::of(Executable::TITLE_UPDATE_1_02), Registry::Disc);
+        assert_eq!(Registry::of(Executable::TITLE_UPDATE_3_02), Registry::Tu302);
+    }
+
+    #[test]
+    fn a_key_names_each_image_s_id() {
+        for (name, disc, tu) in [
+            ("SETTINGS_GAMEPLAY_ControllerScheme", 0x1F0, 0x202),
+            ("FE_POPUP_LOW_SURVIVE_NeverShowAgain", 0x9E, 0xA2),
+            ("FE_POPUP_RESTART_NeverShowAgain", 0x9D, 0xA1),
+            ("HUD_EXPLORE_LeaderboardIsActive", 0xEC, 0xF0),
+            ("LIVEEVENT_CreateCost", 0x194, 0x199),
+            ("GLOBE_DropId", 0xB4, 0xB8),
+            ("ACTIVITYFEED_whileoutglobaleventearnings", 0x3, 0x3),
+            ("FE_BankAmount", 0x93, 0x97),
+        ] {
+            let key = ui_key(name);
+            assert_eq!(key, disc, "{name}");
+            assert_eq!(Registry::Disc.image_id(key), Some(disc), "{name}");
+            assert_eq!(Registry::Tu302.image_id(key), Some(tu), "{name}");
+            assert_eq!(Registry::Tu302.key_of_image_id(tu), Some(key), "{name}");
+        }
+        let h2h = ui_key("LIVEEVENT_IsHeadToHeadEnabled");
+        assert_eq!(h2h, 0x24A);
+        assert_eq!(Registry::Tu302.image_id(h2h), Some(0x1A8));
+        assert_eq!(Registry::Disc.image_id(h2h), None, "the disc has no such name");
+        assert_eq!(Registry::Disc.name(h2h), None);
+        assert_eq!(Registry::Tu302.key_of_image_id(0x1A8), Some(h2h));
+        let disc_1a8 = Registry::Disc.name(0x1A8).expect("the disc's 0x1A8");
+        assert_ne!(Registry::Tu302.image_id(0x1A8), Some(0x1A8), "{disc_1a8} moved");
+        assert_eq!(Registry::Tu302.key(disc_1a8), Some(0x1A8));
+        assert_eq!(Registry::Tu302.key_of_image_id(0x255), None);
+    }
+}

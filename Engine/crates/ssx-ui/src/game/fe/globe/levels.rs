@@ -1,7 +1,10 @@
 use ssx_assets::career::globe::Shot;
 
 use crate::game::fe::globe::nodes::stage_point;
-use crate::game::fe::globe::scene::{Camera, GlobeEntry, GlobeFlow, GlobeScene, SceneEvents, Segment, V3, mmul};
+use crate::game::fe::globe::scene::friends;
+use crate::game::fe::globe::scene::{
+    Camera, GlobeEntry, GlobeFlow, GlobeReads, GlobeScene, SceneEvents, Segment, V3, event_counts, mmul,
+};
 
 pub fn enter_message(level: u32) -> u32 {
     match level {
@@ -116,7 +119,6 @@ impl GlobeScene {
             return;
         }
         let Some((msg, node)) = self.queue.pop_front() else { return };
-        self.dispatches = self.dispatches.wrapping_add(1);
         self.state = msg;
         self.state_node = node;
         self.audio.globe_state(msg, &mut self.sounds);
@@ -164,6 +166,7 @@ impl GlobeScene {
 
     fn controller_message(&mut self, msg: u32, node: u32) {
         self.transition = 4;
+        self.transition_node = node;
         match msg {
             11 => self.follow_focus = false,
             12 => {
@@ -197,7 +200,7 @@ impl GlobeScene {
 
     pub fn set_widescreen(&mut self, widescreen: bool) {
         self.hd = widescreen;
-        self.nodes = crate::game::fe::globe::nodes::NodeMap::build(&self.data, widescreen);
+        self.nodes = crate::game::fe::globe::nodes::NodeMap::build(&self.data, widescreen, &self.inputs);
         if let Some(i) = self.scene_shot {
             // PORT(choice): a window crossing the 1.55 bound blends the scene's shot to the new display's (its target
             // raised by `up` on 4:3) in 1 s, as a peak's level does to its other peak shot; the console built the
@@ -208,6 +211,11 @@ impl GlobeScene {
         } else if self.scene_peak != 0 && !self.drop_level && self.nodes.peaks.contains_key(&self.scene_peak) {
             self.peak_focus_scene(self.scene_peak);
         }
+    }
+
+    pub fn rebuild_nodes(&mut self, inputs: crate::game::fe::globe::nodes::Inputs) {
+        self.inputs = inputs;
+        self.nodes = crate::game::fe::globe::nodes::NodeMap::build(&self.data, self.hd, &self.inputs);
     }
 
     fn drop_focus_scene(&mut self) {
@@ -452,7 +460,14 @@ impl Nearest {
 }
 
 impl GlobeScene {
-    pub fn update(&mut self, dt: f32, screen: u32, input: bool, flow: &dyn GlobeFlow) -> SceneEvents {
+    pub fn update(
+        &mut self,
+        dt: f32,
+        screen: u32,
+        input: bool,
+        flow: &dyn GlobeFlow,
+        reads: &dyn GlobeReads,
+    ) -> SceneEvents {
         self.time += dt;
         self.light.step(dt);
         self.postfx.step(dt);
@@ -463,6 +478,13 @@ impl GlobeScene {
         self.entity_update();
         self.dispatch();
         self.shots.step(dt, &mut self.audio);
+        let running = self.busy();
+        if running && !self.transition_posted {
+            self.transition_posted = true;
+        } else if !running && self.transition_posted {
+            self.transition_posted = false;
+            ev.transition_finished = Some(self.transition_node);
+        }
         if self.transition > 0 && self.shots.total <= 0.0 {
             self.transition -= 1;
         }
@@ -472,9 +494,20 @@ impl GlobeScene {
             let range_screen = matches!(screen, 0xC | 0x42 | 0xF);
             if (2..=4).contains(&screen) {
                 self.camera_menu(dt);
+                let focused = self.nodes.ranges.get(&self.focus);
+                self.menu_name = focused.map(|r| reads.text(&r.title)).unwrap_or_default();
+                self.rows = friends::rebuild(&self.rows, 1, focused.map(|r| r.key), false);
+                self.range_events.clear();
                 ran = true;
             } else if range_screen || matches!(self.state, 10 | 0xF) {
                 ev.range = self.camera_range(dt, input, flow);
+                let valid: Vec<u32> = self.nodes.ranges.keys().copied().filter(|&k| flow.range_valid(k)).collect();
+                self.range_events = if flow.mode() == 3 {
+                    valid.iter().map(|&k| (k, event_counts(&reads.range_sums(k)))).collect()
+                } else {
+                    Default::default()
+                };
+                self.rows = friends::rebuild(&self.rows, 1, valid, true);
                 if ev.range.is_some() {
                     self.audio.highlight(1, &mut self.sounds);
                 }
@@ -483,7 +516,7 @@ impl GlobeScene {
             } else if matches!(screen, 0xD | 0x43 | 0x10) {
                 ran = true;
                 if self.state == 0 {
-                    self.peak_update(dt, input, flow, &mut ev);
+                    self.peak_update(dt, input, flow, reads, &mut ev);
                 } else if self.state == 0xD {
                     let held = (self.pitch.target, self.yaw.target);
                     self.camera_targets(dt, held);
@@ -491,7 +524,7 @@ impl GlobeScene {
             } else if matches!(screen, 0xE | 0x44 | 0x11) {
                 ran = true;
                 if self.state == 0 {
-                    self.drop_update(dt, input, flow, &mut ev);
+                    self.drop_update(dt, input, flow, reads, &mut ev);
                 }
             }
         }
@@ -499,12 +532,6 @@ impl GlobeScene {
             self.camera_idle(dt);
         }
         self.dpad = 0.0;
-        // TODO(guess): the FE audio object's update (0x82511C58, from the FE game object's 0x824F9BE0, thunk
-        // 0x823F7740) and the globe entity's (0x824F7360: the queue 0x824F6368, thunk 0x823F4424) are two game
-        // objects' updates whose order in a frame was not traced (neither thunk is referenced as data or by an
-        // immediate); the port runs the audio object's after the globe's, and its state message (+0x10 screen, +0x14
-        // state, `FeAudio::adopt`) comes back from the audio after the UI's frame, so the globe's posts and the beat
-        // sync of a frame test the message of the frame before; settle: the game-object manager's update order.
         self.audio.update(dt);
         ev
     }
@@ -515,7 +542,14 @@ impl GlobeScene {
         mmul(&cam.view(), &cam.projection(stage.0 / stage.1))
     }
 
-    fn peak_update(&mut self, dt: f32, input: bool, flow: &dyn GlobeFlow, ev: &mut SceneEvents) {
+    fn peak_update(
+        &mut self,
+        dt: f32,
+        input: bool,
+        flow: &dyn GlobeFlow,
+        reads: &dyn GlobeReads,
+        ev: &mut SceneEvents,
+    ) {
         let Some(focus) = self.nodes.peaks.get(&self.peak_focus).cloned() else { return };
         let dir = if input { level_input(self.stick.0, self.dpad, &mut self.peak_repeat, dt) } else { None };
         let vp = self.level_camera();
@@ -529,9 +563,10 @@ impl GlobeScene {
         for p in self.nodes.peaks_of(focus.range) {
             let (x, y) = stage_point(p.position, &vp);
             let selected = p.key == focus.key;
-            let entry = GlobeEntry {
+            let mut entry = GlobeEntry {
                 key: p.key,
                 kind: 2,
+                name: p.title.clone(),
                 x,
                 y,
                 opacity: 1.0,
@@ -541,8 +576,12 @@ impl GlobeScene {
                 selected,
                 recommended: p.key == recommended_peak,
                 is_new: flow.is_new(p.key),
+                presentation_icon_url: p.icon.clone(),
                 ..Default::default()
             };
+            if flow.mode() == 3 {
+                (entry.num_friends, entry.num_active_events) = event_counts(&reads.peak_sums(p.key));
+            }
             if flow.shown(p.key) {
                 list.push(entry);
             }
@@ -550,6 +589,8 @@ impl GlobeScene {
                 near.offer(p.key, (x - focus_x) * d);
             }
         }
+        self.rows = friends::rebuild(&self.rows, 2, list.iter().map(|e| e.key), true);
+        self.range_events.clear();
         self.list = list;
         ev.list_type = Some(2);
         if let Some(k) = near.pick() {
@@ -562,7 +603,14 @@ impl GlobeScene {
         }
     }
 
-    fn drop_update(&mut self, dt: f32, input: bool, flow: &dyn GlobeFlow, ev: &mut SceneEvents) {
+    fn drop_update(
+        &mut self,
+        dt: f32,
+        input: bool,
+        flow: &dyn GlobeFlow,
+        reads: &dyn GlobeReads,
+        ev: &mut SceneEvents,
+    ) {
         let Some(focus) = self.nodes.drops.get(&self.drop_focus).cloned() else { return };
         let dir = if input { level_input(self.stick.0, self.dpad, &mut self.drop_repeat, dt) } else { None };
         self.highlight_off = 1.0;
@@ -570,9 +618,20 @@ impl GlobeScene {
         let recommended = flow.recommended();
         let mode = flow.mode();
         let mut list = Vec::new();
+        let mut selected_mode0 = false;
         let mut near = Nearest::new();
+        let parents: std::collections::BTreeSet<u32> = self
+            .nodes
+            .drops_of(focus.peak)
+            .filter(|d| reads.custom_status(d.key) == 2)
+            .map(|d| reads.parent(d.key))
+            .collect();
         for d in self.nodes.drops_of(focus.peak) {
-            let (x, y) = flow.drop_point(d.key);
+            if !reads.drop_valid(d.key) {
+                continue;
+            }
+            let at = if reads.custom_status(d.key) == 2 { reads.parent(d.key) } else { d.key };
+            let (x, y) = flow.drop_point(at);
             let selected = d.key == focus.key;
             let entry = GlobeEntry {
                 key: d.key,
@@ -587,14 +646,27 @@ impl GlobeScene {
                 selected,
                 recommended: d.key == recommended,
                 is_new: flow.is_new(d.key),
+                friends: 0,
+                is_custom_seed: reads.custom_status(d.key) == 1,
+                has_custom_children: parents.contains(&d.key),
+                ..Default::default()
             };
             let of_mode = d.drop_type == mode;
             if of_mode && flow.shown(d.key) {
                 list.push(entry);
+                selected_mode0 |= selected && mode == 0;
+                if selected && matches!(mode, 0 | 1 | 3) {
+                    ev.drop_indicator = Some((x, y));
+                }
             }
             if let Some(dd) = dir.filter(|_| !selected && of_mode && flow.focusable(d.key)) {
                 near.offer(d.key, (x - focus_x) * dd);
             }
+        }
+        self.rows = friends::rebuild(&self.rows, 3, list.iter().map(|e| e.key), true);
+        self.range_events.clear();
+        if selected_mode0 {
+            ev.drop_friends = self.rows.iter().find(|r| r.key == focus.key).map(|r| r.count);
         }
         self.list = list;
         ev.list_type = Some(3);
@@ -612,6 +684,7 @@ impl GlobeScene {
 pub struct SceneOnly {
     pub mode: i64,
     pub points: std::collections::BTreeMap<u32, (f32, f32)>,
+    pub statuses: std::collections::BTreeMap<u32, i64>,
 }
 
 impl SceneOnly {
@@ -624,7 +697,29 @@ impl SceneOnly {
                 points.insert(d.key, stage_point(d.position, &mmul(&c.view(), &c.projection(stage.0 / stage.1))));
             }
         }
-        SceneOnly { mode, points }
+        let statuses = scene.nodes.drops.values().map(|d| (d.key, d.custom_status)).collect();
+        SceneOnly { mode, points, statuses }
+    }
+}
+
+impl GlobeReads for SceneOnly {
+    fn text(&self, key: &str) -> String {
+        key.to_string()
+    }
+    fn custom_status(&self, drop: u32) -> i64 {
+        self.statuses.get(&drop).copied().unwrap_or(0)
+    }
+    fn parent(&self, _drop: u32) -> u32 {
+        0
+    }
+    fn drop_valid(&self, drop: u32) -> bool {
+        self.statuses.contains_key(&drop)
+    }
+    fn range_sums(&self, _range: u32) -> crate::game::liveevents::screen::sums::Sums {
+        Default::default()
+    }
+    fn peak_sums(&self, _peak: u32) -> crate::game::liveevents::screen::sums::Sums {
+        Default::default()
     }
 }
 
@@ -686,6 +781,36 @@ mod tests {
         assert_eq!(target(&s), Some([-800.0, 500.0, 0.0]), "4:3: the next range level too");
         s.set_widescreen(true);
         assert_eq!(target(&s), Some([-800.0, 0.0, 0.0]));
+    }
+
+    #[test]
+    fn the_transition_finishes_once_when_its_shots_end() {
+        let mut s = GlobeScene::new(Default::default());
+        let flow = SceneOnly::new(&s, 0);
+        let step = |s: &mut GlobeScene| s.update(1.0 / 30.0, 0, false, &flow, &flow).transition_finished;
+        s.queue.push_back((3, 0x51));
+        assert_eq!(step(&mut s), None, "the dispatch's update");
+        assert!(s.transition_posted && s.transition == 4 && s.shots.total > 0.0);
+        assert_eq!((s.state, s.transition_node), (4, 0x51));
+        let mut updates = 1;
+        loop {
+            let finished = step(&mut s);
+            updates += 1;
+            assert!(updates < 300, "the shots end");
+            if s.shots.total > 0.0 {
+                assert_eq!(finished, None, "running");
+                continue;
+            }
+            assert_eq!(finished, Some(0x51), "the update the shots end in");
+            break;
+        }
+        assert!(updates >= 30, "{updates}");
+        assert!(!s.transition_posted);
+        assert_eq!(s.transition, 3, "counted down after the post, in the same update");
+        for _ in 0..60 {
+            assert_eq!(step(&mut s), None, "once");
+        }
+        assert_eq!(s.transition, 0);
     }
 
     #[test]

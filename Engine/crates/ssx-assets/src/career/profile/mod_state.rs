@@ -268,6 +268,7 @@ mod tests {
             default: false,
             score: 0,
             stat_bonuses: Vec::new(),
+            game_object: 0,
             portrait: String::new(),
             description: String::new(),
             round_icon: String::new(),

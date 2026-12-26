@@ -11,6 +11,16 @@ impl Launcher {
     pub fn refresh_tuner(&mut self, ctx: &egui::Context) {
         self.tuner.refresh(ctx, self.tuner_root.clone());
     }
+
+    pub fn tuner_game_data(&self) -> GameData {
+        GameData { big_root: self.data_ready.then(|| self.settings.big_root()), dlc_root: self.dlc_root.clone() }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct GameData {
+    pub big_root: Option<PathBuf>,
+    pub dlc_root: PathBuf,
 }
 
 pub struct Snapshot {
@@ -110,15 +120,32 @@ impl TunerPage {
         due
     }
 
-    pub fn start_install(&mut self, ctx: &egui::Context, dir: PathBuf, to: Target, source: PathBuf, replace: bool) {
+    pub fn start_install(
+        &mut self,
+        ctx: &egui::Context,
+        dir: PathBuf,
+        to: Target,
+        source: PathBuf,
+        replace: bool,
+        data: GameData,
+    ) {
         self.message = None;
+        let Some(big_root) = data.big_root else {
+            self.message = Some((
+                false,
+                "Not installed: the game data must be set up first (a tuner pack is tested against its ranges and peaks)"
+                    .into(),
+            ));
+            return;
+        };
         self.install = Some(Background::spawn(ctx, move || {
             let again = source.clone();
             let lease = match to.store.lease(Some(&to.id)) {
                 Ok((lease, _)) => lease,
                 Err(e) => return InstallEnd::Failed(format!("Not installed: {e}")),
             };
-            match tuner::install(&source, &dir, Some(&lease.save), replace) {
+            let against = tuner::Against { big_root: &big_root, dlc_root: &data.dlc_root };
+            match tuner::install(&source, &dir, Some(&lease.save), replace, against) {
                 Ok(report) => InstallEnd::Done(report),
                 Err(InstallError::Exists { tuner, profile }) => InstallEnd::Exists { source: again, tuner, profile },
                 Err(e) => InstallEnd::Failed(format!("{e}")),

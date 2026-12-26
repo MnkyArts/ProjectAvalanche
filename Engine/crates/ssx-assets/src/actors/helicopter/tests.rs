@@ -112,3 +112,18 @@ fn a_drop_whose_peak_or_range_names_no_helicopter_flies_the_default() {
     let e = choice(&t, DropRef::QuickSelect { ge_drop: 0x1111_0003 }).unwrap_err();
     assert!(format!("{e:#}").contains("names no peak"), "{e:#}");
 }
+
+#[test]
+fn a_generated_drop_flies_by_the_fields_it_was_made_with() {
+    use ssx_rules::generated::SetupFields;
+    let mut t = database();
+    let generated = |helicopter, peak| DropRef::Generated { setup: SetupFields { helicopter, peak }, ge_drop: GE_DROP };
+    let c = choice(&t, generated(0, 0)).unwrap();
+    assert_eq!((c.key, c.source, c.peak, c.range), (HELI, HeliSource::Range, fnv1(b"alps_peak_1"), RANGE));
+    let c = choice(&t, generated(OWN_HELI, 0)).unwrap();
+    assert_eq!((c.key, c.source, c.range, c.name.as_str()), (OWN_HELI, HeliSource::Drop, RANGE, "wizard"));
+    t.reference_field(CLASS_PEAK, 0x7777_0001, FIELD_PEAK_RANGE, 0x2222_0002);
+    assert_eq!(peak_range(&t, generated(0, 0x7777_0001)).unwrap(), (0x7777_0001, 0x2222_0002));
+    let by_key = choice(&t, DropRef::Vault(RUN_TIME_KEY)).unwrap_err();
+    assert!(format!("{by_key:#}").contains("not found"), "{by_key:#}");
+}

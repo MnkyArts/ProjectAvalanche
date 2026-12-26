@@ -33,6 +33,7 @@ pub(super) fn prepare(a: &mut GameArgs, run: &SceneRun) {
 #[derive(Default)]
 pub(super) struct Flight {
     dir: Option<Vec3>,
+    path: Option<(u32, ssx_assets::ghosts::Track<[f32; 3]>)>,
 }
 
 pub(super) fn scene_frame(
@@ -168,11 +169,16 @@ pub(super) fn flight_camera(
     // same frames in every run whatever the frame rate (the race under it keeps the ride's own clock: its riders are
     // where the frame rate put them); the console has no such camera (a test camera of the port's benchmark).
     let t = FLIGHT_FROM + window.flight_frames as f32 / FLIGHT_FRAMES_PER_SECOND;
-    let at = |t: f32| Vec3::from_array(replay.position(t.min(replay.duration())));
+    if flight.path.as_ref().is_none_or(|(id, _)| *id != replay.id) {
+        flight.path = Some((replay.id, replay.taken(ssx_physics::session::LOOP_STEP_S).posi));
+    }
+    let Flight { dir: last_dir, path: Some((_, path)) } = &mut *flight else { return };
+    let end = replay.duration();
+    let at = |t: f32| Vec3::from_array(path.read(t.min(end)).unwrap_or_else(|| replay.first_position()));
     let (here, ahead) = (at(t), at(t + 1.0));
     let along = Vec3::new(ahead.x - here.x, 0.0, ahead.z - here.z);
-    let dir = along.try_normalize().or(flight.dir).unwrap_or(Vec3::Z);
-    flight.dir = Some(dir);
+    let dir = along.try_normalize().or(*last_dir).unwrap_or(Vec3::Z);
+    *last_dir = Some(dir);
     let eye = here - dir * FLIGHT_BEHIND + Vec3::Y * FLIGHT_ABOVE;
     for mut transform in &mut cameras {
         *transform = Transform::from_translation(eye).looking_at(at(t + FLIGHT_LOOK_AHEAD), Vec3::Y);

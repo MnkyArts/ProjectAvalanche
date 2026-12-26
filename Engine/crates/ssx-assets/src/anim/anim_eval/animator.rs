@@ -1,9 +1,10 @@
 use super::*;
 
+#[derive(Clone)]
 pub struct Animator {
     pub graph: Graph,
-    clips: Vec<RigClip>,
-    clip_index: HashMap<ssx_formats::ant::Guid, usize>,
+    clips: std::sync::Arc<Vec<RigClip>>,
+    clip_index: std::sync::Arc<HashMap<ssx_formats::ant::Guid, usize>>,
     pub bind: RigPose,
     pub rig: crate::anim_pose::PoseRig,
     root: Box<dyn Controller>,
@@ -74,6 +75,7 @@ impl Animator {
                 Env { g: &graph, clips: &clips, clip_index: &clip_index, bind: &bind, rig: &pose_rig, physics: None };
             instantiate(&env, &gs, root_id)
         };
+        let (clips, clip_index) = (std::sync::Arc::new(clips), std::sync::Arc::new(clip_index));
         Ok(Self { graph, clips, clip_index, bind, rig: pose_rig, root, root_id, gs, problems, physics: None })
     }
 

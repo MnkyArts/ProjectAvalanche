@@ -170,6 +170,7 @@ fn added_rider(id: &ContentId, d: &CharacterDef, default_board: Option<u32>, db:
         default: false,
         score: 0,
         stat_bonuses: Vec::new(),
+        game_object: 0,
         portrait: String::new(),
         description: String::new(),
         round_icon: String::new(),

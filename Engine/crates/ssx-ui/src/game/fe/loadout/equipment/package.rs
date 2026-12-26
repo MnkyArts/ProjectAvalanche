@@ -87,7 +87,7 @@ pub(super) fn wrote(fe: &mut FrontEnd, by: &str) {
 // `USER_bank` (0x228) = `BILL`; animated it would add to `FE_BankAmount` (0x93), which only the results' and the
 // store's bank animations count down. The money pack's pay-out (0x82527758) takes the flag from its caller.
 fn credits_shown(fe: &FrontEnd, env: &mut FeEnv) {
-    env.values.set_int(0x228, i32::try_from(fe.profile.credits()).unwrap_or(i32::MAX));
+    crate::game::bank::set_balance(env.values, fe.profile.credits());
 }
 
 pub fn set_credits(fe: &mut FrontEnd, env: &mut FeEnv, value: i64, by: &str) -> Result<i64, PackageError> {

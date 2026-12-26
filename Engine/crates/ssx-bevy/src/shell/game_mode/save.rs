@@ -6,14 +6,17 @@ use std::time::Instant;
 use anyhow::{Context, Result, anyhow};
 use bevy::prelude::{error, info, warn};
 use ssx_assets::career::Profile;
+use ssx_assets::career::save::credits::{self, Applied, Entry};
 use ssx_assets::career::save::{SaveExtras, SaveSchema};
 use ssx_assets::musicbox::opener::Opener;
 use ssx_content::audio::opener::mark;
+use ssx_content::hash::ContentHash;
 use ssx_content::profile_state::ModState;
 use ssx_ui::game::GameUi;
 
 use super::summary;
 
+mod achievements;
 mod writer;
 
 const MAX_REASONS_SHOWN: usize = 2048;
@@ -37,10 +40,12 @@ pub struct SaveSlot {
     // 0x8316C588 → `FlowAutoSave` 0x83173E60) that the frame loop runs over frames through the save library, the
     // dock's "Saving" icon up meanwhile.
     writer: writer::Writer,
+    achievements: achievements::Record,
 }
 
 struct SaveRead {
     bytes: Option<u64>,
+    hash: Option<ContentHash>,
     headed: bool,
     profile: Result<(Profile, SaveExtras)>,
 }
@@ -55,7 +60,8 @@ fn size(bytes: Option<u64>) -> String {
 impl SaveSlot {
     fn read(path: &Path, schema: &SaveSchema) -> Result<Option<SaveRead>> {
         let max = ssx_formats::save::MAX_FILE_LEN;
-        let refused = |bytes, why: String| Ok(Some(SaveRead { bytes, headed: false, profile: Err(anyhow!(why)) }));
+        let refused =
+            |bytes, why: String| Ok(Some(SaveRead { bytes, hash: None, headed: false, profile: Err(anyhow!(why)) }));
         let file = match ssx_files::open_plain(path) {
             Ok(Some(file)) => file,
             // PORT(choice): a link, a folder, a pipe or a device at the profile's path is not read (never through a
@@ -84,13 +90,15 @@ impl SaveSlot {
             }
             Err(e) => (false, Err(anyhow::Error::from(e))),
         };
-        Ok(Some(SaveRead { bytes: Some(bytes.len() as u64), headed, profile }))
+        Ok(Some(SaveRead { bytes: Some(bytes.len() as u64), hash: Some(ContentHash::of(&bytes)), headed, profile }))
     }
 
     pub fn load(path: PathBuf, schema: SaveSchema) -> Result<(Self, Profile, String)> {
         let asides = Arc::new(writer::Asides::default());
         let writer =
             writer::start(Arc::clone(&asides)).context("the profile's save writer (a thread) could not start")?;
+        let (achievements, achieved) = achievements::Record::load(&path, ssx_ui::game::achievements::is_registered)
+            .context("the achievements' writer (a thread) could not start")?;
         let slot = |path, schema, extras, headed, damaged| SaveSlot {
             path,
             schema,
@@ -102,34 +110,43 @@ impl SaveSlot {
             asides,
             written_state: ModState::default(),
             writer,
+            achievements,
         };
         match Self::read(&path, &schema)? {
             None => {
-                let note = format!("save: {} does not exist: a new profile", path.display());
+                let mut note = format!("save: {} does not exist: a new profile", path.display());
                 let mut s = slot(path, schema, SaveExtras::fresh(), false, false);
                 s.found = false;
+                note.push_str(&s.read_credits(None));
+                note.push_str(&achieved);
                 Ok((s, Profile::new(), note))
             }
-            Some(SaveRead { bytes, headed, profile: Ok((mut profile, extras)) }) => {
-                let mut note = format!("save: loaded {} ({}): {}", path.display(), size(bytes), summary(&profile));
+            Some(SaveRead { bytes, hash, headed, profile: Ok((mut profile, extras)) }) => {
                 let mut s = slot(path, schema, extras, headed, false);
+                let credits = s.read_credits(hash.as_ref().map(|h| (h, &mut profile)));
+                let mut note = format!("save: loaded {} ({}): {}", s.path.display(), size(bytes), summary(&profile));
+                note.push_str(&credits);
                 note.push_str(&s.read_mod_state(&mut profile));
                 note.push_str(&s.read_package_record(&mut profile));
+                note.push_str(&achieved);
                 Ok((s, profile, note))
             }
-            Some(SaveRead { bytes, headed: _, profile: Err(e) }) => {
+            Some(SaveRead { bytes, profile: Err(e), .. }) => {
                 // PORT(choice): a file whose CRC is right but whose chunks the port cannot read (another chunk count, a
                 // chunk refused) is damaged too: the dialog asks and the file is kept aside before a write. The console
                 // never writes such a file; reading one, its chunk loader 0x825580D0 (from 0x82506BD0) loads nothing
                 // when the count is not the registered count (+8) and reports no error, so the game starts a fresh
                 // profile without a dialog and its next save replaces the file.
-                let note = format!(
+                let mut note = format!(
                     "save: ERROR: {} ({}) is not a profile the game can read ({e:#}); a new profile starts and the \
                      sign-in asks what to do with the file",
                     path.display(),
                     size(bytes),
                 );
-                Ok((slot(path, schema, SaveExtras::fresh(), false, true), Profile::new(), note))
+                let s = slot(path, schema, SaveExtras::fresh(), false, true);
+                note.push_str(&s.read_credits(None));
+                note.push_str(&achieved);
+                Ok((s, Profile::new(), note))
             }
         }
     }
@@ -142,7 +159,10 @@ impl SaveSlot {
             "damaged and not written (the dialog was not answered)".to_string()
         } else {
             match Self::read(&self.path, &self.schema) {
-                Ok(Some(SaveRead { bytes, profile: Ok((p, _)), .. })) => {
+                Ok(Some(SaveRead { bytes, hash, profile: Ok((mut p, _)), .. })) => {
+                    if let Some(hash) = hash {
+                        credits::apply_record(&self.path, &hash, &mut p);
+                    }
                     format!("{}, reads back: {}", size(bytes), summary(&p))
                 }
                 Ok(Some(SaveRead { bytes, profile: Err(e), .. })) => {
@@ -180,6 +200,44 @@ impl SaveSlot {
         }
     }
 
+    fn read_credits(&self, read: Option<(&ContentHash, &mut Profile)>) -> String {
+        let mut state = self.asides.credits.lock().unwrap_or_else(PoisonError::into_inner);
+        let (applied, on_disk) = match read {
+            Some((hash, profile)) => {
+                let (applied, kept) = credits::apply_record(&self.path, hash, profile);
+                state.kept = kept;
+                (applied, Some(Entry { save: *hash, credits: profile.credits(), earned: profile.earned() }))
+            }
+            None => match credits::CreditsRecord::read_file(&self.path) {
+                Ok(r) => {
+                    state.kept = r.and_then(|r| r.kept());
+                    (Applied::NoRecord, None)
+                }
+                Err(e) => {
+                    state.kept = None;
+                    (Applied::Unread(format!("{e:#}")), None)
+                }
+            },
+        };
+        state.on_disk = on_disk;
+        state.unread = matches!(applied, Applied::Unread(_));
+        match applied {
+            Applied::NoRecord | Applied::NotForThisSave => String::new(),
+            Applied::Taken(e) => {
+                format!("; credits {} and earned {} from their record beside the save", e.credits, e.earned)
+            }
+            Applied::Disagrees(e) => format!(
+                "; the credits record names this save with credits {} and earned {}, which its fields do not hold: the \
+                 save's stand",
+                e.credits, e.earned
+            ),
+            Applied::Unread(why) => {
+                let shown = ssx_core::text::shown_max(&why, MAX_REASONS_SHOWN).to_string();
+                format!("; ERROR: the credits record is not read ({shown}); it is kept aside at the next save")
+            }
+        }
+    }
+
     fn read_package_record(&self, profile: &mut Profile) -> String {
         use ssx_assets::career::save::packages::PackageRecord;
         let unread = &self.asides.record_unread;
@@ -205,8 +263,10 @@ impl SaveSlot {
     pub(super) fn retry(&mut self) -> Option<Profile> {
         self.writer.settle();
         match Self::read(&self.path, &self.schema) {
-            Ok(Some(SaveRead { bytes, headed, profile: Ok((mut profile, extras)) })) => {
-                let mut state = self.read_mod_state(&mut profile);
+            Ok(Some(SaveRead { bytes, hash, headed, profile: Ok((mut profile, extras)) })) => {
+                let credits = self.read_credits(hash.as_ref().map(|h| (h, &mut profile)));
+                let mut state = credits;
+                state.push_str(&self.read_mod_state(&mut profile));
                 state.push_str(&self.read_package_record(&mut profile));
                 info!("save: retry: loaded {} ({}): {}{state}", self.path.display(), size(bytes), summary(&profile));
                 self.extras = extras;
@@ -265,11 +325,18 @@ impl SaveSlot {
                     folder.display()
                 );
             }
+            fe.friends.load_hidden(&self.extras.activity.hidden_friends);
+            fe.counters = ssx_ui::game::activity::Counters::from_words(self.extras.activity.while_out);
+            let chunk6 =
+                ssx_ui::game::challenges::save::load(&self.extras.recommend, ssx_ui::game::signin::glue::hub_clock());
+            (fe.recommend.likes.drops, fe.recommend.likes.gear) = (chunk6.ring, chunk6.map);
+            fe.recommend.since = chunk6.since;
+            fe.playtime.watch = ssx_ui::game::fe::playtime::Stopwatch::loaded(self.extras.flow_time);
             fe.music.set_flags(&self.extras.song_flags());
             Self::music_switches_from(fe);
             fe.profile.campaign_globe.merge_start(&fe.campaign_start);
             fe.profile.own_campaign_riders(&fe.rules);
-            ssx_ui::game::stats::register(&mut fe.profile);
+            ssx_ui::game::stats::register(&mut fe.profile, fe.executable);
             if let Some(a) = &stored_audio {
                 fe.audio_store = ssx_ui::game::fe::settings::audio_values(a);
             }
@@ -345,6 +412,7 @@ impl SaveSlot {
             }
         };
         let bytes = if self.headed { file.write_headed() } else { file.write() };
+        let credits = Entry::of(profile, &bytes);
         let state = profile.state_to_write();
         self.written_state = state.clone();
         self.tickets += 1;
@@ -361,6 +429,7 @@ impl SaveSlot {
                 made: asked.elapsed(),
                 ticket: self.tickets,
                 packages: writer::Packages { record: profile.package_record.clone(), wrote: profile.package_wrote },
+                credits,
             },
         );
         Some(self.tickets)
@@ -400,12 +469,29 @@ impl SaveSlot {
         (done >= ticket).then_some(ok)
     }
 
+    pub(super) fn achievements_into(&mut self, fe: &mut ssx_ui::game::fe::FrontEnd) {
+        if let Some(record) = self.achievements.take_loaded() {
+            fe.achievements.unlocked = record;
+        }
+    }
+
+    pub(super) fn write_achievements(&self, fe: &mut ssx_ui::game::fe::FrontEnd) {
+        if fe.take_achievements_changed() {
+            self.achievements.write(&self.path, &fe.achievements.unlocked);
+        }
+    }
+
     pub(super) fn writing(&self) -> bool {
         self.writer.writing()
     }
 
+    pub(super) fn achievements_writing(&self) -> bool {
+        self.achievements.writing()
+    }
+
     pub(super) fn settle(&self) {
         self.writer.settle();
+        self.achievements.settle();
     }
 }
 
@@ -413,6 +499,9 @@ impl Drop for SaveSlot {
     fn drop(&mut self) {
         if !self.writer.finish() {
             error!("save: the save writer stopped with a panic");
+        }
+        if !self.achievements.finish() {
+            error!("save: the achievements' writer stopped with a panic");
         }
     }
 }

@@ -9,9 +9,10 @@ pub fn drop_point(fe: &FrontEnd, drop: u32) -> (f32, f32) {
 }
 
 fn point_of(positions: &[(String, f32, f32)], e: &ssx_assets::career::Event) -> (f32, f32) {
+    let name = fnv1(e.name.as_bytes());
     positions
         .iter()
-        .find(|(n, _, _)| fnv1(n.as_bytes()) == e.key)
+        .find(|(n, _, _)| fnv1(n.as_bytes()) == name)
         .map_or((e.map_point[0], e.map_point[1]), |&(_, x, y)| (x, y))
 }
 
@@ -28,6 +29,7 @@ pub fn write_panels(fe: &mut FrontEnd, env: &mut FeEnv) {
         }
         _ => {}
     }
+    super::recount_friends(fe, &env.geocache.friends_ids());
     if matches!(fe.screen, 0x44 | 0xE | 0x11) {
         super::panel::write(fe, env, fe.globe.drop);
         let (x, y) = drop_point(fe, fe.globe.drop);
@@ -116,8 +118,8 @@ pub(super) fn write_campaign_drop(fe: &FrontEnd, env: &mut FeEnv, drop: u32) {
 
 pub(super) fn write_explore_drop(fe: &mut FrontEnd, env: &mut FeEnv, drop: u32) {
     fe.explore_list = crate::game::fe::explore::ExploreList::build(&fe.profile, drop);
-    let fe = &*fe;
-    let Some(e) = fe.career.event(drop) else { return };
+    let Some(e) = fe.career.event(drop).cloned() else { return };
+    let e = &e;
     let loc = &mut *env.loc;
     let v = &mut *env.values;
     v.set_str(0x71, loc.text(&e.goal_body));
@@ -155,34 +157,37 @@ pub(super) fn write_explore_drop(fe: &mut FrontEnd, env: &mut FeEnv, drop: u32) 
             icon: rider.map(|r| r.round_icon.clone()).unwrap_or_default(),
             score: crate::game::leaderboard::value_text(loc, kind, value as i32, !ascending),
             rank_text: (i + 1).to_string(),
-            reward: loc.currency(0, true),
+            reward: loc.currency32(0, true),
             medal: 2 - i as i32,
             rank: i as i32 + 1,
             ..Default::default()
         });
     }
     v.set(0x7B, crate::game::values::UiValue::Rows(medal_rows));
-    let mut board_rows = Vec::new();
-    if let Some(value) = fe.profile.explore_scores.get(&drop).map(|s| s.score).filter(|&s| s != u32::MAX) {
-        board_rows.push(crate::game::values::LeaderboardRow {
-            value: value as i32,
-            name: v.str(0x22B).to_string(),
-            icon: v.str(0x22C).to_string(),
-            score: crate::game::leaderboard::value_text(loc, kind, value as i32, !ascending),
-            rank_text: "1".to_string(),
-            reward: loc.currency(0, true),
-            medal: -1,
-            rank: 1,
-            is_player: true,
-            ..Default::default()
-        });
+    let medal_count = fe.career.ghost_board(e).len();
+    let targets = match fe.career.ghost_board(e)[..] {
+        [gold, silver, bronze, ..] => [gold.value, silver.value, bronze.value],
+        _ => [u32::MAX; 3],
+    };
+    let board = friend_board(fe, v, drop);
+    let gamertag = v.str(0x22B).to_string();
+    let w = crate::game::hud::results::RowWriter { loc: &mut *loc, event_type: e.event_type, gamertag: &gamertag };
+    let mut board_rows = w.window(&board, medal_count);
+    for row in &mut board_rows {
+        let reaches = |target: u32| {
+            target == u32::MAX
+                || (row.value != -1 && if ascending { row.value as u32 <= target } else { target <= row.value as u32 })
+        };
+        if let Some(m) = (0..3).find(|&k| reaches(targets[k])) {
+            row.medal = 2 - m as i32;
+        }
     }
     v.set(0x7A, crate::game::values::UiValue::Rows(board_rows));
     super::panel::write_cost(fe, env, drop);
     write_rival_panel(fe, env, drop);
 }
 
-fn drop_focus(career: &ssx_assets::career::CareerDb, drop: u32) -> Option<(u32, u32, u32)> {
+pub(super) fn drop_focus(career: &ssx_assets::career::CareerDb, drop: u32) -> Option<(u32, u32, u32)> {
     let e = career.event(drop)?;
     let (peak, range) = career.peak_and_range(e);
     career.peak(peak).map(|_| (range, peak, drop))
@@ -192,6 +197,7 @@ pub fn drop_node_selected(fe: &mut FrontEnd, env: &mut FeEnv, drop: u32) {
     if let Some(focus) = drop_focus(&fe.career, drop) {
         (fe.globe.range, fe.globe.peak, fe.globe.drop) = focus;
     }
+    super::live::node_selected(fe, env, crate::game::liveevents::screen::Selection::Drop(drop));
     match fe.game_mode {
         1 => write_campaign_drop(fe, env, drop),
         0 => {
@@ -217,7 +223,7 @@ pub(super) fn value_kind(event_type: i64) -> u32 {
     }
 }
 
-pub(super) fn rival_reward(fe: &FrontEnd, e: &ssx_assets::career::data::Event, value: u32) -> i64 {
+pub(crate) fn rival_reward(fe: &FrontEnd, e: &ssx_assets::career::data::Event, value: u32) -> i64 {
     let time = value_kind(e.event_type) == 0;
     let (mut missed, mut target) = (0usize, 0u32);
     for g in fe.career.medal_targets(e).into_iter().take(3) {
@@ -246,7 +252,7 @@ pub(super) fn rival_reward(fe: &FrontEnd, e: &ssx_assets::career::data::Event, v
     }
 }
 
-pub(super) fn rival_value(loc: &mut crate::game::loc::Localization, kind: u32, value: u32, flag: bool) -> String {
+pub(crate) fn rival_value(loc: &mut crate::game::loc::Localization, kind: u32, value: u32, flag: bool) -> String {
     if value == u32::MAX {
         return loc.text("TXT_N_A");
     }
@@ -259,37 +265,127 @@ pub(super) fn rival_value(loc: &mut crate::game::loc::Localization, kind: u32, v
     }
 }
 
-pub fn write_rival_panel(fe: &FrontEnd, env: &mut FeEnv, drop: u32) {
+pub const CHALLENGE_DROP: u16 = 0x10;
+
+pub(crate) fn own_best(
+    fe: &FrontEnd,
+    values: &crate::game::values::UiValues,
+    drop: u32,
+) -> Option<crate::game::records::rows::OwnBest> {
+    use crate::game::records::rows::{self, OwnBest};
+    let gamertag = values.str(0x22B);
+    fe.profile.explore_scores.get(&drop).filter(|s| s.score != u32::MAX).map(|s| OwnBest {
+        value: s.score,
+        modified: s.score_modified,
+        key: rows::own_key(gamertag),
+        name: crate::game::leaderboard::cut_16(gamertag.to_string()),
+        picture: crate::game::gamerpic::local(
+            i64::from(values.int(crate::game::fe::pads::USER_CONTROLLER_ID)),
+            gamertag,
+            crate::game::gamerpic::SMALL,
+        ),
+        ghost: None,
+    })
+}
+
+pub(crate) fn friend_board(
+    fe: &FrontEnd,
+    values: &crate::game::values::UiValues,
+    drop: u32,
+) -> Vec<crate::game::records::rows::Row> {
+    use crate::game::records::rows::{self, FriendSource, Take};
+    let Some(e) = fe.career.event(drop) else { return Vec::new() };
+    let own = own_best(fe, values, drop);
+    let f = &fe.friends;
+    let friends =
+        FriendSource { lists: &f.lists, names: &f.names, hidden: &f.hidden, controller: f.controller, own: f.own };
+    let take = Take { own: true, friends: true, all: false };
+    let ascending = value_kind(e.event_type) == 0;
+    rows::build(
+        Vec::new(),
+        &fe.boards,
+        ssx_ridernet_proto::DropKey(drop),
+        Some(&friends),
+        own.as_ref(),
+        take,
+        ascending,
+    )
+}
+
+pub fn write_rival_panel(fe: &mut FrontEnd, env: &mut FeEnv, drop: u32) {
+    use crate::game::records::rows::{KIND_OWN, rival_pick};
     use crate::game::values::{RivalPanel, UiValue};
-    let Some(e) = fe.career.event(drop) else { return };
-    let own = fe.profile.explore_scores.get(&drop).map(|s| s.score).filter(|&s| s != u32::MAX);
-    let Some(value) = own else {
+    let Some(e) = fe.career.event(drop).cloned() else { return };
+    let board = friend_board(fe, env.values, drop);
+    let challenged = env.values.int(CHALLENGE_DROP) as u32;
+    let friend = env.values.long(crate::game::hud::results::ACTIVITYFEED_CHALLENGE_FRIEND_BLAZE_ID) as u64;
+    let pick = rival_pick(&board, ssx_ridernet_proto::DropKey(drop), challenged, friend);
+    if pick.clear_friend {
+        env.values.set_long(crate::game::hud::results::ACTIVITYFEED_CHALLENGE_FRIEND_BLAZE_ID, 0);
+    }
+    let Some(row) = pick.row else {
         env.values.set(RIVAL_PANEL, UiValue::Rival(Box::default()));
         return;
     };
+    let own = row.kind == KIND_OWN;
+    let value = row.value;
     let kind = value_kind(e.event_type);
     let time = kind == 0;
-    let reward = rival_reward(fe, e, value);
+    let reward = rival_reward(fe, &e, value);
     let loc = &mut *env.loc;
     let heading = if time { "TXT_TIME_TO_BEAT_COLON" } else { "TXT_SCORE_TO_BEAT_COLON" };
-    let panel = RivalPanel {
-        title: loc.text("TXT_EXPLORE_RIVAL_TARGETPERSONALBEST"),
-        // TODO(guess): the player's gamer picture (0x82487EF8 → `img://gamerpic://…`, 0x823BD290) is left empty; settle: the image loader's `gamerpic` scheme.
-        gamertag_icon: String::new(),
-        score_heading: loc.text(heading),
-        score_value: rival_value(loc, kind, value, !time),
-        reward_heading: loc.text("TXT_EXPLORE_REWARD_COLON"),
-        reward_value: loc.currency(reward, true),
-        rival_name: String::new(),
-        target: value,
-        reward: reward as i32,
-        visible: true,
-        personal_best: true,
+    let name = if own { env.values.str(0x22B).to_string() } else { row.name.clone() };
+    let controller = env.values.int(crate::game::fe::pads::USER_CONTROLLER_ID) as u32;
+    let panel = if own {
+        RivalPanel {
+            title: loc.text("TXT_EXPLORE_RIVAL_TARGETPERSONALBEST"),
+            gamertag_icon: crate::game::gamerpic::local(i64::from(controller), &name, crate::game::gamerpic::LARGE),
+            score_heading: loc.text(heading),
+            score_value: rival_value(loc, kind, value, !time),
+            reward_heading: loc.text("TXT_EXPLORE_REWARD_COLON"),
+            reward_value: loc.currency32(reward as i32, true),
+            rival_name: String::new(),
+            target: value,
+            reward: reward as i32,
+            visible: true,
+            personal_best: true,
+        }
+    } else {
+        let mapped = fe.friends.names.get(row.entity).unwrap_or("");
+        RivalPanel {
+            title: loc.format("TXT_EXPLORE_RIVAL_COLON_NAME", &[&name]),
+            gamertag_icon: format!("img://gamerpic://{}_{mapped}_1.dds", fe.friends.controller as u32),
+            score_heading: loc.text(heading),
+            score_value: rival_value(loc, kind, value, true),
+            reward_heading: loc.text("TXT_EXPLORE_RIVAL_BOUNTY_COLON"),
+            reward_value: loc.currency32(reward as i32, true),
+            rival_name: name.clone(),
+            target: value,
+            reward: reward as i32,
+            visible: true,
+            personal_best: false,
+        }
     };
-    let name = loc.text("TXT_PERSONAL_BEST");
-    env.values.set_str(0x85, name);
+    let request_name = if own { loc.text("TXT_PERSONAL_BEST") } else { name };
+    fe.explore_list.drop = drop;
+    (fe.explore_list.own_best, fe.explore_list.friend) = if own { (Some(value), None) } else { (None, Some(row)) };
+    env.values.set_str(0x85, request_name);
     env.values.set_int(0x91, value as i32);
     env.values.set(RIVAL_PANEL, UiValue::Rival(Box::new(panel)));
+}
+
+pub fn run_challenge(
+    fe: &FrontEnd,
+    values: &crate::game::values::UiValues,
+    drop: u32,
+    value: u32,
+) -> Option<crate::game::records::report::Challenge> {
+    let row = fe.explore_list.friend(drop)?;
+    let e = fe.career.event(drop)?;
+    let panel = values.rival(RIVAL_PANEL).filter(|p| p.visible);
+    let ascending = value_kind(e.event_type) == 0;
+    let beaten = panel.is_some_and(|p| ssx_assets::career::profile::is_better(ascending, value, p.target));
+    Some(crate::game::records::report::Challenge { id: row.entity as i64, beaten })
 }
 
 #[cfg(test)]
@@ -366,19 +462,38 @@ mod tests {
             peak_ref,
             helicopter: 0,
             map_point: [0.0; 2],
+            point: [0.0; 3],
         }
     }
 
     #[test]
     fn a_drop_missing_from_droppos_takes_its_records_point() {
         let positions = vec![("exp_japan1101_1_1_drop_survive".to_string(), 840.75, 237.5)];
-        let mut e = event(fnv1(b"exp_dlc_mnt_eddie_drop_2_trick"), 0, 0);
+        let mut e = named(event(fnv1(b"exp_dlc_mnt_eddie_drop_2_trick"), 0, 0), "exp_dlc_mnt_eddie_drop_2_trick");
         e.map_point = [864.0, 292.0];
         assert_eq!(point_of(&positions, &e), (864.0, 292.0));
-        let mut listed = event(fnv1(b"exp_japan1101_1_1_drop_survive"), 0, 0);
+        let mut listed = named(event(fnv1(b"exp_japan1101_1_1_drop_survive"), 0, 0), "exp_japan1101_1_1_drop_survive");
         listed.map_point = [840.0, 237.0];
         assert_eq!(point_of(&positions, &listed), (840.75, 237.5));
-        assert_eq!(point_of(&positions, &event(1, 0, 0)), (0.0, 0.0));
+        assert_eq!(point_of(&positions, &named(event(1, 0, 0), "00000001")), (0.0, 0.0));
+    }
+
+    fn named(e: Event, name: &str) -> Event {
+        Event { name: name.to_string(), ..e }
+    }
+
+    #[test]
+    fn a_generated_drop_takes_its_template_s_point_by_name() {
+        let positions = vec![
+            ("exp_rockies_whitehorn_drop_1_race".to_string(), 805.792_8, 384.932_4),
+            ("exp_rockies_whitehorn_drop_2_trick".to_string(), 813.039_4, 375.165_9),
+        ];
+        let race = named(event(0xBCDB_AD13, 0, 0), "exp_rockies_whitehorn_drop_1_race");
+        let trick = named(event(0x1234_5678, 0, 0), "exp_rockies_whitehorn_drop_2_trick");
+        assert_eq!(point_of(&positions, &race), (805.792_8, 384.932_4));
+        assert_eq!(point_of(&positions, &trick), (813.039_4, 375.165_9));
+        let renamed = named(event(fnv1(b"exp_rockies_whitehorn_drop_1_race"), 0, 0), "elsewhere");
+        assert_eq!(point_of(&positions, &renamed), (0.0, 0.0));
     }
 
     #[test]

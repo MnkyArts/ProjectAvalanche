@@ -3,7 +3,7 @@ use std::io::Write as _;
 use winresource::{VersionInfo, WindowsResource};
 
 const PRODUCT: &str = "Project Avalanche";
-const COPYRIGHT: &str = "Copyright (c) 2026 MnkyArts and the Project Avalanche contributors (MIT License)";
+const COPYRIGHT: &str = "Copyright (c) 2026 MnkyArts and the Project Avalanche contributors (GPL-3.0-or-later)";
 
 const PRERELEASE: u64 = 0x2;
 const LANGUAGE: u16 = 0x0409;

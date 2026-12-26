@@ -62,9 +62,16 @@ impl Ride {
             }
             let def = self.event_def.as_ref();
             let script = def.and_then(|d| outro_of_scripts(&d.scripts));
-            let reaction = match (def, &self.session.event.result) {
-                (Some(d), Some(r)) => track_end_reaction(game_mode(&d.name), r),
-                _ => None,
+            let reaction = if self.game_mode == Some(3) {
+                match self.session.track_end_reaction() {
+                    Some(r) => Some(r),
+                    None => return,
+                }
+            } else {
+                match (def, &self.session.event.result) {
+                    (Some(d), Some(r)) => track_end_reaction(game_mode(&d.name), r),
+                    _ => None,
+                }
             };
             let assets = match (def, script, reaction) {
                 _ if crate::render::post::env_is("SSX_OUTRO", "off") => None,
@@ -278,6 +285,10 @@ impl Ride {
         }
         let ahead = self.session.scripts_ahead.is_some();
         let (was_in_area, loops) = (self.state.avalanche.switches.carving_sensitivity > 0.0, self.session.event.loops);
+        let (input, tricks) = self.locked_controls();
+        if let Some(p) = self.session.geotags.as_mut().and_then(|g| g.placing.as_mut()) {
+            p.a_held = tricks.a;
+        }
         let head = self.session.begin_frame(&mut self.state, &self.world);
         if ahead && self.session.scripts_ahead.is_none() {
             if self.session.scripts_built_ahead {
@@ -292,7 +303,6 @@ impl Ride {
         let (before, was_air) = (self.state.position, self.state.state != RideState::Riding);
         let was_janked = self.state.janked.janked;
         let in_gameplay = self.state.gameplay.is_some();
-        let (input, tricks) = self.locked_controls();
         let at_start = self.state.start.is_some();
         self.classic =
             self.world.tuning.executable.classic_controls(self.scheme, self.state.track_started, last_reverse_camera);

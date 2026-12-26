@@ -2,6 +2,7 @@ use ssx_assets::career::new_game::{FlowAction, FrontEnd as FlowState, NEW_GAME_D
 use ssx_assets::career::profile::DropState;
 
 use super::{FeEnv, FrontEnd, Launch, MovieRequest, screens};
+use crate::game::liveevents::disconnect::{FeNotification, post, queue};
 
 #[derive(Clone, Debug, Default)]
 pub struct NewGameHost {
@@ -14,13 +15,17 @@ pub fn signed_in(fe: &mut FrontEnd, env: &mut FeEnv, device: i32) {
     // prompt write again when they rename it (in the port this sign-in and a confirmed player name are the only writers
     // of `USER_gamertag`, UI 0x22B); the game's gamertag and picture are the dashboard profile's (`XamUserGetName` at
     // 0x82413128, the picture by 0x823BD358).
-    env.values.set_str(0x22B, super::ava::profile_name(fe));
+    let gamertag = super::ava::profile_name(fe);
+    env.values.set_str(0x22B, gamertag.clone());
     env.values.set_bool(0x22D, false);
     env.values.set_bool(0x22E, false);
-    env.values.set_str(0x22C, "assets/gamertagIcons/player.dds");
+    use crate::game::gamerpic::{LARGE, USER_IMAGEURL, local};
+    env.values.set_str(USER_IMAGEURL, local(i64::from(device), &gamertag, LARGE));
     env.values.set_int(0x22F, 0);
     fe.busy.add(env, super::busy::LEVEL);
     fe.busy.add(env, super::busy::LEVEL);
+    crate::game::drop_db::controller_rebuild(fe, env.live_events.0);
+    fe.signin.reset_checks();
     profile_into_sign_in(fe, env);
     fe.note(format!("Profile_OnSignIn (controller {device}): Explore drops unlocked"));
     super::pads::sign_in(fe, device);
@@ -35,7 +40,7 @@ pub fn sign_in_online(fe: &mut FrontEnd, env: &mut FeEnv) {
 }
 
 pub fn profile_into_sign_in(fe: &mut FrontEnd, env: &mut FeEnv) {
-    env.values.set_int(0x228, fe.profile.credits() as i32);
+    crate::game::bank::set_balance(env.values, fe.profile.credits());
     fe.profile.unlock_explore(&fe.rules);
 }
 
@@ -44,7 +49,9 @@ pub fn profile_job_done(fe: &mut FrontEnd, env: &mut FeEnv, _device: i32) {
         fe.note("the front end's 3-D scene made (0x823F5D38): the globe is drawn from now on");
     }
     fe.scene_made = true;
+    fe.drop_db_post_due = true;
     fe.busy.release(env, super::busy::LEVEL);
+    crate::game::signin::status::refresh_user(fe, env.values, env.ridernet.link());
     fe.note("the sign-in job's callback (0x82396B58): the save manager's job (0x82457FE8 {user, 0})");
 }
 
@@ -67,12 +74,22 @@ pub fn sign_in_save_ended(fe: &mut FrontEnd, env: &mut FeEnv) {
         env.values.set_int(0x11, 2);
         fe.go_to_screen(env, screens::id::WELCOME_HUB);
     }
+    let threshold = env
+        .ridernet
+        .client_config()
+        .and_then(|c| c.online_pass_reminder_threshold)
+        .unwrap_or(crate::game::activity::push::PASS_THRESHOLD);
+    let listed = &fe.feed.listed;
+    if let Some(notice) = crate::game::activity::push::pass_notice(env.loc, env.values, listed, threshold, 0) {
+        super::notify::add(fe, notice);
+    }
 }
 
 pub fn launch(fe: &mut FrontEnd, env: &mut FeEnv, drop: u32, direct: bool) {
     env.values.set_int(0xB4, drop as i32);
     let mut l: Launch = super::globe::launch_info(fe, drop);
     l.direct = direct;
+    l.generated = env.live_events.0.generated.launch(drop, &fe.career);
     if fe.free_ride_drop == Some(drop) {
         fe.free_ride_drop = None;
         l.free_ride = true;
@@ -167,7 +184,7 @@ pub fn launch_map_equipped(fe: &mut FrontEnd, env: &mut FeEnv, map: super::MapLa
 fn launch_with(fe: &mut FrontEnd, env: &mut FeEnv, mut l: Launch) {
     let (drop, direct) = (l.drop, l.direct);
     let rider = commit_setup(fe, env, &mut l);
-    fe.game_mode = l.game_mode;
+    fe.set_game_mode(env, l.game_mode);
     fe.current_drop = drop;
     fe.ava.maps.riding = l.map.as_ref().map(|m| m.id.clone());
     level_set_up(fe);
@@ -210,6 +227,7 @@ pub struct LoadLatches {
     pub screen_loaded: bool,
     pub prepared: bool,
     pub job: Option<u8>,
+    pub drop_asked: bool,
     pub setup_countdown: u8,
     pub commit_due: bool,
     pub quit_pending: bool,
@@ -228,10 +246,21 @@ pub fn loading_screen_loaded(fe: &mut FrontEnd) {
     fe.note("FELoadingScreenLoaded (0x142C97B6): +0xF57");
 }
 
-fn prepare_job_step(fe: &mut FrontEnd) {
+pub(super) fn prepare_job_step(fe: &mut FrontEnd) {
     let Some(state) = fe.load_latches.job else { return };
     fe.load_latches.job = match state {
-        0 => Some(1),
+        0 => {
+            if let Some(l) = fe.load_latches.launch.as_ref() {
+                let (drop, track) = (l.drop, l.track.clone());
+                fe.geocache_calls.push(crate::game::geocache::Call::DropLoad { drop, track });
+            }
+            Some(1)
+        }
+        1 if fe.load_latches.drop_asked
+            || fe.geocache_calls.iter().any(|c| matches!(c, crate::game::geocache::Call::DropLoad { .. })) =>
+        {
+            Some(1)
+        }
         1 => Some(4),
         _ => {
             fe.load_latches.prepared = true;
@@ -241,32 +270,61 @@ fn prepare_job_step(fe: &mut FrontEnd) {
     };
 }
 
+#[cfg(test)]
 pub fn load_latches(fe: &mut FrontEnd, env: &mut FeEnv) {
     prepare_job_step(fe);
+    if fe.load_latches.commit_due {
+        commit_poll(fe, env);
+    }
+    setup_countdown(fe);
+    latches(fe, env);
+}
+
+pub fn commit_poll(fe: &mut FrontEnd, env: &mut FeEnv) {
+    let request = if fe.game_mode == 3 { fe.live_request } else { 0 };
+    if request != 0 {
+        if request & 2 != 0 {
+            fe.load_latches.commit_due = false;
+            fe.note(format!("0x82393940: slot +0x3C answered {request}: LoadGameResponseMessage {{1}}, no commit"));
+        }
+        return;
+    }
+    fe.load_latches.commit_due = false;
+    let Some(mut l) = fe.load_latches.launch.take() else { return };
+    commit_setup(fe, env, &mut l);
+    super::setup::publish(&l.setup, env.values);
+    fe.note(format!(
+        "0x82393940: the commit — game setup (0x82498BA0): {}; the load request 6 (0x82383610); \
+         LoadGameResponseMessage {{0}} → view event Loaded",
+        l.setup.describe(&fe.career)
+    ));
+    fe.launch = Some(l);
+    fe.request_frame_state(super::frame_state::FrameState::Loading);
+    fe.busy.add(env, super::busy::LEVEL);
+    fe.game_actions.push(("Loaded".into(), super::ActionParam::default()));
+}
+
+pub fn setup_countdown(fe: &mut FrontEnd) {
+    let ll = &mut fe.load_latches;
+    if ll.setup_countdown == 0 {
+        return;
+    }
+    ll.setup_countdown -= 1;
+    ll.commit_due = ll.setup_countdown == 0;
+    if ll.commit_due && fe.game_mode == 3 {
+        fe.live_calls.push(crate::game::liveevents::front::Call::Enter);
+    }
+}
+
+pub fn latches(fe: &mut FrontEnd, env: &mut FeEnv) {
     if fe.load_latches.quit_pending && fe.load_latches.screen_loaded {
         (fe.load_latches.quit_pending, fe.load_latches.screen_loaded) = (false, false);
         fe.note("the quit latch: FENotificationEndGameplay, FE manager +0x40 (0xB0E2239A {5})");
+        post(fe, FeNotification::EndGameplay);
         leave_level(fe, env);
-    }
-    if std::mem::take(&mut fe.load_latches.commit_due)
-        && let Some(mut l) = fe.load_latches.launch.take()
-    {
-        commit_setup(fe, env, &mut l);
-        fe.note(format!(
-            "0x82393940: the commit — game setup (0x82498BA0): {}; the load request 6 (0x82383610); \
-             LoadGameResponseMessage {{0}} → view event Loaded",
-            l.setup.describe(&fe.career)
-        ));
-        fe.launch = Some(l);
-        fe.request_frame_state(super::frame_state::FrameState::Loading);
-        fe.busy.add(env, super::busy::LEVEL);
-        fe.game_actions.push(("Loaded".into(), super::ActionParam::default()));
+        return;
     }
     let ll = &mut fe.load_latches;
-    if ll.setup_countdown > 0 {
-        ll.setup_countdown -= 1;
-        ll.commit_due = ll.setup_countdown == 0;
-    }
     if !(ll.pending && ll.screen_loaded && ll.prepared) {
         return;
     }
@@ -275,6 +333,7 @@ pub fn load_latches(fe: &mut FrontEnd, env: &mut FeEnv) {
     let quick = env.values.bool(0x1AD);
     env.values.set_bool(0x1AD, false);
     fe.note(format!("the load latches: the level's setup (0x29FBCF22{})", if quick { ", quick select" } else { "" }));
+    post(fe, FeNotification::LoadLatched);
 }
 
 pub fn simulation_begins(fe: &mut FrontEnd) {
@@ -349,11 +408,30 @@ pub fn survive_loop(fe: &mut FrontEnd, env: &mut FeEnv, loops: u32, descent_mm: 
     fe.loop_fade_in = true;
 }
 
-pub fn level_start_update(fe: &mut FrontEnd, env: &mut FeEnv) {
+pub fn rebuild_post(fe: &mut FrontEnd, cache: &crate::game::liveevents::cache::EventCache) {
+    if !fe.drop_db_post_due {
+        return;
+    }
+    let heard = crate::game::drop_db::controller_rebuild(fe, cache);
+    fe.drop_db_post_due = false;
+    fe.note(match heard {
+        Some(flagged) => format!(
+            "the meta update's +0x1FD8 (0x823993CC): message 0xE8A4902F (0x82469FA8) → 0x824F1980: the drop database \
+             rebuilt ({} records), {flagged} drops flagged (0x89D02FA4) to Profile_UnlockDrop",
+            fe.drop_db.len()
+        ),
+        None => "the meta update's +0x1FD8 (0x823993CC): message 0xE8A4902F (0x82469FA8), no globe entity".into(),
+    });
+}
+
+pub fn level_start_arm(fe: &mut FrontEnd, env: &mut FeEnv) {
     let s = fe.level_start;
     if s.set_up && s.due && s.streamed && !fe.game_pause.paused {
         arm_level_start(fe, env);
     }
+}
+
+pub fn level_start_countdown(fe: &mut FrontEnd) {
     if fe.level_start.countdown > 0 {
         fe.level_start.countdown -= 1;
         if fe.level_start.countdown == 0 {
@@ -412,7 +490,11 @@ fn consume_mods(fe: &mut FrontEnd, env: &mut FeEnv) {
 
 pub fn leave_level(fe: &mut FrontEnd, env: &mut FeEnv) {
     fe.load_latches.quit_pending = false;
+    fe.playtime.race_end(super::playtime::time_base());
+    fe.geocache_calls.push(crate::game::geocache::Call::DropEnd);
+    fe.level_messages.push(5);
     consume_mods(fe, env);
+    crate::game::records::restart::mode_slot(fe, true);
     fe.level_start = LevelStart::default();
     fe.busy.add(env, super::busy::LEVEL);
     fe.requests.push(super::pause::GameRequest::Quit);
@@ -504,15 +586,41 @@ pub fn hud_ready(fe: &mut FrontEnd, _env: &mut FeEnv) {
     fe.hud_ready_seen = true;
 }
 
+pub const QUITSTAGE_DISCONNECT: &str = "globalevent_quitstage_disconnect";
+pub const EA_SERVERS_TEXT: &str = "TXT_FAILED_TO_CONECT_TO_EASERVERS";
+pub const FIRST_PARTY_TEXT: &str = "TXT_FAILED_SIGN_IN_TO_FIRST_PARTY_NETWORK";
+
 pub fn game_quit_complete(fe: &mut FrontEnd, env: &mut FeEnv) {
     fe.note("A_GameQuitComplete: FENotificationCompleteUnloadingGameplay (0x0541811E)");
-    if fe.game_mode == 3 {
-        let text = env.loc.text("TXT_FAILED_SIGN_IN_TO_FIRST_PARTY_NETWORK");
-        env.values.set_str(super::popup::POPUP_BODY, text);
-        env.nav_events.push("globalevent_quitstage_disconnect".into());
+    queue(fe, FeNotification::CompleteUnloadingGameplay);
+    if !fe.signin.hub.manager.service_connected() && fe.game_mode == 3 && !fe.quit_to_main_menu {
+        if !super::level_lost::hold_disconnect(fe) {
+            quitstage_disconnect(fe, env);
+        }
         return;
     }
     quit_or_quick_select(fe, env);
+}
+
+pub fn quitstage_disconnect(fe: &mut FrontEnd, env: &mut FeEnv) {
+    let (onln, plug) = crate::game::signin::status::platform_tags(env.ridernet.link());
+    let key = if onln && plug { EA_SERVERS_TEXT } else { FIRST_PARTY_TEXT };
+    let text = env.loc.text(key);
+    env.values.set_str(super::popup::POPUP_BODY, text);
+    env.nav_events.push(QUITSTAGE_DISCONNECT.into());
+    fe.note(format!("A_GameQuitComplete: game mode 3, 0x82401E28 answered 0: UI 0x99 {key}, {QUITSTAGE_DISCONNECT}"));
+}
+
+pub const DO_QUIT_ACTION: &str = "do_quit_action";
+
+pub fn set_quit_to_main_menu(fe: &mut FrontEnd, env: &mut FeEnv, args: &[String]) {
+    fe.quit_to_main_menu = true;
+    let quit = args.get(1).is_some_and(|a| a == DO_QUIT_ACTION);
+    fe.note(format!("setQuitToMainMenu (0x825EF2E0): FE manager +0x2C = 1, quit {quit}"));
+    if quit {
+        quit_or_quick_select(fe, env);
+    }
+    env.nav_events.push("eventtimer_disable".into());
 }
 
 fn quit_or_quick_select(fe: &mut FrontEnd, env: &mut FeEnv) {
@@ -525,7 +633,11 @@ fn quit_or_quick_select(fe: &mut FrontEnd, env: &mut FeEnv) {
 
 pub fn game_quit(fe: &mut FrontEnd, env: &mut FeEnv) {
     fe.note("FE manager +0x40 (message 0xB0E2239A)");
+    fe.playtime.race_end(super::playtime::time_base());
+    fe.geocache_calls.push(crate::game::geocache::Call::DropEnd);
+    fe.level_messages.push(5);
     consume_mods(fe, env);
+    crate::game::records::restart::mode_slot(fe, true);
     fe.level_start = LevelStart::default();
     fe.busy.add(env, super::busy::LEVEL);
     fe.requests.push(super::pause::GameRequest::Quit);
@@ -582,13 +694,16 @@ pub fn results_advance(fe: &mut FrontEnd, env: &mut FeEnv, success: bool) {
 }
 
 pub fn do_skip_race(fe: &mut FrontEnd, env: &mut FeEnv) {
+    if fe.raceresults.live {
+        fe.raceresults.close = 1;
+    }
     let drop = fe.current_drop;
     let before = fe.profile.drop_state(drop);
     let reward = super::globe::drop_reward(fe, drop);
     let notices = fe.profile.skip_campaign_drop(&fe.rules, drop);
+    crate::game::drop_db::notices_posted(fe, env.live_events.0, &notices);
     fe.profile.add_credits(reward, true);
-    let adj = env.values.int(0x93);
-    env.values.set_int(0x93, adj + reward as i32);
+    crate::game::bank::adjust(env.values, reward);
     if before == ssx_assets::career::profile::DropState::Unlocked
         && fe.profile.drop_state(drop) == ssx_assets::career::profile::DropState::Completed
     {
@@ -610,26 +725,37 @@ pub fn do_skip_race(fe: &mut FrontEnd, env: &mut FeEnv) {
 
 pub fn results_posted(fe: &mut FrontEnd, env: &mut FeEnv, death: bool) {
     env.values.set_bool(0x1B2, false);
-    fe.note(format!("FEShowResultsScreenMessage {{{}}}", if death { 4 } else { 2 }));
-    fe.go_to_screen(env, if death { 0x27 } else { screens::id::EXPLORE_RESULTS });
+    let kind = if death { 4 } else { 2 };
+    super::hud_provider::results_message(fe, kind);
+    if fe.game_mode == 2 {
+        env.values.set_bool(0x1B2, true);
+        env.values.set_bool(0x1B3, true);
+        super::hud_provider::results_message(fe, kind);
+    }
 }
 
 pub fn results_processed(fe: &mut FrontEnd, env: &mut FeEnv) {
-    // TODO(guess): the upload request's offline end (its caller of 0x8247C180) is taken to come at once; settle: that caller's timing offline.
+    if fe.results_run.is_some() {
+        fe.note("the results object runs on: 0x8247C180 at its end");
+        return;
+    }
+    // PORT(choice): a run that made no results object — a map's or a gamemode's run (the port's own maps, M8b/M8c, which
+    // post nothing into the career) and the headless front-end host's — has its upload's end at once, posted and
+    // successful. Every drop's run on the console made one (0x82482058, 0x82481B78 → 0x8247D860 → 0x8251B520).
     env.values.set_bool(0x1B2, true);
     env.values.set_bool(0x1B3, true);
-    fe.note("upload done offline (0x8247C180): MODE_ispostcompleted, MODE_ispostsuccessful");
+    fe.note("no results object: MODE_ispostcompleted, MODE_ispostsuccessful at once");
 }
 
-pub fn results_update(fe: &mut FrontEnd, env: &mut FeEnv) {
-    if env.values.is_dirty(0x1B2) {
-        fe.publish.push("dp_race_results_upload".into());
-    }
-    if fe.results_hint_wait && env.values.bool(super::hint::HINT_DONE) {
-        fe.results_hint_wait = false;
-        fe.note("the end-of-campaign hint is done: FENotificationPendingQuitBE (0xCFFD4E8B), screen 0x41");
-        fe.go_to_screen(env, screens::id::CONTINUE_STAGE);
-    }
+pub fn upload_ended(values: &mut crate::game::values::UiValues, outcome: u32, live: bool, hub_once: bool) -> String {
+    values.set_bool(0x1B2, true);
+    let successful = match outcome {
+        0 | 2 => true,
+        1 => !live || !hub_once,
+        _ => false,
+    };
+    values.set_bool(0x1B3, successful);
+    format!("the upload's end (0x8247C180, outcome {outcome}): MODE_ispostsuccessful {successful}")
 }
 
 pub fn evaluate_previous(fe: &mut FrontEnd, env: &mut FeEnv, args: &[String]) {
@@ -665,6 +791,7 @@ pub fn misc_nav(fe: &mut FrontEnd, env: &mut FeEnv, name: &str, arg: &str) {
     match name {
         "enterGameplay" => {
             fe.note("FENotificationEnterGameplay (0x886EE698)");
+            queue(fe, FeNotification::EnterGameplay);
             env.values.set_bool(0x1AE, false);
         }
         "enterFE" => {
@@ -676,6 +803,19 @@ pub fn misc_nav(fe: &mut FrontEnd, env: &mut FeEnv, name: &str, arg: &str) {
             }
         }
         "setGlobeInputEnabled" => fe.globe.input = arg == "true",
+        "enter_online_mode" => {
+            fe.note(format!("enter_online_mode({arg}) (0x8259CC38): FENotificationEnterOnlineMode (0x361B3C4C)"));
+            post(fe, FeNotification::EnterOnlineMode);
+            if arg == "online_required" {
+                if !env.values.bool(crate::game::signin::status::ONLINE_ENABLED) {
+                    env.nav_events.push("fe_online_user_required_gate".into());
+                } else if env.values.int(crate::game::signin::status::ONLINE_STATUS) == 2
+                    && !env.values.bool(crate::game::signin::status::ONLINE_PRIVILEGE)
+                {
+                    env.nav_events.push("fe_online_privilege_required_gate".into());
+                }
+            }
+        }
         "activityfeedwelcomestart" => fe.note("FEActivityWelcomeStart (0xE3455D04)"),
         _ => fe.note(format!("nav action {name}({arg})")),
     }
@@ -691,7 +831,7 @@ pub fn update(fe: &mut FrontEnd, env: &mut FeEnv, _dt: f64) {
         movie_playing: fe.movie.is_some(),
         in_drop: fe.in_drop,
         screen: fe.screen,
-        screen_busy: false,
+        exit_save: fe.exit_save,
     };
     let before = fe.profile.new_game_state;
     let actions = fe.profile.new_game_update(&fe.rules, &state);
@@ -734,19 +874,53 @@ pub fn update(fe: &mut FrontEnd, env: &mut FeEnv, _dt: f64) {
                 fe.note(format!("FEGenericNavMsg {{{s:#x}}}"));
                 fe.go_to_screen(env, s);
             }
-            FlowAction::LockInput(b) => {
-                if b {
-                    fe.note("new game: save (FE manager +0xC4)");
-                    super::savemgr::fe_manager_save(fe, env);
-                }
-                fe.note(format!("Input_{} (slot 0)", if b { "Lock" } else { "Unlock" }))
+            FlowAction::Save => {
+                fe.note("new game: save (FE manager +0xC4)");
+                super::savemgr::fe_manager_save(fe, env);
             }
+            FlowAction::Loading(true) => fe.busy.add(env, super::busy::LEVEL),
+            FlowAction::Loading(false) => fe.busy.release(env, super::busy::LEVEL),
         }
     }
     if fe.profile.new_game_state == NEW_GAME_DONE {
         fe.note("new game done");
     }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DropScreen {
+    Explore,
+    GlobalEvents,
+}
+
+impl DropScreen {
+    pub const fn id(self) -> u32 {
+        match self {
+            Self::Explore => screens::id::EXPLORE_DROP,
+            Self::GlobalEvents => screens::id::GLOBAL_DROP,
+        }
+    }
+}
+
+pub fn drop_message(fe: &mut FrontEnd, env: &mut FeEnv, screen: DropScreen, drop: u32) {
+    if let Some(s) = fe.globe_scene.as_mut() {
+        s.list.clear();
+        s.rows.clear();
+    }
+    env.values.set_int(0xB3, 3);
+    let (selection, mode) = match screen {
+        DropScreen::Explore => (0, 0),
+        DropScreen::GlobalEvents => (2, 3),
+    };
+    fe.menu_selection = selection;
+    fe.set_game_mode(env, i64::from(mode));
+    fe.fe_mode = mode;
+    super::progression::go_to_node(fe, drop, 2);
+    fe.go_to_screen(env, screen.id());
+}
+
+#[cfg(test)]
+mod quit_tests;
 
 #[cfg(test)]
 mod tests {

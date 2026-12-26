@@ -281,7 +281,7 @@ impl GhostSave {
             }
             Ok(Some((bytes, own))) => {
                 let slots = group::check_len(bytes.len())?;
-                let drops = own.slots().iter().filter(|&&k| k != 0).count();
+                let drops = own.slots().iter().filter(|&&k| k != 0).collect::<std::collections::BTreeSet<_>>().len();
                 let note = format!(
                     "ghosts: loaded {} ({} bytes, {slots} slot regions, own ghosts of {drops} drops)",
                     path.display(),
@@ -382,8 +382,10 @@ impl GhostSave {
             Err(e) => return SlotLoad::Damaged(format!("slot {slot}: {e:#}")),
         };
         // PORT(choice): a slot's region that passes the group's check is still read as hostile input: its `GCMP` is
-        // inflated within the replay buffer and the image parsed whole, and a ghost that fails is not drawn (logged);
-        // the console's ghost cache takes the container as it is (0x8253FB78 → `GhostManager_AddGhostReplay`).
+        // inflated within the replay buffer, the image parsed whole and its values checked as every replay's
+        // (`GhostReplay::from_file`: finite times from 0, finite positions and trajectories within 2^18 m), and a ghost
+        // that fails is not drawn (logged); the console's ghost cache takes the container as it is (0x8253FB78 →
+        // `GhostManager_AddGhostReplay`).
         match ssx_formats::ghost::read_any(container)
             .map_err(anyhow::Error::from)
             .and_then(|f| GhostReplay::from_file(slot as u32, &f))
@@ -399,12 +401,17 @@ impl GhostSave {
         score: u32,
         file: &GhostFile,
         added: Option<&ContentId>,
+        new_slot: bool,
     ) -> Result<Option<usize>> {
         if let Some(id) = added {
+            // PORT(choice): an added event's repost keeps its ghost as a first keep does (the row's slot, else a free
+            // one): the added events' file has no slot table of its own, a row's slot is free once no row names it, so
+            // the console's leaked slot (0x824BFD68 marks a new one, the old keeps the drop's key) cannot exist there.
+            // The console's events are the disc's alone.
             return self.added.keep(id, score, file);
         }
         let mut own = self.own.clone();
-        let slot = own.keep(drop, score)?;
+        let slot = if new_slot { own.keep_again(drop, score)? } else { own.keep(drop, score)? };
         let region = match slot {
             Some(_) => Some(group::slot_region(&ssx_formats::ghost::compress(&file.write()?)?)?),
             None => None,
@@ -432,12 +439,18 @@ impl GhostSave {
         Ok(slot)
     }
 
-    pub(super) fn keep_in_memory(&mut self, drop: u32, score: u32, added: Option<&ContentId>) -> Result<Option<usize>> {
+    pub(super) fn keep_in_memory(
+        &mut self,
+        drop: u32,
+        score: u32,
+        added: Option<&ContentId>,
+        new_slot: bool,
+    ) -> Result<Option<usize>> {
         if let Some(id) = added {
             return self.added.own.keep_in_memory(id, score);
         }
         let mut own = self.own.clone();
-        let slot = own.keep(drop, score)?;
+        let slot = if new_slot { own.keep_again(drop, score)? } else { own.keep(drop, score)? };
         self.own = own;
         Ok(slot)
     }

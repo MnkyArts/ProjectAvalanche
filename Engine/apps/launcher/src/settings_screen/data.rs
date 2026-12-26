@@ -516,7 +516,8 @@ impl Launcher {
                         .set_title("Install a level-15 save (ssxvprofile) or tuner pack")
                         .pick_file()
                 {
-                    self.tuner.start_install(ctx, root, target, file, false);
+                    let data = self.tuner_game_data();
+                    self.tuner.start_install(ctx, root, target, file, false, data);
                 }
             }
             (1, true) => {

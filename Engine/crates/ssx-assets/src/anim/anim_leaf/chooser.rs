@@ -1,5 +1,6 @@
 use super::*;
 
+#[derive(Clone)]
 pub struct ChooserInst {
     ctrl: CtrlId,
     choice: i64,
@@ -179,6 +180,9 @@ impl ChooserInst {
 }
 
 impl Controller for ChooserInst {
+    fn clone_box(&self) -> Box<dyn Controller> {
+        Box::new(self.clone())
+    }
     fn update(&mut self, env: &Env, gs: &mut GameState, mut dt: f32) {
         let Some(d) = chooser_data(env, self.ctrl) else { return };
         let mut looped = false;

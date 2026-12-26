@@ -171,6 +171,7 @@ pub struct TuSet {
     pub skipped: Vec<TuSkip>,
     pub list_error: Option<String>,
     pub applied: Option<usize>,
+    pub refused: std::collections::BTreeMap<String, String>,
 }
 
 impl TuSet {
@@ -192,7 +193,14 @@ impl TuSet {
                 }
             }
         }
-        let mut set = TuSet { root: tu_root.to_path_buf(), entries, skipped, list_error, applied: None };
+        let mut set = TuSet {
+            root: tu_root.to_path_buf(),
+            entries,
+            skipped,
+            list_error,
+            applied: None,
+            refused: std::collections::BTreeMap::new(),
+        };
         set.choose();
         set.skipped.sort_by(|a, b| a.folder.cmp(&b.folder));
         set
@@ -203,7 +211,7 @@ impl TuSet {
             .entries
             .iter()
             .enumerate()
-            .filter(|(_, e)| e.enabled && e.ready)
+            .filter(|(_, e)| e.enabled && e.ready && !self.refused.contains_key(&e.folder))
             .max_by_key(|(_, e)| e.target_version)
             .map(|(i, _)| i);
         self.applied = best;
@@ -214,7 +222,9 @@ impl TuSet {
             if !e.enabled {
                 continue;
             }
-            let reason = if !e.ready {
+            let reason = if let Some(why) = self.refused.get(&e.folder) {
+                format!("REFUSED, not applied: {why}")
+            } else if !e.ready {
                 "not ready (its extracted data is missing); reinstall it".to_string()
             } else {
                 let chosen = &self.entries[best.expect("a ready entry exists")];
@@ -227,6 +237,16 @@ impl TuSet {
             };
             self.skipped.push(TuSkip { folder: e.folder.clone(), reason });
         }
+    }
+
+    pub fn refuse_applied(&mut self, why: String) {
+        let Some(folder) = self.mounted().map(|e| e.folder.clone()) else { return };
+        self.refused.insert(folder, why);
+        let entries: BTreeSet<&str> = self.entries.iter().map(|e| e.folder.as_str()).collect();
+        let kept: Vec<TuSkip> = self.skipped.drain(..).filter(|s| !entries.contains(s.folder.as_str())).collect();
+        self.skipped = kept;
+        self.choose();
+        self.skipped.sort_by(|a, b| a.folder.cmp(&b.folder));
     }
 
     pub fn mounted(&self) -> Option<&TuEntry> {
@@ -403,6 +423,7 @@ mod tests {
             skipped: Vec::new(),
             list_error: None,
             applied: None,
+            refused: std::collections::BTreeMap::new(),
         };
         set.choose();
         assert_eq!(set.mounted().map(|e| e.folder.as_str()), Some("tu_three"));
@@ -417,6 +438,24 @@ mod tests {
         set.entries[0].ready = false;
         set.choose();
         assert_eq!(set.mounted().map(|e| e.folder.as_str()), Some("tu_three"));
+    }
+
+    #[test]
+    fn a_refused_title_update_gives_way_to_the_next() {
+        let mut set = TuSet {
+            entries: vec![entry("tu_one", 0x0102, true, true), entry("tu_three", 0x0302, true, true)],
+            ..TuSet::default()
+        };
+        set.choose();
+        set.refuse_applied("its 401 geotags would make 1001".into());
+        assert_eq!(set.mounted().map(|e| e.folder.as_str()), Some("tu_one"));
+        let lines: Vec<(&str, &str)> = set.skipped.iter().map(|s| (s.folder.as_str(), s.reason.as_str())).collect();
+        assert_eq!(lines, [("tu_three", "REFUSED, not applied: its 401 geotags would make 1001")]);
+        set.refuse_applied("its file does not read".into());
+        assert!(set.mounted().is_none());
+        assert_eq!(set.skipped.len(), 2, "{:?}", set.skipped);
+        set.refuse_applied("nothing".into());
+        assert_eq!(set.refused.len(), 2);
     }
 
     #[test]

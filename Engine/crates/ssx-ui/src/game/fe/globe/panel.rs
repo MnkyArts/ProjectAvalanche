@@ -93,6 +93,11 @@ pub fn drop_fields(fe: &FrontEnd, loc: &mut crate::game::loc::Localization, drop
     Some(p)
 }
 
+pub fn friends_geotags(fe: &FrontEnd, geocache: &crate::game::geocache::GeoCache, drop: u32) -> i32 {
+    let (track_key, drop_key) = crate::game::geocache::drop_ids(&fe.career, drop);
+    geocache.friends_on_drop(track_key, drop_key) as i32
+}
+
 pub fn write(fe: &FrontEnd, env: &mut FeEnv, drop: u32) {
     let Some(e) = fe.career.event(drop) else { return };
     let Some(mut p) = drop_fields(fe, env.loc, drop) else { return };
@@ -103,12 +108,12 @@ pub fn write(fe: &FrontEnd, env: &mut FeEnv, drop: u32) {
                 p.icon = crate::game::hud::results::medal_icon(medal).to_string();
             }
             p.panel_type = 0;
-            // TODO(guess): that list is taken as empty offline (friends' geotags come from the online feed); settle: the list's writer.
-            p.friends_geotags = 0;
-            p.friends_geotags_text = "0".into();
+            let friends = friends_geotags(fe, env.geocache, drop);
+            p.friends_geotags = friends;
+            p.friends_geotags_text = friends.to_string();
             if !fe.profile.purchased.contains(&drop) && e.cost != 0 {
                 p.cost = e.cost as i32;
-                let price = env.loc.currency(e.cost, true);
+                let price = env.loc.currency32(e.cost as i32, true);
                 p.cost_text = env.loc.format("TXT_UNLOCK_DROP", &[&price]);
                 p.icon = "assets\\drop_selector_icons\\drop_locked.dds".into();
             }
@@ -133,12 +138,37 @@ pub fn write(fe: &FrontEnd, env: &mut FeEnv, drop: u32) {
                 }
             }
         }
+        DropType::Custom => live_event_panel(fe, env, drop, e.custom_status, &mut p),
         _ => {}
     }
     if !fe.profile.purchased.contains(&drop) {
         p.cost = p.cost.max(e.cost as i32);
     }
     env.values.set(DROP_PANEL, UiValue::Panel(Box::new(p)));
+}
+
+fn live_event_panel(fe: &FrontEnd, env: &mut FeEnv, drop: u32, custom_status: i64, p: &mut DropPanel) {
+    use crate::game::hud::eventtimer::{SHOW_SPONSOR, SPONSOR_IMAGE};
+    let handle = crate::game::liveevents::drops::fe_lookup(&fe.career, &fe.quick_track.made, drop);
+    let cache = &*env.live_events.0;
+    if let Some(entry) = cache.generated_entry(&handle, DropType::Custom) {
+        if let Some(images) = cache.presentations.get(&entry.presentation) {
+            p.icon = images.icon.clone();
+            p.panel_type = 1;
+            env.values.set_str(SPONSOR_IMAGE, images.icon.clone());
+        }
+        p.friends_in_event = entry.friends_competing.cast_signed();
+        p.friends_in_event_text = p.friends_in_event.to_string();
+    }
+    if custom_status == crate::game::liveevents::drops::STATUS_CUSTOM {
+        p.custom_seed = true;
+        p.custom_events_title = env.loc.text("TXT_LIVE_EVENT_CUSTOM_EVENTS");
+        let tu302 = fe.executable.runs_head_to_head();
+        let events = crate::game::liveevents::screen::sums::drop_sums(env.live_events.0, drop, tu302).events;
+        p.active_custom_events = env.loc.format("TXT_NUM_ACTIVE_CUSTOM_EVENTS", &[&events.to_string()]);
+    } else {
+        env.values.set_bool(SHOW_SPONSOR, false);
+    }
 }
 
 pub fn write_cost(fe: &FrontEnd, env: &mut FeEnv, drop: u32) {
@@ -149,8 +179,21 @@ pub fn write_cost(fe: &FrontEnd, env: &mut FeEnv, drop: u32) {
     let member = fe.profile.explore_scores.get(&drop).is_some_and(|r| r.unk_attempts_remaining != 0);
     env.values.set_int(0x59, e.cost as i32);
     env.values.set_bool(0x5B, member);
-    let text = env.loc.currency(e.cost, true);
+    let text = env.loc.currency32(e.cost as i32, true);
     env.values.set_str(0x5A, text);
+}
+
+pub fn race_start_fee(fe: Option<&mut FrontEnd>, values: &mut crate::game::values::UiValues, drop: u32) {
+    if let Some(fe) = fe
+        && fe.career.event(drop).is_some_and(|e| e.drop_type == DropType::Custom)
+        && !values.bool(0x5B)
+    {
+        let cost = values.int(0x59);
+        let taken = fe.profile.spend(i64::from(cost));
+        crate::game::bank::adjust(values, taken.saturating_neg());
+        fe.note(format!("0x824AB508: the custom drop's fee {cost} at the race start"));
+    }
+    values.set_bool(0x5B, true);
 }
 
 pub fn object(cx: &mut Ctx, p: &DropPanel) -> Value {

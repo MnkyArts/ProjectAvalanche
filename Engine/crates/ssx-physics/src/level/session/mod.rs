@@ -12,7 +12,14 @@ pub mod dilation;
 pub mod geotags;
 
 pub const LOOP_STEP_S: f32 = DT_TICKS / TICKS_PER_SECOND;
+
+pub const LOOP_TIME_SCALE: f32 = 1.0;
+
+pub fn loop_step(held_without_reason_2: bool) -> f32 {
+    if held_without_reason_2 { LOOP_STEP_S } else { LOOP_STEP_S * LOOP_TIME_SCALE }
+}
 pub mod heli_jump;
+mod player_values;
 pub mod read_ahead;
 pub mod recorder;
 pub mod results_job;
@@ -23,6 +30,7 @@ pub mod tutorial;
 mod execute;
 mod scripts;
 
+pub use player_values::{REWIND_ENABLED, TRACK_END_REACTION, player_state_value};
 pub use scripts::{ScriptsBuild, ScriptsInputs};
 
 #[derive(Clone, Debug)]
@@ -37,7 +45,12 @@ pub struct Session {
     pub flow: GameFlowFlags,
     pub event_ended: bool,
     pub results_job: results_job::ResultsJob,
+    pub results_live: bool,
+    pub results_object: bool,
+    pub racer_loops: u32,
     pub pads_released: bool,
+    pub heat_hold: bool,
+    pub heat_go: bool,
     pub event: EventManager,
     pub ui_rewind_count: i32,
     pub avalanche: crate::avalanche::AvalancheSim,
@@ -79,6 +92,7 @@ pub struct Session {
     pub audio_posts: Vec<AudioPost>,
     pub scripting_updates: u32,
     pub last_sim_dt_s: f32,
+    pub loop_step_s: f32,
     pub downwash: Option<crate::helicopter::downwash::Downwash>,
     pub presentation: i32,
     pub postfx: ssx_assets::postfx_state::PostFxService,
@@ -142,6 +156,31 @@ pub struct FrameHead {
     pub heli_jump_error: Option<String>,
 }
 
+impl Session {
+    pub fn hold_for_heat(&mut self) {
+        self.heat_hold = true;
+    }
+
+    pub fn release_heat_hold(&mut self) {
+        (self.heat_hold, self.heat_go) = (false, true);
+    }
+
+    pub fn stepped_pads(&self, pads: Pads) -> Pads {
+        if self.heat_hold || self.heat_go {
+            let tuck = if self.heat_go { 1.0 } else { 0.0 };
+            Pads { input: Input { tuck, ..Input::default() }, ..Pads::default() }
+        } else if self.pads_released {
+            Pads::default()
+        } else {
+            pads
+        }
+    }
+
+    pub fn pads_replaced(&self) -> bool {
+        self.pads_released || self.heat_hold || self.heat_go
+    }
+}
+
 impl Default for Session {
     fn default() -> Self {
         Self::new(RewindTuning::default())
@@ -161,7 +200,12 @@ impl Session {
             flow: GameFlowFlags::default(),
             event_ended: false,
             results_job: results_job::ResultsJob::Idle,
+            results_live: false,
+            results_object: true,
+            racer_loops: 0,
             pads_released: false,
+            heat_hold: false,
+            heat_go: false,
             event: EventManager::default(),
             ui_rewind_count: 0,
             avalanche: crate::avalanche::AvalancheSim::default(),
@@ -203,6 +247,7 @@ impl Session {
             audio_posts: Vec::new(),
             scripting_updates: 0,
             last_sim_dt_s: 0.0,
+            loop_step_s: LOOP_STEP_S,
             downwash: None,
             presentation: 0,
             postfx: ssx_assets::postfx_state::PostFxService::default(),
@@ -231,6 +276,9 @@ impl Session {
             o.runner.events.reset();
             o.shut_down_level();
         }
+        if let Some(g) = self.geotags.as_mut() {
+            g.restart();
+        }
         self.restart_controllers(old, w);
         if let Some(o) = self.objectives.as_mut() {
             o.load_level_again();
@@ -245,11 +293,14 @@ impl Session {
         self.timer = DeathTimer::default();
         self.event_ended = false;
         self.results_job = results_job::ResultsJob::Idle;
+        self.racer_loops = 0;
         self.pads_released = false;
+        (self.heat_hold, self.heat_go) = (false, false);
         if let Some(c) = self.controllers.as_mut() {
             c.reset_bodies();
         }
         self.event.reset();
+        self.forget_player_values();
         self.flow.track_finished = false;
         self.avalanche.warp();
         if let Some(b) = self.bots.as_mut() {
@@ -269,6 +320,10 @@ impl Session {
         }
     }
 
+    pub fn set_loop_step(&mut self, held_without_reason_2: bool) {
+        self.loop_step_s = loop_step(held_without_reason_2);
+    }
+
     pub fn pause_begin(&mut self) {
         self.event.waiting = true;
         self.recorder.pause(true);
@@ -283,10 +338,13 @@ impl Session {
         let rewinding = self.rewind_backwards;
         self.job_pass();
         if let Some(t) = self.tutorial.as_mut() {
-            t.update(LOOP_STEP_S);
+            t.update(self.loop_step_s);
         }
         self.recorder.sample(s.traj, s.score.score);
         if let Some(b) = self.bots.as_mut() {
+            if let Some(sp) = b.spawner.as_mut() {
+                sp.reference = s.traj;
+            }
             b.update_racers(bots::FADE_STEP_S, &self.event.racers);
         }
         self.recorder.after_execution(None);
@@ -294,7 +352,7 @@ impl Session {
     }
 
     fn job_pass(&mut self) {
-        self.results_job.pass(&self.stats);
+        self.results_job.pass(&self.stats, self.results_live);
     }
 
     pub fn update_live_racers(&mut self, now: f64, player: glam::Vec3) {

@@ -85,6 +85,7 @@ pub struct EventResult {
     pub points: u32,
     pub time_ms: u32,
     pub descent_mm: u32,
+    pub heat_ms: u32,
     pub rewinds: u32,
     pub loops: u32,
     pub failed: bool,
@@ -123,7 +124,7 @@ pub const MAX_RACERS: usize = 6;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct RacerInput {
-    pub y: f32,
+    pub y: Option<f32>,
     pub touching_end: bool,
     pub points: f32,
     pub trigger_wipeout: bool,
@@ -133,6 +134,7 @@ pub struct RacerInput {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RacerProgress {
     pub split: i32,
+    pub split_ms: [u32; ssx_rules::course::SPLITS],
     pub progress: f32,
     pub finish_ms: Option<u32>,
     pub points: f32,
@@ -143,7 +145,16 @@ pub struct RacerProgress {
 
 impl Default for RacerProgress {
     fn default() -> Self {
-        Self { split: -1, progress: 0.0, finish_ms: None, points: 0.0, clock_ms: 0, descent: 0.0, descent_lead: 0.0 }
+        Self {
+            split: -1,
+            split_ms: [0; ssx_rules::course::SPLITS],
+            progress: 0.0,
+            finish_ms: None,
+            points: 0.0,
+            clock_ms: 0,
+            descent: 0.0,
+            descent_lead: 0.0,
+        }
     }
 }
 
@@ -173,18 +184,21 @@ pub struct EventSetup {
     pub places: Option<i64>,
     pub goal: Option<i64>,
     pub course: Option<Course>,
+    pub start_y: f32,
     pub force_descent_in_air: bool,
     pub objectives: Option<std::sync::Arc<crate::objectives::EventObjectives>>,
     pub message: crate::objectives::DropMessage,
     pub time_up_result: bool,
     pub free_ride: bool,
+    pub global_event: bool,
+    pub head_to_head: bool,
 }
 
 impl EventSetup {
     pub fn for_world(world: &crate::rider::World, want: &str, start_y: f32) -> Self {
         let def = if want == "none" { None } else { choose_event(world.events.iter(), want) };
         let course = world.end_locator.map(|e| Course { start_y, end_y: e.y });
-        Self::new(def, course)
+        Self { start_y, ..Self::new(def, course) }
     }
 
     pub fn new(def: Option<&EventDef>, course: Option<Course>) -> Self {
@@ -196,11 +210,14 @@ impl EventSetup {
             places: def.and_then(|d| d.places),
             goal: def.and_then(|d| d.goal),
             course,
+            start_y: course.map_or(0.0, |c| c.start_y),
             force_descent_in_air: def.is_some_and(EventDef::forces_wingsuit),
             objectives: def.and_then(|d| d.objectives.clone()),
             message: def.map(|d| d.message.clone()).unwrap_or_default(),
             time_up_result: false,
             free_ride: false,
+            global_event: false,
+            head_to_head: false,
         }
     }
 }
@@ -210,6 +227,7 @@ pub struct EventManager {
     pub setup: EventSetup,
     pub state: EventState,
     pub clock: EventClock,
+    pub heat_clock: EventClock,
     pub ghost_clock: EventClock,
     pub waiting: bool,
     pub split: i32,
@@ -292,6 +310,7 @@ impl EventManager {
             }
         }
         self.clock.restart();
+        self.heat_clock.restart();
         self.ghost_clock.restart();
         self.track_finished = false;
         self.state = EventState::Running;
@@ -301,6 +320,7 @@ impl EventManager {
         self.track_finished = false;
         timer.rewinding = false;
         self.clock.clear();
+        self.heat_clock.clear();
         self.ghost_clock.clear();
         (self.split, self.progress, self.finish_ms, self.split_gap) = (-1, 0.0, None, 0.0);
         self.split_times.clear();

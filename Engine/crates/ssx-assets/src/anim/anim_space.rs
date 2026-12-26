@@ -141,6 +141,7 @@ pub fn item_weights(p: [f32; 2], d: &Diagram) -> Vec<f32> {
     w
 }
 
+#[derive(Clone)]
 pub struct BlendSpaceInst {
     ctrl: CtrlId,
     point: [f32; 2],
@@ -169,6 +170,9 @@ impl BlendSpaceInst {
 }
 
 impl Controller for BlendSpaceInst {
+    fn clone_box(&self) -> Box<dyn Controller> {
+        Box::new(self.clone())
+    }
     fn update(&mut self, env: &Env, gs: &mut GameState, dt: f32) {
         if let Ctrl::BlendSpace { x, y, axes, .. } = &env.g.ctrls[self.ctrl].1 {
             for (k, s) in [x, y].into_iter().enumerate() {

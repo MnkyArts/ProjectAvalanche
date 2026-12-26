@@ -126,6 +126,7 @@ fn the_results_line_has_the_measure_and_the_standing() {
         points,
         time_ms,
         descent_mm,
+        heat_ms: 0,
         rewinds: 0,
         loops: 0,
         failed: false,

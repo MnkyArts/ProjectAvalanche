@@ -1,10 +1,12 @@
 pub mod billboards;
 pub mod boost;
 pub mod dynlb;
+pub mod eventtimer;
 mod examples;
 pub mod finish;
 pub mod hint;
 pub mod layout;
+pub mod le_leaderboard;
 pub mod meters;
 pub mod nis;
 pub mod results;
@@ -15,9 +17,10 @@ pub mod timepanel;
 pub mod trick;
 
 use super::clip::Clip;
+use super::drop_db::Live;
 use super::loc::Localization;
 use super::plain::Plain;
-use super::values::{LeaderboardRow, UiValue, UiValues, id};
+use super::values::{FriendRow, LeaderboardRow, UiValue, UiValues, id};
 use crate::avm1::Ctx;
 use crate::avm1::value::Value;
 use crate::display::InstanceId;
@@ -30,6 +33,28 @@ pub struct HudEnv<'a> {
     pub nav_events: &'a mut Vec<String>,
     pub gear: [bool; 15],
     pub icons: ssx_assets::port_options::ButtonIcons,
+    pub posts: &'a mut dyn HudPosts,
+}
+
+pub trait HudPosts {
+    fn update_projected_bracket(&mut self, values: &mut UiValues);
+}
+
+pub struct NoHandlers;
+
+impl HudPosts for NoHandlers {
+    fn update_projected_bracket(&mut self, _values: &mut UiValues) {}
+}
+
+pub struct LiveEventPosts<'a> {
+    pub live: &'a crate::game::liveevents::LiveEvents,
+    pub run_value: u32,
+}
+
+impl HudPosts for LiveEventPosts<'_> {
+    fn update_projected_bracket(&mut self, values: &mut UiValues) {
+        self.live.projected_bracket(values, self.run_value);
+    }
 }
 
 pub trait Component {
@@ -52,6 +77,7 @@ pub struct DataField {
 pub struct DataObject {
     pub name: &'static str,
     pub fields: &'static [DataField],
+    pub literals: &'static [(&'static str, &'static str)],
     pub statics: &'static [(&'static str, &'static str)],
 }
 
@@ -62,6 +88,7 @@ const fn f(value: u16, kind: u8, name: &'static str) -> DataField {
 pub const HUD_DATA: &[DataObject] = &[
     DataObject {
         name: "hud_message",
+        literals: &[],
         statics: &[],
         fields: &[
             f(0xD1, 0, "isEnabled"),
@@ -76,6 +103,7 @@ pub const HUD_DATA: &[DataObject] = &[
     },
     DataObject {
         name: "hud_message_rival",
+        literals: &[],
         statics: &[],
         fields: &[
             f(0xD8, 0, "isEnabled"),
@@ -88,6 +116,7 @@ pub const HUD_DATA: &[DataObject] = &[
     },
     DataObject {
         name: "tutorial_hud",
+        literals: &[],
         statics: &[],
         fields: &[
             f(0x21D, 0, "isDirty"),
@@ -115,7 +144,7 @@ impl DataObject {
     }
 
     pub fn plain(&self, values: &UiValues, loc: &mut Localization) -> Plain {
-        let mut o = Vec::with_capacity(self.fields.len() + self.statics.len());
+        let mut o = Vec::with_capacity(self.fields.len() + self.literals.len() + self.statics.len());
         for fd in self.fields {
             if fd.fmt > 6 {
                 continue;
@@ -126,7 +155,11 @@ impl DataObject {
             }
             let v = match fd.kind {
                 0 => Plain::Bool(values.bool(fd.value)),
-                1 => Plain::int(values.int(fd.value)),
+                1 => match values.get(fd.value) {
+                    Some(UiValue::Long(v)) => Plain::Num(*v as f64),
+                    _ => Plain::int(values.int(fd.value)),
+                },
+                2 => continue,
                 3 => Plain::Num(f64::from(values.float(fd.value))),
                 4 => Plain::str(values.str(fd.value)),
                 8 => Plain::List(values.rows(fd.value).iter().map(LeaderboardRow::plain).collect()),
@@ -135,14 +168,19 @@ impl DataObject {
                     Some(p) => crate::game::fe::globe::panel::plain(p),
                     None => crate::game::fe::globe::panel::plain(&Default::default()),
                 },
+                11 => Plain::List(values.friend_rows(fd.value).iter().map(FriendRow::plain).collect()),
                 7 => Plain::List(values.list(fd.value).iter().map(|s| Plain::Num(s.parse().unwrap_or(0.0))).collect()),
                 6 => Plain::List(values.list(fd.value).iter().map(|s| Plain::Bool(s == "true" || s == "1")).collect()),
-                _ => Plain::List(values.list(fd.value).iter().map(|s| Plain::str(s)).collect()),
+                5 => Plain::List(values.list(fd.value).iter().map(|s| Plain::str(s)).collect()),
+                _ => continue,
             };
             o.push((fd.name, v));
         }
         for (name, key) in self.statics {
             o.push((name, Plain::Str(loc.text(key))));
+        }
+        for (name, text) in self.literals {
+            o.push((name, Plain::str(text)));
         }
         Plain::Record(o)
     }
@@ -151,16 +189,24 @@ impl DataObject {
 fn formatted(values: &UiValues, loc: &mut Localization, fd: &DataField) -> Plain {
     match fd.fmt {
         1 => Plain::Str(loc.race_time(values.int(fd.value).max(0) as u32)),
-        2 => Plain::Str(loc.currency(i64::from(values.int(fd.value)), true)),
+        2 => Plain::Str(match fd.kind {
+            1 => loc.currency32(values.int(fd.value), true),
+            2 => loc.currency(values.long(fd.value), true),
+            _ => String::new(),
+        }),
         3 => {
             let key = values.str(fd.value).to_string();
             Plain::Str(if key.is_empty() { String::new() } else { loc.text(&key) })
         }
         4 => Plain::List(values.list(fd.value).to_vec().iter().map(|k| Plain::Str(loc.text(k))).collect()),
-        5 => Plain::Str(loc.int(i64::from(values.int(fd.value)))),
+        5 => Plain::Str(loc.int32(values.int(fd.value))),
         _ => Plain::Str(loc.abbreviated_int(values.int(fd.value) as u32)),
     }
 }
+
+pub const LEADERBOARD_ENABLED: u16 = 0x16C;
+pub const ENDED_WHILE_PAUSED: u16 = 0x188;
+pub const LIVEEVENT_RESULTS_SCREEN: u32 = 0x22;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum HudMessage {
@@ -176,6 +222,7 @@ pub struct HudProvider {
     pub tombstones: billboards::Tombstones,
     pub scoring: scoring::Scoring,
     pub trick: trick::TrickIndicator,
+    pub le_leaderboard: le_leaderboard::LeLeaderboard,
     pub rewind: rewind::RewindIndicator,
     pub finish: finish::FinishMessage,
     pub meters: meters::HudMeters,
@@ -183,6 +230,8 @@ pub struct HudProvider {
     pub dynlb: dynlb::DynamicLeaderboard,
     pub nis_prompt: nis::NisPrompt,
     pub nis_title: nis::NisTitle,
+    pub eventtimer: eventtimer::EventTimer,
+    pub screen_requests: Vec<u32>,
     pub hint: hint::HintPanel,
     frame: Option<Clip>,
     frame_active: Option<Clip>,
@@ -210,6 +259,7 @@ impl HudProvider {
             "dynamicleaderboard" => self.dynlb.bindings().to_vec(),
             "nisprompt" => self.nis_prompt.bindings().to_vec(),
             "nistitle" => self.nis_title.bindings().to_vec(),
+            "eventtimer" => self.eventtimer.bindings().to_vec(),
             "hint" => hint::HintPanel::BINDINGS.to_vec(),
             _ => Vec::new(),
         };
@@ -228,6 +278,7 @@ impl HudProvider {
                     std::mem::take(&mut self.unknown),
                     std::mem::take(&mut self.hint),
                 );
+                let eventtimer = std::mem::take(&mut self.eventtimer);
                 let bound_at = std::mem::take(&mut self.bound_at);
                 let trick_lent = std::mem::take(&mut self.trick_lent);
                 *self = HudProvider {
@@ -237,6 +288,7 @@ impl HudProvider {
                     dynlb,
                     nis_prompt,
                     nis_title,
+                    eventtimer,
                     unknown,
                     hint,
                     bound_at,
@@ -250,6 +302,7 @@ impl HudProvider {
             "dynamicleaderboard" => self.dynlb = Default::default(),
             "nisprompt" => self.nis_prompt = Default::default(),
             "nistitle" => self.nis_title = Default::default(),
+            "eventtimer" => self.eventtimer = Default::default(),
             _ => return false,
         }
         true
@@ -262,6 +315,7 @@ impl HudProvider {
         v.extend(self.tombstones.bindings());
         v.extend(self.scoring.bindings());
         v.extend(self.trick.bindings());
+        v.extend(self.le_leaderboard.bindings());
         v.extend(self.rewind.bindings());
         v
     }
@@ -285,12 +339,13 @@ impl HudProvider {
         if any(&["db_hud_frame", "db_hud_frame_active"]) {
             (self.frame, self.frame_active, self.frame_started) = (None, None, false);
         }
-        let parts: [&mut dyn Component; 12] = [
+        let parts: [&mut dyn Component; 14] = [
             &mut self.time_panel,
             &mut self.ghosts,
             &mut self.tombstones,
             &mut self.scoring,
             &mut self.trick,
+            &mut self.le_leaderboard,
             &mut self.rewind,
             &mut self.finish,
             &mut self.meters,
@@ -298,6 +353,7 @@ impl HudProvider {
             &mut self.dynlb,
             &mut self.nis_prompt,
             &mut self.nis_title,
+            &mut self.eventtimer,
         ];
         for c in parts {
             if any(c.bindings()) {
@@ -316,6 +372,7 @@ impl HudProvider {
         v.extend(self.tombstones.bindings());
         v.extend(self.scoring.bindings());
         v.extend(self.trick.bindings());
+        v.extend(self.le_leaderboard.bindings());
         v.extend(self.rewind.bindings());
         v.extend(self.finish.bindings());
         v.extend(self.meters.bindings());
@@ -323,6 +380,7 @@ impl HudProvider {
         v.extend(self.dynlb.bindings());
         v.extend(self.nis_prompt.bindings());
         v.extend(self.nis_title.bindings());
+        v.extend(self.eventtimer.bindings());
         v.extend(hint::HintPanel::BINDINGS);
         v
     }
@@ -348,6 +406,7 @@ impl HudProvider {
             n if self.tombstones.bindings().contains(&n) => self.tombstones.bind(cx, env, n, clip),
             n if self.scoring.bindings().contains(&n) => self.scoring.bind(cx, env, n, clip),
             n if self.trick.bindings().contains(&n) => self.trick.bind(cx, env, n, clip),
+            n if self.le_leaderboard.bindings().contains(&n) => self.le_leaderboard.bind(cx, env, n, clip),
             n if self.rewind.bindings().contains(&n) => self.rewind.bind(cx, env, n, clip),
             n if self.finish.bindings().contains(&n) => self.finish.bind(cx, env, n, clip),
             n if self.meters.bindings().contains(&n) => self.meters.bind(cx, env, n, clip),
@@ -355,6 +414,7 @@ impl HudProvider {
             n if self.dynlb.bindings().contains(&n) => self.dynlb.bind(cx, env, n, clip),
             n if self.nis_prompt.bindings().contains(&n) => self.nis_prompt.bind(cx, env, n, clip),
             n if self.nis_title.bindings().contains(&n) => self.nis_title.bind(cx, env, n, clip),
+            n if self.eventtimer.bindings().contains(&n) => self.eventtimer.bind(cx, env, n, clip),
             n if hint::HintPanel::BINDINGS.contains(&n) => self.hint.bind(n, clip),
             n => {
                 self.unknown.push(n.to_string());
@@ -374,6 +434,7 @@ impl HudProvider {
             n if self.tombstones.bindings().contains(&n) => self.tombstones.unbind(n),
             n if self.scoring.bindings().contains(&n) => self.scoring.unbind(n),
             n if self.trick.bindings().contains(&n) => self.trick.unbind(n),
+            n if self.le_leaderboard.bindings().contains(&n) => self.le_leaderboard.unbind(n),
             n if self.rewind.bindings().contains(&n) => self.rewind.unbind(n),
             n if self.finish.bindings().contains(&n) => self.finish.unbind(n),
             n if self.meters.bindings().contains(&n) => self.meters.unbind(n),
@@ -381,6 +442,7 @@ impl HudProvider {
             n if self.dynlb.bindings().contains(&n) => self.dynlb.unbind(n),
             n if self.nis_prompt.bindings().contains(&n) => self.nis_prompt.unbind(n),
             n if self.nis_title.bindings().contains(&n) => self.nis_title.unbind(n),
+            n if self.eventtimer.bindings().contains(&n) => self.eventtimer.unbind(n),
             n if hint::HintPanel::BINDINGS.contains(&n) => self.hint.unbind(n),
             _ => {}
         }
@@ -411,8 +473,7 @@ impl HudProvider {
                 self.sent[k] = false;
             }
         }
-        // PORT(choice): 0x825E05A8 (a live event ended while paused → action 0x22) is not ported; no live events in the
-        // port (EA's online live events).
+        self.ended_while_paused(env.values);
         for m in std::mem::take(&mut self.messages) {
             match m {
                 HudMessage::BanksFlushed { captured, duplicate } => {
@@ -426,6 +487,7 @@ impl HudProvider {
         self.tombstones.update(cx, env, dt);
         self.scoring.update(cx, env, dt);
         self.trick.update(cx, env, dt);
+        self.le_leaderboard.update(cx, env, dt);
         self.rewind.update(cx, env, dt);
         self.finish.update(cx, env, dt);
         self.meters.update(cx, env, dt);
@@ -433,6 +495,19 @@ impl HudProvider {
         self.dynlb.update(cx, env, dt);
         self.nis_prompt.update(cx, env, dt);
         self.nis_title.update(cx, env, dt);
+        self.eventtimer.update(cx, env, dt);
+    }
+
+    fn ended_while_paused(&mut self, values: &mut UiValues) {
+        if !values.bool(ENDED_WHILE_PAUSED) {
+            return;
+        }
+        if values.bool(id::IS_ENABLED)
+            || (!values.bool(id::NIS_PROMPT_POPUP_IS_ACTIVE) && values.bool(id::NIS_PROMPT_ACTIVE))
+        {
+            values.set_bool(ENDED_WHILE_PAUSED, false);
+            self.screen_requests.push(LIVEEVENT_RESULTS_SCREEN);
+        }
     }
 
     fn update_frame(&mut self, cx: &mut Ctx, env: &mut HudEnv) {
@@ -476,12 +551,27 @@ pub fn elements_off(values: &mut UiValues) {
     }
 }
 
-pub fn set_hud_shown(values: &mut UiValues, show: bool, nis_active: bool, drop_key: u32, free_ride: bool) {
-    if !show || nis_active {
+pub fn set_hud_shown(
+    values: &mut UiValues,
+    show: bool,
+    nis_active: bool,
+    drop_key: u32,
+    free_ride: bool,
+    live: Live,
+    game_mode: Option<i64>,
+) {
+    if !show {
         elements_off(values);
         return;
     }
-    show_drop_elements(values, drop_key, free_ride);
+    if nis_active {
+        elements_off(values);
+    } else {
+        show_drop_elements(values, drop_key, free_ride, live);
+    }
+    if game_mode == Some(3) && values.bool(LEADERBOARD_ENABLED) {
+        values.set_bool(id::LEADERBOARD_IS_ACTIVE, true);
+    }
 }
 
 pub fn level_start(values: &mut UiValues, nis_active: bool) {
@@ -491,7 +581,7 @@ pub fn level_start(values: &mut UiValues, nis_active: bool) {
     values.set_bool(id::PAUSE_MENU_DISABLE, false);
 }
 
-pub fn show_drop_elements(values: &mut UiValues, drop_key: u32, free_ride: bool) {
+pub fn show_drop_elements(values: &mut UiValues, drop_key: u32, free_ride: bool, live: Live) {
     values.set_bool(id::RACE_STARTED, true);
     values.set_bool(id::METERS_ACTIVE, true);
     if free_ride {
@@ -510,8 +600,21 @@ pub fn show_drop_elements(values: &mut UiValues, drop_key: u32, free_ride: bool)
     ] {
         values.set_bool(i, b);
     }
-    // PORT(choice): every drop takes the World Tour / Explore branch; no live events in the port: live / global events
-    // (0x82577E78 true: the event's +0x4C flags) are EA's online events.
+    match live {
+        Live::Flags(flags) => return live_drop_elements(values, flags),
+        // PORT(choice): a word the image never wrote switches no element: the common writes stand. The console tested
+        // the bits of what it read there. For a `UI_EventType` above 8 that is the record's +0x4C, which 0x8249FE00
+        // does not store (`bgt` at 0x824A00F8) and copies from its frame word r1+0x120 (0x824A305C…0x824A3064). For a
+        // drop without a record it is memory past the database: the object is 0x6C bytes (allocated at 0x823F56C0;
+        // 0x8249FCC8 fills +0x00…+0x68), the misses in +0x3C, +0x20 and +0x04 (by the key at 0x838C6E84, which no
+        // instruction writes: 0) leave 0x8249FAE0's last find on a map at db+0xA8 (its root read at db+0xB4) and
+        // 0x8249FB80's on one at db+0x11C (root db+0x128), so the word is heap memory: db+0x18C when both roots read 0.
+        // Only a save's tuner vault reaches either: no drop of the disc, its DLC packages or EA's tuner names a range's
+        // key as its peak, the service's live events are of the kinds 2, 4 and 6 (`ScoreId` 0…2), and a package's
+        // drop on a range's key has its record and a type of 0…7 (`drop_db::live`).
+        Live::Undetermined => return,
+        Live::No => {}
+    }
     match drop_key {
         0xC145_699A => {
             for (i, b) in [
@@ -546,8 +649,26 @@ pub fn show_drop_elements(values: &mut UiValues, drop_key: u32, free_ride: bool)
     }
 }
 
+fn live_drop_elements(values: &mut UiValues, flags: u32) {
+    for (bit, ids) in [
+        (0x1, &[id::DESCENT_ACTIVE][..]),
+        (0x4, &[id::SPEED_ACTIVE]),
+        (0x8, &[id::SCORE_ACTIVE]),
+        (0x10, &[id::TRICK_INDICATOR_ACTIVE, id::COMBO_INDICATOR_ACTIVE]),
+        (0x20, &[id::SCORE_TIMER_ACTIVE]),
+        (0x40, &[id::TIME_ACTIVE]),
+        (0x2, &[id::DYNAMIC_LEADERBOARD_ENABLED]),
+    ] {
+        if flags & bit != 0 {
+            for &i in ids {
+                values.set_bool(i, true);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
-fn with_hud(names: &[&str], f: impl FnOnce(&mut Ctx, &mut HudEnv)) {
+pub(crate) fn with_hud(names: &[&str], f: impl FnOnce(&mut Ctx, &mut HudEnv)) {
     use crate::display::tests::{empty_lib, movie, po};
     let mut lib = empty_lib();
     let places = (1u16..)
@@ -574,6 +695,7 @@ fn with_hud(names: &[&str], f: impl FnOnce(&mut Ctx, &mut HudEnv)) {
         nav_events: &mut nav_events,
         gear: [false; 15],
         icons: Default::default(),
+        posts: &mut NoHandlers,
     };
     f(&mut cx, &mut env);
 }
@@ -585,16 +707,113 @@ mod tests {
     #[test]
     fn the_hud_shown_under_an_nis_has_no_element() {
         let mut v = UiValues::new();
-        show_drop_elements(&mut v, 0x1234_5678, false);
+        show_drop_elements(&mut v, 0x1234_5678, false, Live::No);
         assert!(v.bool(id::TIME_ACTIVE) && v.bool(id::SCORE_ACTIVE) && v.bool(id::RACE_STARTED));
-        set_hud_shown(&mut v, true, true, 0x1234_5678, false);
+        set_hud_shown(&mut v, true, true, 0x1234_5678, false, Live::No, None);
         for i in [id::RACE_STARTED, id::TIME_ACTIVE, id::SCORE_ACTIVE, id::METERS_ACTIVE, id::IS_ENABLED] {
             assert!(!v.bool(i), "{i:#x} stays off under the NIS");
         }
-        set_hud_shown(&mut v, true, false, 0x1234_5678, false);
+        set_hud_shown(&mut v, true, false, 0x1234_5678, false, Live::No, None);
         assert!(v.bool(id::TIME_ACTIVE) && v.bool(id::SPEED_ACTIVE) && v.bool(id::DESCENT_ACTIVE));
-        set_hud_shown(&mut v, false, false, 0x1234_5678, false);
+        set_hud_shown(&mut v, false, false, 0x1234_5678, false, Live::No, None);
         assert!(!v.bool(id::TIME_ACTIVE) && !v.bool(id::IS_ENABLED));
+    }
+
+    #[test]
+    fn a_live_event_hud_switches_its_leaderboard_on() {
+        let mut v = UiValues::new();
+        set_hud_shown(&mut v, true, false, 0x1234_5678, false, Live::No, Some(3));
+        assert!(!v.bool(id::LEADERBOARD_IS_ACTIVE), "UI 0x16C false");
+        v.set_bool(LEADERBOARD_ENABLED, true);
+        for mode in [None, Some(0), Some(2)] {
+            set_hud_shown(&mut v, true, false, 0x1234_5678, false, Live::No, mode);
+            assert!(!v.bool(id::LEADERBOARD_IS_ACTIVE), "{mode:?}");
+        }
+        set_hud_shown(&mut v, false, false, 0x1234_5678, false, Live::No, Some(3));
+        assert!(!v.bool(id::LEADERBOARD_IS_ACTIVE), "hidden");
+        set_hud_shown(&mut v, true, false, 0x1234_5678, false, Live::No, Some(3));
+        assert!(v.bool(id::LEADERBOARD_IS_ACTIVE));
+        set_hud_shown(&mut v, true, true, 0x1234_5678, false, Live::No, Some(3));
+        assert!(v.bool(id::LEADERBOARD_IS_ACTIVE), "under the NIS too, after the elements went off");
+    }
+
+    #[test]
+    fn an_event_ended_while_paused_asks_for_its_results() {
+        let mut h = HudProvider::default();
+        let mut v = UiValues::new();
+        v.set_bool(ENDED_WHILE_PAUSED, true);
+        h.ended_while_paused(&mut v);
+        assert!(h.screen_requests.is_empty() && v.bool(ENDED_WHILE_PAUSED), "neither the HUD nor the prompt");
+        v.set_bool(id::NIS_PROMPT_ACTIVE, true);
+        v.set_bool(id::NIS_PROMPT_POPUP_IS_ACTIVE, true);
+        h.ended_while_paused(&mut v);
+        assert!(h.screen_requests.is_empty(), "a popup over the prompt");
+        v.set_bool(id::NIS_PROMPT_POPUP_IS_ACTIVE, false);
+        h.ended_while_paused(&mut v);
+        assert_eq!(h.screen_requests, [LIVEEVENT_RESULTS_SCREEN]);
+        assert!(!v.bool(ENDED_WHILE_PAUSED));
+        h.ended_while_paused(&mut v);
+        assert_eq!(h.screen_requests.len(), 1, "once per flag");
+        v.set_bool(ENDED_WHILE_PAUSED, true);
+        v.set_bool(id::NIS_PROMPT_ACTIVE, false);
+        v.set_bool(id::NIS_PROMPT_POPUP_IS_ACTIVE, true);
+        v.set_bool(id::IS_ENABLED, true);
+        h.ended_while_paused(&mut v);
+        assert_eq!(h.screen_requests.len(), 2, "the HUD enabled, popup or not");
+    }
+
+    #[test]
+    fn the_publisher_writes_each_type_as_the_builder_does() {
+        const FIELDS: &[DataField] = &[
+            DataField { value: 0x179, kind: 2, name: "potRaw", fmt: 0 },
+            DataField { value: 0x179, kind: 2, name: "potSize", fmt: 2 },
+            DataField { value: 0x60, kind: 1, name: "cash", fmt: 2 },
+            DataField { value: 0x61, kind: 4, name: "word", fmt: 2 },
+            DataField { value: 0x17C, kind: 11, name: "topFriendsList", fmt: 0 },
+            DataField { value: 0x62, kind: 12, name: "beyond", fmt: 0 },
+        ];
+        const OBJECT: DataObject = DataObject { name: "test", fields: FIELDS, literals: &[], statics: &[] };
+        let mut v = UiValues::new();
+        let mut loc = Localization::empty(super::super::loc::Language::English);
+        v.set_long(0x179, 5_000_000_000);
+        v.set_int(0x60, 1234);
+        v.set_str(0x61, "TXT_DOLLAR");
+        let friend = FriendRow { name: "rival".into(), score: "12".into(), bracket: 1, ..FriendRow::default() };
+        v.set(0x17C, UiValue::Friends(vec![friend.clone()]));
+        let Plain::Record(fields) = OBJECT.plain(&v, &mut loc) else { panic!("a record") };
+        let names: Vec<&str> = fields.iter().map(|(n, _)| *n).collect();
+        assert_eq!(names, ["potSize", "cash", "word", "topFriendsList"]);
+        assert_eq!(fields[0].1, Plain::str("TXT_DOLLAR5.0 TXT_CURRENCY_BILLIONS"));
+        assert_eq!(fields[1].1, Plain::str("TXT_DOLLAR1,234"));
+        assert_eq!(fields[2].1, Plain::str(""));
+        assert_eq!(fields[3].1, Plain::List(vec![friend.plain()]));
+    }
+
+    #[test]
+    fn formats_2_and_5_of_a_word_take_the_words_routines() {
+        const FIELDS: &[DataField] = &[
+            DataField { value: 0x60, kind: 1, name: "cash", fmt: 2 },
+            DataField { value: 0x179, kind: 2, name: "pot", fmt: 2 },
+            DataField { value: 0x60, kind: 1, name: "grouped", fmt: 5 },
+            DataField { value: 0x61, kind: 1, name: "small", fmt: 5 },
+        ];
+        const OBJECT: DataObject = DataObject { name: "test", fields: FIELDS, literals: &[], statics: &[] };
+        let mut v = UiValues::new();
+        let mut loc = Localization::empty(super::super::loc::Language::English);
+        v.set_int(0x60, i32::MIN);
+        v.set_long(0x179, i64::from(i32::MIN));
+        v.set_int(0x61, -1_234_567);
+        let Plain::Record(fields) = OBJECT.plain(&v, &mut loc) else { panic!("a record") };
+        let texts: Vec<Plain> = fields.into_iter().map(|(_, p)| p).collect();
+        assert_eq!(
+            texts,
+            [
+                Plain::str("TXT_DOLLAR--2,147,483,648"),
+                Plain::str("TXT_DOLLAR-2.1 TXT_CURRENCY_BILLIONS"),
+                Plain::str("--2,147,483,648"),
+                Plain::str("-1,234,567"),
+            ]
+        );
     }
 
     #[test]
@@ -605,7 +824,7 @@ mod tests {
         level_start(&mut v, false);
         assert!(!v.bool(id::NIS_IS_ACTIVE), "a level starting outside its NIS: the start state's value");
         level_start(&mut v, true);
-        set_hud_shown(&mut v, true, true, 0x1234_5678, false);
+        set_hud_shown(&mut v, true, true, 0x1234_5678, false, Live::No, None);
         assert!(!v.bool(id::METERS_ACTIVE) && !v.bool(id::WINGSUIT_ACTIVE));
     }
 
@@ -633,7 +852,7 @@ mod tests {
         assert!(v.bool(id::EXPLORE_LEADERBOARD_IS_ACTIVE));
         v.set_bool(id::PAUSE_MENU_DISABLE, true);
         level_start(&mut v, true);
-        show_drop_elements(&mut v, 0x1234_5678, false);
+        show_drop_elements(&mut v, 0x1234_5678, false, Live::No);
         assert!(v.bool(id::DYNAMIC_LEADERBOARD_ENABLED));
         assert!(v.rows(id::LEADERBOARD).is_empty(), "the trick event's standings stay off the next drop");
         assert!(!v.bool(id::EXPLORE_LEADERBOARD_IS_ACTIVE), "0x824C9DB0 writes 0xEC false");
@@ -654,27 +873,91 @@ mod tests {
             id::DYNAMIC_LEADERBOARD_ENABLED,
         ];
         let mut v = UiValues::new();
-        show_drop_elements(&mut v, 0x1234_5678, true);
+        show_drop_elements(&mut v, 0x1234_5678, true, Live::No);
         assert!(v.bool(id::RACE_STARTED) && v.bool(id::METERS_ACTIVE));
         for i in elements {
             assert!(v.get(i).is_none(), "{i:#x} not written in a free ride");
         }
         let mut v = UiValues::new();
-        set_hud_shown(&mut v, true, true, 0x1234_5678, true);
-        set_hud_shown(&mut v, true, false, 0x1234_5678, true);
+        set_hud_shown(&mut v, true, true, 0x1234_5678, true, Live::No, None);
+        set_hud_shown(&mut v, true, false, 0x1234_5678, true, Live::No, None);
         assert!(v.bool(id::METERS_ACTIVE) && !v.bool(id::TIME_ACTIVE) && !v.bool(id::SCORE_ACTIVE));
     }
 
     #[test]
     fn the_first_drops_elements() {
         let mut v = UiValues::new();
-        show_drop_elements(&mut v, 0xC145_699A, false);
+        show_drop_elements(&mut v, 0xC145_699A, false, Live::No);
         assert!(v.bool(id::SCORE_ACTIVE) && v.bool(id::TUTORIAL_HUD_IS_ENABLED));
         assert!(!v.bool(id::TIME_ACTIVE) && !v.bool(id::SPEED_ACTIVE) && !v.bool(id::DESCENT_ACTIVE));
         let mut v = UiValues::new();
-        show_drop_elements(&mut v, 0xE389_832F, false);
+        show_drop_elements(&mut v, 0xE389_832F, false, Live::No);
         assert!(v.bool(id::RACE_STARTED) && v.bool(id::METERS_ACTIVE));
         assert!(!v.bool(id::SCORE_ACTIVE) && !v.bool(id::TIME_ACTIVE));
+    }
+
+    const DROP_ELEMENTS: [u16; 8] = [
+        id::DESCENT_ACTIVE,
+        id::SPEED_ACTIVE,
+        id::SCORE_ACTIVE,
+        id::TRICK_INDICATOR_ACTIVE,
+        id::COMBO_INDICATOR_ACTIVE,
+        id::SCORE_TIMER_ACTIVE,
+        id::TIME_ACTIVE,
+        id::DYNAMIC_LEADERBOARD_ENABLED,
+    ];
+
+    fn on_after(key: u32, live: Live) -> Vec<u16> {
+        let mut v = UiValues::new();
+        show_drop_elements(&mut v, key, false, live);
+        assert!(v.bool(id::RACE_STARTED) && v.bool(id::METERS_ACTIVE) && v.bool(id::IS_ENABLED));
+        DROP_ELEMENTS.into_iter().filter(|&i| v.bool(i)).collect()
+    }
+
+    #[test]
+    fn a_live_drop_shows_the_elements_of_its_record_bits() {
+        use id::*;
+        let only = |bit: u32| on_after(0x1234_5678, Live::Flags(bit));
+        assert_eq!(only(0x1), [DESCENT_ACTIVE, DYNAMIC_LEADERBOARD_ENABLED]);
+        assert_eq!(only(0x4), [SPEED_ACTIVE, DYNAMIC_LEADERBOARD_ENABLED]);
+        assert_eq!(only(0x8), [SCORE_ACTIVE, DYNAMIC_LEADERBOARD_ENABLED]);
+        assert_eq!(only(0x10), [TRICK_INDICATOR_ACTIVE, COMBO_INDICATOR_ACTIVE, DYNAMIC_LEADERBOARD_ENABLED]);
+        assert_eq!(only(0x20), [SCORE_TIMER_ACTIVE, DYNAMIC_LEADERBOARD_ENABLED]);
+        assert_eq!(only(0x40), [TIME_ACTIVE, DYNAMIC_LEADERBOARD_ENABLED]);
+        for bit in [0x0, 0x2, 0x80, 0xFFFF_FF00] {
+            assert_eq!(only(bit), [DYNAMIC_LEADERBOARD_ENABLED], "{bit:#x}");
+        }
+        assert_eq!(on_after(0x1234_5678, Live::Flags(0x7F)), DROP_ELEMENTS);
+        assert_eq!(
+            only(0xFD),
+            [
+                DESCENT_ACTIVE,
+                SPEED_ACTIVE,
+                SCORE_ACTIVE,
+                TRICK_INDICATOR_ACTIVE,
+                COMBO_INDICATOR_ACTIVE,
+                SCORE_TIMER_ACTIVE,
+                TIME_ACTIVE,
+                DYNAMIC_LEADERBOARD_ENABLED
+            ]
+        );
+        assert_eq!(
+            only(0x98),
+            [SCORE_ACTIVE, TRICK_INDICATOR_ACTIVE, COMBO_INDICATOR_ACTIVE, DYNAMIC_LEADERBOARD_ENABLED]
+        );
+        let mut v = UiValues::new();
+        show_drop_elements(&mut v, 0xC145_699A, false, Live::Flags(0x8));
+        assert!(v.get(id::TUTORIAL_HUD_IS_ENABLED).is_none(), "the key's cases are the false branch's");
+    }
+
+    /// A word the image never wrote switches no element (the `PORT(choice)` in `show_drop_elements`): the common
+    /// writes alone; a free ride stops before the test (TU2 0x823976a4).
+    #[test]
+    fn an_undetermined_word_leaves_the_common_writes() {
+        assert_eq!(on_after(0x1234_5678, Live::Undetermined), [id::DYNAMIC_LEADERBOARD_ENABLED]);
+        let mut v = UiValues::new();
+        show_drop_elements(&mut v, 0x1234_5678, true, Live::Flags(0x7F));
+        assert!(v.get(id::TIME_ACTIVE).is_none() && v.get(id::IS_ENABLED).is_none());
     }
 
     #[test]

@@ -99,3 +99,40 @@ fn a_package_whose_vaults_do_not_decode_is_not_mounted() {
     set_active_roots(Vec::new());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+fn geotags(root: &Path, name: &str, ids: std::ops::RangeInclusive<u32>) {
+    let dir = root.join("data/common/geocaches");
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut text = String::from("Id,Quality,Level,XPos,YPos,ZPos\n");
+    for id in ids {
+        text.push_str(&format!("{id},0,1,1.0,2.0,3.0\n"));
+    }
+    std::fs::write(dir.join(name), text).unwrap();
+}
+
+#[test]
+fn a_package_past_the_geotag_set_is_not_mounted() {
+    let dir = std::env::temp_dir().join(format!("ssx-dlc-geotags-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let big = dir.join("big");
+    let disc = big.join("bootcache/data/xenon/attribdb");
+    write_pair(&disc, "attribdb_schema", schema_pair());
+    write_pair(&disc, "attribdb", one_collection_pair("disc/row"));
+    write_pair(&disc, "ge_attribdb", one_collection_pair("disc/ge"));
+    geotags(&big.join("cache1"), "disc_track_geotagdb.csv", 1..=999);
+    let dlc = dir.join("dlc");
+    let (good, bad) = (package(&dlc, "dlc_good"), package(&dlc, "dlc_bad"));
+    geotags(&bad, "bad_track_geotagdb.csv", 1..=2);
+    geotags(&good, "good_track_geotagdb.csv", 1..=1);
+
+    let mut set = DlcSet::load(&dlc);
+    assert_eq!(set.packages.iter().map(|p| p.folder.as_str()).collect::<Vec<_>>(), ["dlc_bad", "dlc_good"]);
+    assert!(set.admit_geotags(&big).is_empty());
+    let refused = set.packages[0].refused.as_deref().expect("the package past the set is refused");
+    assert!(refused.contains("its 2 geotags would make 1001") && refused.contains("1000"), "{refused}");
+    assert!(set.packages[1].refused.is_none());
+    assert_eq!(set.roots(), vec![good], "only the package within the set is a root");
+    let lines: Vec<String> = set.lines().iter().map(ToString::to_string).collect();
+    assert!(lines.iter().any(|l| l.contains("dlc_bad") && l.contains("REFUSED, not mounted")), "{lines:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

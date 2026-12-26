@@ -7,6 +7,7 @@ pub mod patch;
 pub mod plan;
 pub mod port;
 pub mod script;
+pub mod signin;
 
 #[cfg(test)]
 mod tests;
@@ -175,6 +176,10 @@ pub mod caps {
     pub const ARGS: usize = 24;
     pub const TARGETS: usize = 16;
     pub const PATCH_CHANGES: usize = 64;
+    // PORT(choice): 128 additions for the overlays the port ships, served from its own files (`overlay.json`
+    // had 14 states and 51 transitions on 2026-12-25, `overlay_net.json` 5 and 21); a package's fragment, hostile
+    // input, stays at 64. The console had no overlay: its nav was the disc's `ssxgame.nav` alone.
+    pub const PORT_OVERLAY_ADDITIONS: usize = 128;
     pub const BUTTONS: usize = 8;
     pub const PROVIDERS: usize = 32;
     pub const DEF_ACTIONS: usize = 128;

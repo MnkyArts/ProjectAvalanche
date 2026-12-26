@@ -262,13 +262,23 @@ pub fn route_places(big_root: &std::path::Path, cols: &[Collection], decoded: &m
         return;
     }
     let Some(places) = content.disc_places() else { return };
-    for (class, key, kind, table) in content.routed_places() {
-        let Some(i) = cols.iter().position(|c| c.class == class && c.key == key) else { continue };
+    apply_places(&places, &content.routed_places(), cols, decoded, &|n| content.notice(n));
+}
+
+pub fn apply_places(
+    places: &DiscPlaces,
+    changes: &[(u32, u32, Kind, toml::Table)],
+    cols: &[Collection],
+    decoded: &mut [DecodedCollection],
+    notice: &dyn Fn(String),
+) {
+    for (class, key, kind, table) in changes {
+        let Some(i) = cols.iter().position(|c| c.class == *class && c.key == *key) else { continue };
         let Some(d) = decoded.get_mut(i) else { continue };
         let mut own = d.fields.clone();
-        match ssx_content::data::vault::apply(places.fields(kind), &mut own, &table, &|c, s| places.ref_of(c, s)) {
+        match ssx_content::data::vault::apply(places.fields(*kind), &mut own, table, &|c, s| places.ref_of(c, s)) {
             Ok(()) => d.fields = own,
-            Err(e) => content.notice(format!("content: 0x{class:08x}/0x{key:08x}: {e}; the disc's values are")),
+            Err(e) => notice(format!("content: 0x{class:08x}/0x{key:08x}: {e}; the disc's values are")),
         }
     }
 }

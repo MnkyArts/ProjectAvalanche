@@ -25,6 +25,9 @@ impl EventManager {
             self.end_at_limit(i, &mut out, !result);
             (self.request_loop_to_top, self.waiting) = (false, false);
         }
+        if self.state == EventState::Running {
+            self.heat_clock.advance(i.dt_s);
+        }
         match self.state {
             EventState::Running if !self.waiting => {
                 self.clock.advance(i.dt_s);
@@ -96,7 +99,7 @@ impl EventManager {
                 self.split_times.push((k, ms));
                 out.split = Some((k, ms));
                 let race = matches!(self.setup.event_type, Some(EventType::RaceGhosts | EventType::RaceBots));
-                if race && k >= 1 {
+                if race && k >= 1 && !self.setup.global_event {
                     self.race_split_gap(i, c.start_y, ms);
                 }
             }
@@ -108,10 +111,16 @@ impl EventManager {
                 continue;
             }
             p.clock_ms = ms;
-            if let Some(c) = course {
-                p.progress = c.progress(r.y);
-                p.split = p.split.max(c.split_index(r.y));
-                p.descent = course_descent(&c, r.y);
+            if let (Some(c), Some(y)) = (course, r.y) {
+                p.progress = c.progress(y);
+                let k = c.split_index(y);
+                if p.split < k {
+                    p.split = k;
+                    if let Some(at) = usize::try_from(k).ok().and_then(|k| p.split_ms.get_mut(k)) {
+                        *at = ms;
+                    }
+                }
+                p.descent = course_descent(&c, y);
                 p.descent_lead = p.descent - course_descent(&c, i.player_y);
             }
             if r.touching_end {
@@ -121,6 +130,7 @@ impl EventManager {
         if (i.health > 0.0 && i.touching_end) || self.crossed_finish_line {
             self.crossed_finish_line = false;
             self.clock.stop();
+            self.heat_clock.stop();
             self.finish_ms = Some(self.clock.ms());
             out.crossed = true;
             if self.setup.delayed_finish {
@@ -137,9 +147,9 @@ impl EventManager {
 
     fn race_split_gap(&mut self, i: &EventInputs, start: f32, ms: u32) {
         let mut low = None::<f32>;
-        for r in i.racers.iter().map_while(Option::as_ref) {
-            if r.y < low.unwrap_or(f32::MAX) {
-                low = Some(r.y);
+        for y in i.racers.iter().map_while(Option::as_ref).filter_map(|r| r.y) {
+            if y < low.unwrap_or(f32::MAX) {
+                low = Some(y);
             }
         }
         let Some(low) = low else { return };
@@ -152,6 +162,7 @@ impl EventManager {
         self.track_finished = true;
         self.state = EventState::Finished;
         self.clock.stop();
+        self.heat_clock.stop();
     }
 
     pub(super) fn after_finish(&mut self, i: &EventInputs, out: &mut EventUpdate) {
@@ -208,6 +219,7 @@ impl EventManager {
         self.state = if failed { EventState::Idle } else { EventState::Results };
         if failed {
             self.clock.stop();
+            self.heat_clock.stop();
         }
         self.result = Some(self.build_result(i, failed));
         out.results = true;
@@ -231,6 +243,7 @@ impl EventManager {
         self.state = if survive { EventState::Results } else { EventState::Idle };
         if !survive {
             self.clock.stop();
+            self.heat_clock.stop();
             timer.end_failed();
         }
         self.result = Some(self.build_result(i, !survive));
@@ -243,6 +256,20 @@ impl EventManager {
         ((course * i64::from(self.loops)) as u32).wrapping_add(own)
     }
 
+    pub fn run_value(&self, drop_type: i32, points: f32, descent: f32, player_y: f32) -> u32 {
+        match drop_type {
+            0..=2 => points as i64 as u32,
+            3 | 4 => self.descent_mm(descent),
+            5..=7 if race_share(self.score_heights(), player_y) > 0.0 => self.clock.ms(),
+            5..=7 => RACE_VALUE_NOT_STARTED,
+            _ => 0,
+        }
+    }
+
+    pub fn score_heights(&self) -> Course {
+        self.setup.course.unwrap_or(Course { start_y: self.setup.start_y, end_y: 0.0 })
+    }
+
     pub fn explore_splits(&self) -> Option<[u32; 4]> {
         let r = self.result.as_ref()?;
         let [x, y, z] = self.end_position.map(f32::to_bits);
@@ -251,9 +278,9 @@ impl EventManager {
 
     pub(super) fn build_result(&mut self, i: &EventInputs, failed: bool) -> EventResult {
         self.end_position = i.last_safe_ground;
-        let clamp = |v: f32| (v as i64).clamp(0, i64::from(i32::MAX)) as u32;
-        let points = clamp(i.points);
-        let time_ms = self.clock.ms();
+        let (points, time_ms) = (i.points as i64 as u32, self.clock.ms());
+        let (points, time_ms) = if failed { (points, time_ms) } else { (result_word(points), result_word(time_ms)) };
+        let heat_ms = if failed { 0 } else { result_word(self.heat_clock.ms()) };
         let descent_mm = self.descent_mm(i.descent);
         let value = match self.setup.event_type {
             Some(t) if t.is_race() => time_ms,
@@ -261,7 +288,7 @@ impl EventManager {
             _ => descent_mm,
         };
         let ascending = self.setup.event_type.is_some_and(EventType::ranks_ascending);
-        let mut racers = if self.racers.is_empty() {
+        let mut racers = if failed || self.racers.is_empty() {
             Vec::new()
         } else {
             let trick = self.setup.event_type.is_some_and(EventType::is_trick);
@@ -287,6 +314,7 @@ impl EventManager {
             points,
             time_ms,
             descent_mm,
+            heat_ms,
             rewinds: self.rewinds,
             loops: self.loops,
             failed,
@@ -299,6 +327,18 @@ impl EventManager {
             geotag_count: i.geotag_count,
         }
     }
+}
+
+pub(super) fn result_word(word: u32) -> u32 {
+    if word > 0x7FFF_FFFF && word != u32::MAX { 0x7FFF_FFFF } else { word }
+}
+
+pub(super) const RACE_VALUE_NOT_STARTED: u32 = 360_000;
+
+pub(super) fn race_share(c: Course, y: f32) -> f32 {
+    let r = course_descent(&c, y) / (c.start_y - c.end_y);
+    let r = if -r >= 0.0 { 0.0 } else { r };
+    if 1.0 - r >= 0.0 { r } else { 1.0 }
 }
 
 pub(super) fn course_descent(c: &Course, y: f32) -> f32 {

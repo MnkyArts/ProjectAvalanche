@@ -704,6 +704,7 @@ dependencies = [
  "ssx-install",
  "ssx-modindex",
  "ssx-net-lan",
+ "ssx-ridernet-auth",
  "ssx-update",
  "ssx-winres",
  "tar",
@@ -9091,6 +9092,8 @@ dependencies = [
  "ssx-net-join",
  "ssx-net-proto",
  "ssx-physics",
+ "ssx-ridernet-game",
+ "ssx-ridernet-proto",
  "ssx-script",
  "ssx-ui",
  "ssx-winres",
@@ -9174,7 +9177,9 @@ version = "0.5.0-dev"
 dependencies = [
  "aes",
  "flate2",
+ "png",
  "sha1 0.10.7",
+ "ssx-core",
  "thiserror 2.0.21",
 ]
 
@@ -9187,6 +9192,15 @@ dependencies = [
  "ssx-formats",
  "ssx-net-proto",
  "ssx-rules",
+]
+
+[[package]]
+name = "ssx-https"
+version = "0.5.0-dev"
+dependencies = [
+ "rustls",
+ "rustls-native-certs",
+ "ureq",
 ]
 
 [[package]]
@@ -9262,8 +9276,6 @@ version = "0.5.0-dev"
 dependencies = [
  "avalanche-master",
  "rcgen",
- "rustls",
- "rustls-native-certs",
  "serde",
  "serde_json",
  "socket2",
@@ -9271,6 +9283,7 @@ dependencies = [
  "ssx-content",
  "ssx-core",
  "ssx-files",
+ "ssx-https",
  "ssx-net-lan",
  "ssx-net-proto",
  "thiserror 2.0.21",
@@ -9347,6 +9360,65 @@ dependencies = [
 ]
 
 [[package]]
+name = "ssx-ridernet"
+version = "0.5.0-dev"
+dependencies = [
+ "getrandom 0.3.4",
+ "serde",
+ "serde_json",
+ "ssx-core",
+ "ssx-https",
+ "ssx-ridernet-proto",
+ "thiserror 2.0.21",
+ "ureq",
+ "url",
+ "zeroize",
+]
+
+[[package]]
+name = "ssx-ridernet-auth"
+version = "0.5.0-dev"
+dependencies = [
+ "base64 0.22.1",
+ "getrandom 0.3.4",
+ "ring",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "ssx-core",
+ "ssx-files",
+ "ssx-https",
+ "subtle",
+ "thiserror 2.0.21",
+ "ureq",
+ "url",
+ "zeroize",
+]
+
+[[package]]
+name = "ssx-ridernet-game"
+version = "0.5.0-dev"
+dependencies = [
+ "ssx-core",
+ "ssx-ridernet",
+ "ssx-ridernet-auth",
+ "ssx-ridernet-proto",
+ "ssx-ui",
+ "url",
+ "webbrowser",
+]
+
+[[package]]
+name = "ssx-ridernet-proto"
+version = "0.5.0-dev"
+dependencies = [
+ "blake3",
+ "serde",
+ "serde_json",
+ "zeroize",
+]
+
+[[package]]
 name = "ssx-rules"
 version = "0.5.0-dev"
 dependencies = [
@@ -9380,10 +9452,12 @@ name = "ssx-ui"
 version = "0.5.0-dev"
 dependencies = [
  "anyhow",
+ "chrono",
  "harfrust",
  "icu_properties",
  "icu_segmenter",
  "png",
+ "quick-xml",
  "serde_json",
  "ssx-assets",
  "ssx-content",
@@ -9394,6 +9468,7 @@ dependencies = [
  "ssx-net-join",
  "ssx-net-proto",
  "ssx-physics",
+ "ssx-ridernet-proto",
  "zeroize",
 ]
 

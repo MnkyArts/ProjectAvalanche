@@ -1,4 +1,5 @@
 use core::time::Duration;
+use std::net::UdpSocket;
 
 use lightyear::prelude::Authentication;
 use lightyear_replication::channels::RepliconUpdatesChannel;
@@ -29,8 +30,9 @@ fn try_connect(peers: &mut Peers, id: u64, auth: Authentication) -> Result<bool,
     Ok(peers.steps_for(Duration::from_secs(3), |p| p.connected(c)))
 }
 
-pub(super) fn attack(case: Case, peers: &mut Peers, outcome: &mut Outcome) -> Result<(), String> {
+pub(super) fn attack(case: Case, peers: &mut Peers, outcome: &mut Outcome) -> Result<Vec<UdpSocket>, String> {
     let server = peers.server_addr;
+    let mut bound = Vec::new();
     match case {
         Case::GarbageDatagrams => {
             let sockets = sockets(300)?;
@@ -50,6 +52,7 @@ pub(super) fn attack(case: Case, peers: &mut Peers, outcome: &mut Outcome) -> Re
             }
             frames(peers, 10);
             outcome.notes.push(format!("{} link entities right after the burst", link_count(peers)));
+            bound.extend(sockets);
         }
         Case::TruncatedPackets => {
             let (c, mut proxy) = proxied_client(peers, 50)?;
@@ -91,6 +94,8 @@ pub(super) fn attack(case: Case, peers: &mut Peers, outcome: &mut Outcome) -> Re
                 proxy.recorded.len(),
                 peers.connected(c)
             ));
+            bound.extend(sockets);
+            bound.extend(proxy.into_sockets());
         }
         Case::OversizedDatagrams => {
             let sockets = sockets(5)?;
@@ -101,6 +106,7 @@ pub(super) fn attack(case: Case, peers: &mut Peers, outcome: &mut Outcome) -> Re
                 }
             }
             frames(peers, 10);
+            bound.extend(sockets);
         }
         Case::WrongProtocolVersion => {
             let key = peers.key();
@@ -166,6 +172,8 @@ pub(super) fn attack(case: Case, peers: &mut Peers, outcome: &mut Outcome) -> Re
                 link_count(peers),
                 netcode_sizes(peers)
             ));
+            bound.extend(sockets);
+            bound.extend(proxy.into_sockets());
         }
         Case::MalformedPoses => {
             let valid = sample(peers, 5).encode();
@@ -365,5 +373,5 @@ pub(super) fn attack(case: Case, peers: &mut Peers, outcome: &mut Outcome) -> Re
             notified(peers, c, outcome);
         }
     }
-    Ok(())
+    Ok(bound)
 }

@@ -1,0 +1,20 @@
+[package]
+name = "ssx-ridernet-proto"
+description = "RiderNet's wire types: every Blaze command the game sends and every answer it reads, as JSON with limits."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[features]
+testkit = []
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+blake3.workspace = true
+zeroize.workspace = true
+
+[lints]
+workspace = true

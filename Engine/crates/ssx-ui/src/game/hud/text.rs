@@ -122,3 +122,24 @@ impl HudText {
         }
     }
 }
+
+#[derive(Clone, Debug, Default)]
+pub struct TextObject {
+    clip: Option<Clip>,
+    last: String,
+}
+
+impl TextObject {
+    pub fn bind(&mut self, clip: Option<Clip>) {
+        self.clip = clip;
+        self.last.clear();
+    }
+
+    pub fn write(&mut self, cx: &mut Ctx, text: &str) {
+        let Some(c) = self.clip.as_mut() else { return };
+        if self.last != text {
+            c.set_text(cx, text);
+            self.last = text.to_string();
+        }
+    }
+}

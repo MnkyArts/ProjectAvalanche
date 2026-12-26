@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use bevy::prelude::{error, info, warn};
+use ssx_assets::career::save::credits::{self, CreditsRecord, Entry};
 use ssx_assets::career::save::packages::{self, PackageRecord};
 use ssx_content::profile_state::ModState;
 use ssx_files::writer::Asked;
@@ -20,6 +21,7 @@ pub(super) struct Job {
     pub(super) made: Duration,
     pub(super) ticket: u64,
     pub(super) packages: Packages,
+    pub(super) credits: Entry,
 }
 
 #[derive(Default)]
@@ -48,6 +50,14 @@ pub(super) struct Asides {
     pub(super) finished: Mutex<(u64, bool)>,
     pub(super) record_unread: AtomicBool,
     pub(super) kept: AtomicBool,
+    pub(super) credits: Mutex<CreditsState>,
+}
+
+#[derive(Default)]
+pub(super) struct CreditsState {
+    pub(super) on_disk: Option<Entry>,
+    pub(super) kept: Option<Entry>,
+    pub(super) unread: bool,
 }
 
 pub(super) fn start(asides: Arc<Asides>) -> std::io::Result<Writer> {
@@ -98,6 +108,7 @@ pub(super) fn write_job(job: Job, asides: &Asides) {
         if asides.damaged.load(Ordering::Acquire) {
             keep_damaged_aside(&job.path, &asides.state_unread)?;
             asides.damaged.store(false, Ordering::Release);
+            asides.credits.lock().unwrap_or_else(PoisonError::into_inner).on_disk = None;
         }
         if let Some(dir) = job.path.parent().filter(|d| !d.as_os_str().is_empty()) {
             ssx_files::create_dir_all(dir)?;
@@ -105,10 +116,14 @@ pub(super) fn write_job(job: Job, asides: &Asides) {
         if job.packages.wrote && !asides.kept.load(Ordering::Acquire) {
             if let Some(keep) = packages::keep_aside(&job.path)? {
                 info!("save: kept as {} before a package's write is saved", keep.display());
+                let mut c = asides.credits.lock().unwrap_or_else(PoisonError::into_inner);
+                c.kept = c.on_disk;
             }
             asides.kept.store(true, Ordering::Release);
         }
+        write_credits(&job, asides)?;
         ssx_files::replace(&job.path, &job.bytes, &ssx_files::Options::new())?;
+        asides.credits.lock().unwrap_or_else(PoisonError::into_inner).on_disk = Some(job.credits);
         write_mod_state(&job.path, &job.state, &asides.state_unread)?;
         let folder = ssx_content::item::copies::folder_of(&job.path);
         let removed = ssx_content::item::copies::prune(&folder, &job.released, &job.state);
@@ -141,6 +156,22 @@ pub(super) fn write_job(job: Job, asides: &Asides) {
         ),
         Err(e) => error!("save ({}) failed: {} — {e:#}", job.why, job.path.display()),
     }
+}
+
+fn write_credits(job: &Job, asides: &Asides) -> Result<()> {
+    let (on_disk, kept, unread) = {
+        let c = asides.credits.lock().unwrap_or_else(PoisonError::into_inner);
+        (c.on_disk, c.kept, c.unread)
+    };
+    if !credits::needed(&job.path, &job.credits, on_disk.as_ref(), kept.as_ref()) {
+        return Ok(());
+    }
+    let record = CreditsRecord::for_write(job.credits, on_disk, kept);
+    if let Some(aside) = credits::write_record(&job.path, &record, unread)? {
+        warn!("save: the unreadable credits record is kept as {}", aside.display());
+    }
+    asides.credits.lock().unwrap_or_else(PoisonError::into_inner).unread = false;
+    Ok(())
 }
 
 fn not_newer(save: &Path) -> Result<()> {

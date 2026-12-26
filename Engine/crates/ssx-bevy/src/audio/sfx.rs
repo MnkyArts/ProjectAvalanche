@@ -27,6 +27,7 @@ pub struct Sfx {
     intro: Option<crate::audio::sfx_input::IntroAudio>,
     big_root: std::path::PathBuf,
     geotags_seen: usize,
+    placed_seen: usize,
     event_key: Option<u32>,
     held: Option<ssx_assets::sfx_game::RideAudio>,
     paused_frames: u32,
@@ -61,6 +62,7 @@ struct AudioFrame {
     paused: bool,
     events: Vec<String>,
     foot: Option<crate::audio::foot_sounds::FootFrame>,
+    placed: usize,
     geotags: usize,
     race_start: bool,
     speech: SpeechIn,
@@ -138,11 +140,15 @@ impl RideSide {
                 log.push((warn, format!("sfx: {line}")));
             }
         }
-        if f.geotags > 0 {
-            let (crc, name) = crate::audio::sfx_input::GEOTAG_COLLECTED;
+        for (count, (crc, name)) in
+            [(f.placed, crate::audio::sfx_input::GEOTAG_PLACED), (f.geotags, crate::audio::sfx_input::GEOTAG_COLLECTED)]
+        {
+            if count == 0 {
+                continue;
+            }
             match engine.aems.resolve(crc, name) {
                 Some(key) => {
-                    for _ in 0..f.geotags {
+                    for _ in 0..count {
                         engine.fire(key, &[]);
                     }
                 }
@@ -239,6 +245,7 @@ struct Carried {
     trick_update: Option<(i32, i32)>,
     rider_dead: bool,
     lands: Vec<ssx_assets::sfx_game::LandMsg>,
+    placed: usize,
     geotags: usize,
     intro: std::collections::VecDeque<crate::audio::sfx_input::IntroFrame>,
 }
@@ -575,6 +582,7 @@ pub fn start_level(world: &mut World, level: Option<SfxLevel>) {
         intro: None,
         big_root: l.big_root,
         geotags_seen: 0,
+        placed_seen: 0,
         event_key: l.event_key,
         held: None,
         paused_frames: 0,
@@ -913,6 +921,8 @@ fn drive_sfx(
     let mut trick_update = gathered.trick_update.or(carried.trick_update);
     let mut lands = carried.lands;
     lands.extend(gathered.lands);
+    let mut geotag_placements =
+        crate::audio::sfx_input::geotag_placements(&ride.session, &mut sfx.placed_seen) + carried.placed;
     let mut geotag_pickups =
         crate::audio::sfx_input::geotag_pickups(&ride.session, &mut sfx.geotags_seen) + carried.geotags;
     let kind = crate::audio::sfx_input::event_kind(&ride.session);
@@ -1002,6 +1012,7 @@ fn drive_sfx(
             paused,
             events,
             foot,
+            placed: std::mem::take(&mut geotag_placements),
             geotags: std::mem::take(&mut geotag_pickups),
             race_start: step.race_start,
             speech,
@@ -1021,6 +1032,7 @@ fn drive_sfx(
         trick_update,
         rider_dead,
         lands,
+        placed: geotag_placements,
         geotags: geotag_pickups,
         intro: intro_frames,
     };

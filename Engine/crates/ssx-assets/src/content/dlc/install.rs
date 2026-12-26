@@ -361,6 +361,12 @@ pub fn extract_package(
             write("dimecontentinfo.xml", &xml)?;
         }
     }
+    if package.package().find("dimecfg.xml").is_some() {
+        match package.package().read_root("dimecfg.xml", super::MAX_CONFIG_BYTES) {
+            Ok(xml) => write("dimecfg.xml", &xml)?,
+            Err(e) => notes.push(format!("dimecfg.xml: {e}: not written")),
+        }
+    }
     let mut lower = BTreeSet::new();
     let mut total = 0u64;
     let mut members = 0usize;
@@ -373,7 +379,8 @@ pub fn extract_package(
             )));
         }
         ssx_content::path::check_package_path(&path, false).map_err(|e| fail(format!("member {path:?}: {e}")))?;
-        if path.starts_with("bootcache/") || path == "info.dlc" || path == "dlc.toc" || path == "dimecontentinfo.xml" {
+        let kept = ["info.dlc", "dlc.toc", "dimecontentinfo.xml", "dimecfg.xml"];
+        if path.starts_with("bootcache/") || kept.contains(&path.as_str()) {
             return Err(fail(format!("member {path:?} uses a name the extracted package keeps for itself")));
         }
         if !lower.insert(path.to_ascii_lowercase()) {

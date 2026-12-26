@@ -25,8 +25,11 @@ const fn p(name: &'static str, ty: Ty) -> Param {
 const ID: Ty = Ty::Name(NameKind::ContentId);
 const RIDER: Ty = Ty::Opt(&ID);
 const ITEM: Ty = Ty::Str { max: 256 };
-const CREDITS: Ty = Ty::Int { min: 0, max: i32::MAX as i64 };
-const CHANGE: Ty = Ty::Int { min: i32::MIN as i64, max: i32::MAX as i64 };
+// PORT(choice): the balance has no cap (`Profile::add_credits` saturates at 0 and i64::MAX), so a script sets or moves
+// it by any whole number its number holds exactly (Luau's numbers are doubles: 2⁵³); the console's
+// `Profile_AddCredits` 0x824A9DF8 takes a 32-bit int and clamps the balance to 0 … 0x7FFFFFFF.
+const CREDITS: Ty = Ty::Int { min: 0, max: 1 << 53 };
+const CHANGE: Ty = Ty::Int { min: -(1 << 53), max: 1 << 53 };
 const XP: Ty = Ty::Int { min: 0, max: i32::MAX as i64 };
 const LEVEL: Ty = Ty::Int { min: 1, max: 15 };
 const SLOT: Ty = Ty::Opt(&Ty::Int { min: 0, max: 15 });

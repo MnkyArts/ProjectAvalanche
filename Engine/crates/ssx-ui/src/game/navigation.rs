@@ -35,9 +35,7 @@ impl GameUi {
     }
 
     pub(super) fn release_view_model(&mut self, vm_name: &str) {
-        let providers = self.store.view_models.get(vm_name).map(|v| v.providers.clone()).unwrap_or_default();
-        self.store.deactivate(vm_name);
-        let released: Vec<String> = providers.into_iter().filter(|p| !self.store.active.contains(p)).collect();
+        let released = self.store.deactivate(vm_name);
         for p in released.iter().filter(|p| scripted::is_scripted(p)) {
             self.script_activated(p, vm_name, false);
         }
@@ -83,6 +81,16 @@ impl GameUi {
         match a.name.as_str() {
             "loadView" => {
                 let vm_name = a.args.first()?;
+                // PORT(choice): a view model of the disc's EA sign-in and Online Pass screens (`loginbanner`,
+                // `logininfo`, `createaccount`, `infosharingoption`, `privacypolicytosmenu`, `viewlegaldocument`,
+                // `loginerror`, `onlinepass`) is not loaded and its load completes at once, whatever runs the chart (a
+                // client package's own front-end scripts, G18, run it past the nav's and the content's refusals): the
+                // port does not build these screens (the user's decision of 2026-12-23). The console's handler
+                // 0x82F95FC0 loaded them as any view model.
+                if ssx_content::ui::flow::signin::VIEW_MODELS.contains(&vm_name.as_str()) {
+                    self.stats.actions.push(format!("loadView({vm_name}): refused (a sign-in screen, not built)"));
+                    return None;
+                }
                 if self.store.loaded_view_models.iter().any(|v| v == vm_name) {
                     return None;
                 }
@@ -98,10 +106,14 @@ impl GameUi {
                 if constructed.iter().any(|p| p == "hud") {
                     self.hud_constructed();
                 }
+                if constructed.iter().any(|p| p == "eventtimer") {
+                    let head_to_head = self.live_events.executable.runs_head_to_head();
+                    self.hud.eventtimer = hud::eventtimer::EventTimer::construct(&self.values, head_to_head);
+                }
                 let name = vm_name.clone();
                 self.fe_call(|fe, env| {
                     for p in &constructed {
-                        fe.construct(p);
+                        fe.construct(env.values, p);
                     }
                     for p in &providers {
                         fe.activate(env, p, &name);
@@ -165,7 +177,12 @@ impl GameUi {
             }
             "showHUD" | "hideHUD" => {
                 let nis = self.values.bool(values::id::NIS_IS_ACTIVE);
-                hud::set_hud_shown(&mut self.values, a.name == "showHUD", nis, self.nav.drop_key, self.free_ride);
+                // PORT(choice): the HUD-only tools (no front end) have no flow and so no game mode (0x825775C0 reads
+                // the flow's): their HUD never switches the live-event leaderboard on; the console always has the flow
+                let mode = self.fe.as_ref().map(|f| f.game_mode);
+                let show = a.name == "showHUD";
+                let live = self.drop_live();
+                hud::set_hud_shown(&mut self.values, show, nis, self.nav.drop_key, self.free_ride, live, mode);
             }
             name @ ("set_dimmer_state" | "push_dimmer_state" | "pop_dimmer_state") if self.fe.is_none() => {
                 self.dimmer.nav(name, a.args.first().map_or("", String::as_str));
@@ -278,5 +295,27 @@ mod tests {
         assert_eq!(files, ["views/hud/hudmeterscontainer.swf", "views/hud.swf"]);
         assert!(vm.get_path(&mut lib, &mut player, "_global.ran").is_none(), "no getter and no __resolve ran");
         assert!(view_map_files(&mut vm, &mut lib, &mut player, "_level0.other", ["hud"]).is_empty());
+    }
+
+    #[test]
+    fn a_sign_in_screen_s_view_model_is_never_loaded() {
+        let mut ui = GameUi::for_tests(nav::Nav::default());
+        for (name, view) in [("logininfo", "logininfo"), ("onlinepass", "onlinepass"), ("menu", "menu")] {
+            let model = crate::game::store::ViewModel { name: name.into(), view: view.into(), providers: Vec::new() };
+            ui.store.view_models.insert(name.into(), model);
+        }
+        let mut lib = empty_lib();
+        let (mut vm, mut player) = (Vm::new(), Player::new());
+        let load = |v: &str| nav::Action { name: "loadView".into(), args: vec![v.into()] };
+        for v in ["logininfo", "onlinepass"] {
+            assert_eq!(ui.nav_action(&mut vm, &mut lib, &mut player, &load(v)), None, "{v}");
+        }
+        assert!(ui.store.loaded_view_models.is_empty() && ui.pending_views.is_empty());
+        assert!(ui.stats.actions.iter().any(|a| a == "loadView(logininfo): refused (a sign-in screen, not built)"));
+        let menu = ui.nav_action(&mut vm, &mut lib, &mut player, &load("menu"));
+        assert_eq!(
+            (menu, ui.store.loaded_view_models.clone()),
+            (Some(NavWait::Enter("menu".into())), vec!["menu".into()])
+        );
     }
 }

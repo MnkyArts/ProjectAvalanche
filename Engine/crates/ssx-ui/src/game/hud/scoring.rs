@@ -554,7 +554,7 @@ impl Scoring {
         let text = if self.rewind_infinite {
             env.loc.text("TXT_HUD_REWINDING_MESSAGE_UNLIMITED")
         } else {
-            let n = env.loc.int(i64::from(self.rewind_count));
+            let n = env.loc.int32(self.rewind_count);
             env.loc.format("TXT_HUD_REWINDING_MESSAGE_LIMITED", &[&n])
         };
         self.notice_txt.set(cx, &text, false);
@@ -565,7 +565,7 @@ impl Scoring {
     fn rewind_score(&mut self, cx: &mut Ctx, env: &mut HudEnv) {
         let v = env.values.float(id::REWIND_SCORE) as i32;
         if self.last_rewind_score != Some(v) {
-            let text = env.loc.int(i64::from(v));
+            let text = env.loc.int32(v);
             self.deduction_txt.set(cx, &text, false);
             self.last_rewind_score = Some(v);
         }
@@ -577,7 +577,7 @@ impl Scoring {
         }
         let s = env.values.float(id::SCORE) as i32;
         if self.refresh || self.last_score != Some(s) {
-            let text = env.loc.int(i64::from(s));
+            let text = env.loc.int32(s);
             self.score_base.set(cx, &text, false);
             self.score_glow.set(cx, &text, false);
             self.last_score = Some(s);
@@ -637,7 +637,7 @@ impl Scoring {
             if !self.rewind_enabled {
                 self.rewinds_txt.set(cx, "0", false);
             } else if self.last_rewind_count != Some(self.rewind_count) {
-                let t = env.loc.int(i64::from(self.rewind_count));
+                let t = env.loc.int32(self.rewind_count);
                 self.rewinds_txt.set(cx, &t, false);
                 self.last_rewind_count = Some(self.rewind_count);
             }
@@ -658,10 +658,10 @@ impl Scoring {
             self.combo_title.set(cx, " ", false);
             self.combo.set(cx, " ", false);
         } else {
-            let c = env.loc.int(i64::from(combo));
+            let c = env.loc.abbreviated_int(combo);
             let title = env.loc.format("TXT_HUD_TRICK_COMBO_DEPOSIT", &[&c]);
             self.combo_title.set(cx, &title, false);
-            let b = env.loc.int(i64::from(bonus as i32));
+            let b = env.loc.int32(bonus as i32);
             let plus = env.loc.format("TXT_PLUS_VARIABLE", &[&b]);
             self.combo.set(cx, &plus, false);
         }
@@ -811,6 +811,7 @@ mod tests {
             nav_events: &mut nav_events,
             gear: [false; 15],
             icons: Default::default(),
+            posts: &mut crate::game::hud::NoHandlers,
         };
         let dt = 1.0 / 30.0;
         let mut s = Scoring::default();
@@ -867,6 +868,7 @@ mod tests {
             nav_events: &mut nav_events,
             gear: [false; 15],
             icons: Default::default(),
+            posts: &mut crate::game::hud::NoHandlers,
         };
         let clip = Clip::resolve(&mut cx, "_level0.mcScoring").expect("the placed instance");
         let mut s = Scoring::default();

@@ -57,6 +57,7 @@ pub struct HeliChoice {
 pub enum DropRef {
     Vault(u32),
     QuickSelect { ge_drop: u32 },
+    Generated { setup: ssx_rules::generated::SetupFields, ge_drop: u32 },
 }
 
 impl DropRef {
@@ -64,10 +65,23 @@ impl DropRef {
         DropRef::Vault(fnv1(name.as_bytes()))
     }
 
-    fn record(self) -> u32 {
+    fn helicopter(self, v: &impl DropFields) -> Result<u32> {
         match self {
-            DropRef::Vault(key) => key,
-            DropRef::QuickSelect { .. } => ssx_rules::quick_select::TEMPLATE,
+            DropRef::Vault(key) => v.reference(CLASS_UI_DROP, key, FIELD_UI_DROP_HELICOPTER),
+            DropRef::QuickSelect { .. } => {
+                v.reference(CLASS_UI_DROP, ssx_rules::quick_select::TEMPLATE, FIELD_UI_DROP_HELICOPTER)
+            }
+            DropRef::Generated { setup, .. } => Ok(setup.helicopter),
+        }
+    }
+
+    fn peak(self, v: &impl DropFields) -> Result<u32> {
+        match self {
+            DropRef::Vault(key) => v.reference(CLASS_UI_DROP, key, FIELD_UI_DROP_PEAK),
+            DropRef::QuickSelect { .. } => {
+                v.reference(CLASS_UI_DROP, ssx_rules::quick_select::TEMPLATE, FIELD_UI_DROP_PEAK)
+            }
+            DropRef::Generated { setup, .. } => Ok(setup.peak),
         }
     }
 }
@@ -152,11 +166,11 @@ pub fn drop_range(big_root: &Path, ui_drop: &str) -> Result<(u32, u32)> {
 }
 
 fn peak_range(v: &impl DropFields, drop: DropRef) -> Result<(u32, u32)> {
-    let mut peak = v.reference(CLASS_UI_DROP, drop.record(), FIELD_UI_DROP_PEAK)?;
+    let mut peak = drop.peak(v)?;
     if peak == 0 {
         let ge_drop = match drop {
             DropRef::Vault(key) => v.reference(CLASS_UI_DROP, key, FIELD_UI_DROP_GE_DROP)?,
-            DropRef::QuickSelect { ge_drop } => ge_drop,
+            DropRef::QuickSelect { ge_drop } | DropRef::Generated { ge_drop, .. } => ge_drop,
         };
         let name = v
             .text(CLASS_GE_DROP, ge_drop, FIELD_GE_DROP_PEAK)?
@@ -168,7 +182,7 @@ fn peak_range(v: &impl DropFields, drop: DropRef) -> Result<(u32, u32)> {
 }
 
 fn choice(v: &impl DropFields, drop: DropRef) -> Result<HeliChoice> {
-    let own = v.reference(CLASS_UI_DROP, drop.record(), FIELD_UI_DROP_HELICOPTER)?;
+    let own = drop.helicopter(v)?;
     let (peak, range) = peak_range(v, drop)?;
     let (key, source) = if own != 0 {
         (own, HeliSource::Drop)

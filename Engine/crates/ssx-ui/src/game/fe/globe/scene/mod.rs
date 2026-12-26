@@ -1,7 +1,14 @@
 use ssx_assets::career::globe::{GlobeData, Shot};
 
+use crate::game::liveevents::screen::sums::Sums;
+
 mod camera;
+#[cfg(test)]
+mod events_tests;
 mod frame;
+pub mod friends;
+#[cfg(test)]
+mod friends_tests;
 mod math;
 
 use camera::{ScreenDisc, stage_point};
@@ -18,11 +25,12 @@ pub fn level_of_screen(screen: u16) -> Option<u32> {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct GlobeEntry {
     pub key: u32,
     pub kind: i32,
     pub name: String,
+    pub content: i32,
     pub x: f32,
     pub y: f32,
     pub opacity: f32,
@@ -32,6 +40,42 @@ pub struct GlobeEntry {
     pub selected: bool,
     pub recommended: bool,
     pub is_new: bool,
+    pub friends: i32,
+    pub num_friends: i32,
+    pub num_active_events: i32,
+    pub is_custom_seed: bool,
+    pub has_custom_children: bool,
+    pub presentation_icon_url: String,
+}
+
+impl Default for GlobeEntry {
+    fn default() -> Self {
+        GlobeEntry {
+            key: 0,
+            kind: 0,
+            name: String::new(),
+            content: -1,
+            x: 0.0,
+            y: 0.0,
+            opacity: 0.0,
+            scale: 0.0,
+            win_condition: 0,
+            selectable: false,
+            selected: false,
+            recommended: false,
+            is_new: false,
+            friends: 0,
+            num_friends: 0,
+            num_active_events: 0,
+            is_custom_seed: false,
+            has_custom_children: false,
+            presentation_icon_url: String::new(),
+        }
+    }
+}
+
+pub fn event_counts(s: &Sums) -> (i32, i32) {
+    (s.friends_competing.cast_signed(), s.joined.cast_signed())
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -103,6 +147,15 @@ pub trait GlobeFlow {
     fn drop_point(&self, drop: u32) -> (f32, f32);
 }
 
+pub trait GlobeReads {
+    fn text(&self, key: &str) -> String;
+    fn custom_status(&self, drop: u32) -> i64;
+    fn parent(&self, drop: u32) -> u32;
+    fn drop_valid(&self, drop: u32) -> bool;
+    fn range_sums(&self, range: u32) -> Sums;
+    fn peak_sums(&self, peak: u32) -> Sums;
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SceneEvents {
     pub range: Option<u32>,
@@ -111,12 +164,16 @@ pub struct SceneEvents {
     pub transitioning: bool,
     pub list_type: Option<i32>,
     pub recommendation: Option<bool>,
+    pub drop_friends: Option<i32>,
+    pub drop_indicator: Option<(f32, f32)>,
+    pub transition_finished: Option<u32>,
 }
 
 #[derive(Clone, Debug)]
 pub struct GlobeScene {
     pub data: GlobeData,
     pub nodes: crate::game::fe::globe::nodes::NodeMap,
+    pub inputs: crate::game::fe::globe::nodes::Inputs,
     pub level: Option<u32>,
     pub node: u32,
     pub queue: std::collections::VecDeque<(u32, u32)>,
@@ -132,6 +189,8 @@ pub struct GlobeScene {
     pub midground_range: u32,
     pub lighting_slot: u32,
     pub transition: i32,
+    pub transition_posted: bool,
+    pub transition_node: u32,
     pub shots: ShotBlend,
     pub hd: bool,
     pub scene_shot: Option<usize>,
@@ -139,7 +198,6 @@ pub struct GlobeScene {
     pub drop_shot: Shot,
     pub scene_peak: u32,
     pub scene_drop: u32,
-    pub dispatches: u32,
     pub drop_index: usize,
     pub drop_count: usize,
     pub drop_level: bool,
@@ -158,6 +216,10 @@ pub struct GlobeScene {
     pub highlight_off: f32,
     pub highlight_angle: f32,
     pub list: Vec<GlobeEntry>,
+    pub rows: Vec<friends::Row>,
+    pub menu_name: String,
+    pub range_events: std::collections::BTreeMap<u32, (i32, i32)>,
+    pub trees: friends::DropTrees,
     pub time: f32,
     pub light: crate::game::fe::globe::look::LightFade,
     pub postfx: crate::game::fe::globe::look::PostFxLayer,
@@ -174,10 +236,13 @@ pub const PITCH_CLAMP: f32 = 0.863_938;
 
 impl GlobeScene {
     pub fn new(data: GlobeData) -> Self {
-        let nodes = crate::game::fe::globe::nodes::NodeMap::build(&data, true);
+        let inputs = crate::game::fe::globe::nodes::Inputs::default();
+        let nodes = crate::game::fe::globe::nodes::NodeMap::build(&data, true, &inputs);
+        let trees = friends::DropTrees::build(&data);
         let mut s = GlobeScene {
             data,
             nodes,
+            inputs,
             level: None,
             node: 0,
             queue: std::collections::VecDeque::new(),
@@ -193,6 +258,8 @@ impl GlobeScene {
             midground_range: 0,
             lighting_slot: 0,
             transition: 0,
+            transition_posted: false,
+            transition_node: 0,
             shots: ShotBlend::default(),
             hd: true,
             scene_shot: Some(3),
@@ -200,7 +267,6 @@ impl GlobeScene {
             drop_shot: Shot::default(),
             scene_peak: 0,
             scene_drop: 0,
-            dispatches: 0,
             drop_index: 0,
             drop_count: 0,
             drop_level: false,
@@ -219,6 +285,10 @@ impl GlobeScene {
             highlight_off: 1.0,
             highlight_angle: 0.0,
             list: Vec::new(),
+            rows: Vec::new(),
+            menu_name: String::new(),
+            range_events: Default::default(),
+            trees,
             time: 0.0,
             light: Default::default(),
             postfx: Default::default(),
@@ -409,6 +479,7 @@ mod tests {
             lon_lat: [80.0, 30.0],
             ..Default::default()
         });
+        s.rebuild_nodes(crate::game::fe::globe::nodes::Inputs::default());
         s.stick = (1.0, 0.0);
         s.yaw.v = -20.0;
         assert_eq!(s.pick(&all), None, "before the step the far range lies past the reach");

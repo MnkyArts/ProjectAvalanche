@@ -203,7 +203,7 @@ pub fn action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &ActionPa
             fe_event(fe, 0x14);
             return;
         }
-        "A_GamePopupTutorial" | "PopupTutorial" => {
+        "PopupTutorial" => {
             if param.number as i32 == 1 {
                 return;
             }

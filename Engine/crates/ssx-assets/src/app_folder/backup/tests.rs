@@ -105,7 +105,9 @@ fn the_first_start_after_0_4_copies_the_saves_the_settings_and_the_mods_list() {
     let app = App::of_0_4("first");
     app.write("Profiles/00000000000000a1/in-use.lock", "");
     app.write("Profiles/00000000000000a1/ssxvprofile.partial-1", "a crash's");
+    app.write("Profiles/00000000000000a1/ssxvprofile.achievements.toml", "format = 1\n\n[unlocked]\n7 = 1\n");
     let before = app.files();
+    assert!(before.contains_key("Profiles/00000000000000a1/ssxvprofile.achievements.toml"), "{before:?}");
     let dev = build("0.5.0-dev", 216);
     let made = app.made(&dev, 0);
     assert_eq!(made.name, "2026-12-17-0.4.x");

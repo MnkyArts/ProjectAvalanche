@@ -21,6 +21,8 @@ use crate::shell::game_mode::GameUiRes;
 use crate::ui;
 
 mod frame;
+mod live_ride;
+mod online;
 mod pause;
 mod photo;
 mod prompt_player;
@@ -51,6 +53,7 @@ pub struct LevelOptions {
 pub struct LevelLoad {
     opts: LevelOptions,
     rivals: ssx_ui::game::ride::DropRivals,
+    rival_idles: Vec<ssx_physics::session::bots::StartIdle>,
     geotags: Vec<Geotag>,
     script: Vec<(f64, Step)>,
     rival_values: Vec<u32>,
@@ -65,7 +68,14 @@ impl LevelLoad {
             .as_ref()
             .filter(|_| opts.launch.map.is_none())
             .and_then(|r| r.ride().world().events.iter().find(|e| e.key == opts.launch.drop).cloned());
-        let rivals = ssx_ui::game::ride::drop_rivals(&opts.big_root, def.as_ref());
+        let mut rivals = ssx_ui::game::ride::drop_rivals(&opts.big_root, def.as_ref());
+        let rival_idles = match data.ride.as_ref().map(|r| r.ride()) {
+            Some(ride) => {
+                let race = ride.session.bots.as_ref().and_then(|b| b.idles.as_deref());
+                ssx_ui::game::ride::rival_idles(&opts.big_root, ride.racer_level(), def.as_ref(), &mut rivals, race)
+            }
+            None => Vec::new(),
+        };
         for p in &rivals.problems {
             warn!("level: {p}");
         }
@@ -87,7 +97,7 @@ impl LevelLoad {
             (Some(d), Some(r)) => ssx_ui::game::ride::bot_scores(d, r.ride().session.bots.as_ref()),
             _ => Vec::new(),
         };
-        Ok(LevelLoad { opts, rivals, geotags, script, rival_values, bot_scores, tricky_warn })
+        Ok(LevelLoad { opts, rivals, rival_idles, geotags, script, rival_values, bot_scores, tricky_warn })
     }
 }
 
@@ -97,14 +107,18 @@ impl LevelGame {
         (&self.feed, &self.launch)
     }
 
-    pub(crate) fn script_ghost(&self, id: u64, seconds: f32) -> Option<(usize, [f32; 3], [f32; 3], bool)> {
-        let (k, r) = self.ghosts.replays.iter().find(|(_, r)| u64::from(r.id) == id)?;
-        if r.finished(seconds) {
+    pub(crate) fn script_ghost(&self, id: u64) -> Option<(usize, [f32; 3], [f32; 3], bool)> {
+        let (k, r, play) = self.ghosts.playback(id)?;
+        if !play.playing() {
             return None;
         }
-        let pose = r.pose(seconds);
-        let air = pose.flags & ssx_formats::ghost::FLAG_IN_AIR != 0;
-        Some((*k, r.position(seconds), pose.velocity, air))
+        Some(match play.pose(r) {
+            Some(pose) => {
+                let air = pose.flags & ssx_formats::ghost::FLAG_IN_AIR != 0;
+                (k, pose.trajectory_position, pose.velocity, air)
+            }
+            None => (k, self.ghosts.idle_position(id)?, [0.0; 3], false),
+        })
     }
 }
 
@@ -143,9 +157,12 @@ pub struct LevelGame {
     stopped: bool,
     ride_seconds: f32,
     save_due: bool,
-    ghost_due: Vec<(u32, u32)>,
+    results_request: online::ResultsRequest,
+    ghost_due: Vec<GhostDue>,
     ghost_kept: Vec<KeptGhost>,
     own_ghost_reload: OwnGhostReload,
+    leader_ghost: live_ride::LeaderGhost,
+    live_start_due: bool,
     paused: bool,
     sim_hold: Option<ssx_ui::game::sim_hold::SimHold>,
     autoplay: bool,
@@ -182,6 +199,7 @@ enum OwnGhostReload {
     #[default]
     None,
     Due(usize),
+    FriendDue(i32),
     Loaded(Option<ssx_assets::ghosts::GhostReplay>),
 }
 
@@ -189,6 +207,20 @@ pub struct KeptGhost {
     pub drop: u32,
     pub score: u32,
     pub file: Option<ssx_formats::ghost::GhostFile>,
+    pub keep: bool,
+    pub upload: bool,
+    pub live: bool,
+    pub new_slot: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct GhostDue {
+    drop: u32,
+    score: u32,
+    keep: bool,
+    upload: bool,
+    live: Option<String>,
+    new_slot: bool,
 }
 
 fn header_gamertag(name: &str) -> String {
@@ -208,7 +240,7 @@ fn header_gear(setup: &ssx_ui::game::fe::setup::GameSetup) -> u16 {
     u16::from(!setup.gear[HEAD_LAMP].is_cleared()) | u16::from(!setup.gear[ICE_AXE].is_cleared()) << 1
 }
 
-fn ghost_saves_due(due: &mut Vec<(u32, u32)>, halted: bool, ending: bool) -> Vec<(u32, u32)> {
+fn ghost_saves_due<T>(due: &mut Vec<T>, halted: bool, ending: bool) -> Vec<T> {
     if halted || ending { std::mem::take(due) } else { Vec::new() }
 }
 
@@ -284,8 +316,15 @@ impl LevelGame {
         }
     }
 
+    pub fn friend_ghost_fetch_due(&self) -> Option<(u32, i32)> {
+        match self.own_ghost_reload {
+            OwnGhostReload::FriendDue(id) => Some((self.launch.drop, id)),
+            _ => None,
+        }
+    }
+
     pub fn own_ghost_reloaded(&mut self, replay: Option<ssx_assets::ghosts::GhostReplay>) {
-        if matches!(self.own_ghost_reload, OwnGhostReload::Due(_)) {
+        if matches!(self.own_ghost_reload, OwnGhostReload::Due(_) | OwnGhostReload::FriendDue(_)) {
             self.own_ghost_reload = OwnGhostReload::Loaded(replay);
         }
     }
@@ -301,14 +340,16 @@ impl LevelGame {
         // updates' (0x6DB6A, 0x6E1B2).
         let build = ride.world().tuning.executable.build_number().unwrap_or(ssx_formats::ghost::RECORDER_BUILD);
         due.into_iter()
-            .map(|(drop, score)| {
+            .map(|GhostDue { drop, score, keep, upload, live, new_slot }| {
+                let name = live.as_deref().unwrap_or(gamertag);
                 let header = ssx_formats::ghost::UserHeader {
-                    gamertag: header_gamertag(gamertag),
+                    gamertag: header_gamertag(name),
                     gear_flags: header_gear(&self.launch.setup),
                     score,
                     build,
                 };
-                KeptGhost { drop, score, file: rec.recording(header) }
+                let file = rec.recording(header);
+                KeptGhost { drop, score, file, keep, upload, live: live.is_some(), new_slot }
             })
             .collect()
     }
@@ -359,6 +400,11 @@ impl LevelGame {
 
 pub fn register(app: &mut App) {
     let up = resource_exists::<LevelGame>;
+    app.add_systems(FixedUpdate, live_ride::spawner_sync.before(RideStepSet).run_if(up))
+        .add_systems(FixedUpdate, live_ride::spawner_apply.after(RideStepSet).run_if(up))
+        .add_systems(Update, live_ride::spawner_sync.before(RideStepSet).run_if(up))
+        .add_systems(Update, live_ride::spawner_apply.after(RideStepSet).run_if(up))
+        .add_systems(PostUpdate, live_ride::streamed_wants.before(crate::ride::bots::RacersDrawSet).run_if(up));
     app.add_systems(FixedUpdate, prompt_step.before(RideStepSet).run_if(up))
         .add_systems(FixedUpdate, feed_step.after(RideStepSet).run_if(up))
         .add_systems(Update, feed_step.after(RideStepSet).before(level_frame).run_if(up))
@@ -390,6 +436,9 @@ fn camera_type_to_fe(link: Option<ResMut<CameraTypeLink>>, mut ui: ResMut<GameUi
 }
 
 pub fn end(world: &mut World) {
+    if let Some(mut ui) = world.get_resource_mut::<GameUiRes>() {
+        ui.0.bigworld_reset();
+    }
     world.resource_scope(|world, mut keys: Mut<ButtonInput<KeyCode>>| {
         if let Some(p) = world.get_resource_mut::<LevelGame>().as_mut().and_then(|l| l.prompts.as_mut()) {
             p.release(keys.bypass_change_detection());
@@ -404,7 +453,7 @@ pub fn end(world: &mut World) {
 }
 
 pub fn start(world: &mut World, load: LevelLoad) {
-    let LevelLoad { opts, rivals, geotags, script, rival_values, bot_scores, tricky_warn } = load;
+    let LevelLoad { opts, rivals, rival_idles, geotags, script, rival_values, bot_scores, tricky_warn } = load;
     let event_type =
         world.get_resource::<Ride>().and_then(|r| r.session.event.setup.event_type).map_or(-1, |t| t as i32);
     let event_type = if opts.launch.map.is_some() { opts.launch.event_type as i32 } else { event_type };
@@ -419,11 +468,11 @@ pub fn start(world: &mut World, load: LevelLoad) {
                 ride.session.seed_named_flags(fe.profile.named_flags.iter().copied());
                 flags = fe.profile.named_flags.clone();
                 info!("level: the flag store: {} permanent named flags from the profile", flags.len());
-                badges_seen = ride.session.stats.awarded[2].len();
+                badges_seen = ride.session.stats.awards[2].len();
                 info!(
                     "level: the stats store: {} persistent stats, {} badges from the profile",
                     ride.session.stats.maps[ssx_physics::stats::PERSISTENT].len(),
-                    ride.session.stats.awarded[2].len()
+                    ride.session.stats.awards[2].len()
                 );
             }
             ride.build_scripts_ahead();
@@ -450,14 +499,15 @@ pub fn start(world: &mut World, load: LevelLoad) {
         _ => rivals,
     };
     let mut feed = HudFeed::new(&opts.launch.rider, tricky_warn);
-    let mut ghosts = ssx_ui::game::ride::RivalGhosts::new(rivals.replays, &rivals.rivals);
+    let mut ghosts = ssx_ui::game::ride::RivalGhosts::new(rivals.replays, &rivals.rivals).with_idles(rival_idles);
     feed.explore.rivals = rivals.rivals;
     let mut no_drop_screen = false;
     if let Some(fe) = world.resource_mut::<GameUiRes>().0.fe.as_mut() {
         feed.explore.pictures = fe.career.riders.iter().map(|r| (r.title.clone(), r.icon.clone())).collect();
         // PORT(choice): a launch that passed no Explore drop screen (the hub's, a network session's round, the
         // `--launch` test option) has the game mode's leaderboard list built here as the drop screen builds it
-        // (0x82481A50: 0x8247C308 empties it, 0x82481540 the medal ghosts, 0x82480D70 the own best of 0x824A7B90), and
+        // (0x82481A50: 0x8247C308 empties it, 0x82481540 the medal ghosts, 0x82480D70 the picked row: the own best of
+        // 0x824A7B90 or a friend's ahead of it), and
         // outside a network session the rival panel (0x82480D70: UI 0x90, 0x85, 0x91, which the results' bonus
         // and the race leaderboard's own picture read) in the Explore game mode, whose drop screen writes it
         // (0x82481D10); the console launches an Explore drop only from its drop screen, whose selection built both.
@@ -495,6 +545,8 @@ pub fn start(world: &mut World, load: LevelLoad) {
         });
     }
     world.resource_mut::<GameUiRes>().fe_call(|fe, _| ssx_ui::game::fe::flow::simulation_begins(fe));
+    live_ride::ghost_list_emptied(&mut world.resource_mut::<GameUiRes>().0);
+    world.resource_mut::<GameUiRes>().0.live_simulation_begin();
     let saved = world.resource::<GameUiRes>().0.fe.as_ref().map_or(-1, |f| f.profile.camera_type());
     info!("level: the profile's camera type (CTYP) {saved}");
     world.insert_resource(CameraTypeLink::default());
@@ -551,9 +603,12 @@ pub fn start(world: &mut World, load: LevelLoad) {
         stopped: false,
         ride_seconds: 0.0,
         save_due: false,
+        results_request: online::ResultsRequest::default(),
         ghost_due: Vec::new(),
         ghost_kept: Vec::new(),
         own_ghost_reload: OwnGhostReload::None,
+        leader_ghost: live_ride::LeaderGhost::default(),
+        live_start_due: false,
         paused: false,
         sim_hold: None,
         autoplay: opts.autoplay,

@@ -4,6 +4,10 @@ pub fn build(fe: &FrontEnd, cx: &mut Ctx, values: &UiValues, loc: &mut Localizat
     match dp {
         "dp_globe_data" => Some(globe_data(fe, cx, values, loc)),
         "dp_drop_overlay_data" => Some(overlay(fe, cx, values)),
+        DP_PROFILE_CALLOUT => Some(profile_callout(fe, cx, values, loc)),
+        custom_list::DP_ENABLED | custom_list::DP_DATA | custom_list::DP_INDEX => {
+            custom_list::build(fe, cx, values, loc, dp)
+        }
         _ => Some(Value::Object(cx.new_object())),
     }
 }
@@ -42,12 +46,7 @@ pub fn launch_info(fe: &FrontEnd, drop: u32) -> Launch {
             DropType::Custom => 3,
             DropType::None => -1,
         }),
-        quick_select: fe
-            .career
-            .runtime_events
-            .iter()
-            .find(|e| e.key == drop)
-            .map(|e| ssx_assets::career::quick_select::QuickSelectDrop { key: e.key, ge_drop: e.drop }),
+        quick_select: fe.quick_track.made.values().find(|q| q.key == drop).copied(),
         ..Default::default()
     }
 }
@@ -102,19 +101,8 @@ pub(super) fn globe_data(fe: &FrontEnd, cx: &mut Ctx, values: &UiValues, loc: &m
     let campaign = fe.game_mode == 1;
     let mut items = Vec::new();
     for e in entries {
-        let name = match e.kind {
-            2 => fe.career.peak(e.key).map(|p| loc.text(&p.title)).unwrap_or_default(),
-            3 => loc.text(&e.name),
-            _ => fe.career.range(e.key).map(|r| loc.text(&r.title)).unwrap_or_default(),
-        };
-        let state = match e.kind {
-            3 => match fe.profile.drop_state(e.key) {
-                DropState::Locked => 0,
-                DropState::Unlocked => 1,
-                DropState::Completed => 2,
-            },
-            _ => 1,
-        };
+        let name = if e.content > 0 { loc.format("TXT_DLC_RANGE", &[&e.name]) } else { loc.text(&e.name) };
+        let word = entry_word(fe, &e);
         let (medal, percent) = match e.kind {
             2 => crate::game::fe::explore::fe_medal(fe, 2, e.key),
             3 => (-1, 0.0),
@@ -135,14 +123,11 @@ pub(super) fn globe_data(fe: &FrontEnd, cx: &mut Ctx, values: &UiValues, loc: &m
             ("y", num(f64::from(e.y as i32))),
             ("opacity", num(f64::from(e.opacity))),
             ("scale", num(f64::from(e.scale))),
-            (
-                "selectable",
-                Value::Bool(e.selectable && (state == 1 || state == 2) && (e.kind != 1 || range_valid(fe, e.key))),
-            ),
+            ("selectable", Value::Bool(published_selectable(fe, &e))),
             ("winCondition", num(f64::from(e.win_condition))),
             ("isNew", Value::Bool(e.is_new)),
             ("isRecommended", Value::Bool(e.recommended && !campaign)),
-            ("numFriendsGeoCaches", num(0.0)),
+            ("numFriendsGeoCaches", num(f64::from(e.friends))),
             ("isCampaign", Value::Bool(campaign)),
         ];
         if campaign {
@@ -153,8 +138,8 @@ pub(super) fn globe_data(fe: &FrontEnd, cx: &mut Ctx, values: &UiValues, loc: &m
             fields.push(("campaignChallengeText", Value::str("")));
             fields.push(("characterIcon", Value::str(&character_icon(fe, e.key))));
             if e.kind == 3 {
-                fields.push(("isLocked", Value::Bool(state == 0 || (fe.progression.held == e.key && e.key != 0))));
-                if state == 2 {
+                fields.push(("isLocked", Value::Bool(word == 0 || fe.progression.held == e.key)));
+                if word == 2 {
                     fields.push(("percentage", num(1.0)));
                 }
             }
@@ -163,6 +148,17 @@ pub(super) fn globe_data(fe: &FrontEnd, cx: &mut Ctx, values: &UiValues, loc: &m
             }
         }
         fields.push(("isGlobalEvent", Value::Bool(fe.game_mode == 3)));
+        if fe.game_mode == 3 {
+            if e.kind == 3 {
+                let custom = fe.career.event(e.key).is_some_and(|ev| ev.custom_status == 2);
+                fields.push(("isCustomEvent", Value::Bool(custom)));
+            }
+            fields.push(("numFriends", num(f64::from(e.num_friends))));
+            fields.push(("numActiveEvents", num(f64::from(e.num_active_events))));
+            fields.push(("isCustomSeed", Value::Bool(e.is_custom_seed)));
+            fields.push(("hasCustomChildren", Value::Bool(e.has_custom_children)));
+            fields.push(("presentationIconURL", Value::str(&e.presentation_icon_url)));
+        }
         fields.push(("restrictToSafezone", Value::Bool(e.kind == 2)));
         for (k, v) in fields {
             let _ = cx.set_member(&o, k, v);

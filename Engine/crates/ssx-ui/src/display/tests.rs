@@ -149,6 +149,28 @@ fn a_rewind_gives_the_kept_instance_its_placement() {
 }
 
 #[test]
+fn a_rewind_keeps_a_script_hidden_instance_hidden() {
+    let mut lib = empty_lib();
+    let m = movie(
+        &mut lib,
+        vec![
+            vec![place(po(1, Some(1), false, 0))],
+            vec![place(po(1, None, true, 10))],
+            vec![place(po(1, None, true, 20))],
+        ],
+    );
+    let mut p = Player::new();
+    let root = p.load_level(&lib, m, 0);
+    let c = p.child_at_depth(root, depth(1)).unwrap();
+    p.goto_frame(&lib, root, 3, false);
+    p.set_visible(c, false);
+    p.goto_frame(&lib, root, 2, false);
+    assert_eq!(p.child_at_depth(root, depth(1)), Some(c), "the instance is kept");
+    assert!(!p.get(c).unwrap().visible, "the script's hide survives the rewind");
+    assert_eq!(p.get(c).unwrap().matrix.tx, 10.0, "the timeline still places it");
+}
+
+#[test]
 fn place_move_remove_and_loop() {
     let mut lib = empty_lib();
     let m = movie(
@@ -434,6 +456,104 @@ fn a_texts_files_stay_inside_the_front_end() {
     assert_eq!(refused, srcs.len(), "{:?}", lib.log);
     assert!(lib.log.iter().any(|l| l.starts_with("text image img://fine.png")), "a failed load is logged");
     assert_eq!(lib.text_image(m, "../x", &[]), None);
+}
+
+#[test]
+fn a_gamer_picture_draws_the_player_icon_in_its_textures_side() {
+    use std::sync::Mutex;
+
+    use crate::fs::FileSource;
+    use crate::library::{GAMER_PICTURE_ICON, MAX_TEXT_IMAGE_SRC_BYTES, gamer_picture_side, is_gamer_picture};
+    const ICON_FILE: &str = "data/common/fe/assets/gamertagicons/player.dds";
+    struct Asked(Arc<Mutex<Vec<String>>>);
+    impl Asked {
+        fn ask(&self, path: &str) -> bool {
+            if let Ok(mut a) = self.0.lock() {
+                a.push(path.to_string());
+            }
+            path.eq_ignore_ascii_case(ICON_FILE)
+        }
+    }
+    impl FileSource for Asked {
+        fn read(&self, path: &str) -> Option<Vec<u8>> {
+            self.ask(path).then(|| b"DDS ".to_vec())
+        }
+        fn exists(&self, path: &str) -> bool {
+            self.ask(path)
+        }
+        fn list(&self, _: &str, _: &str) -> Vec<String> {
+            Vec::new()
+        }
+        fn image(&self, path: &str) -> anyhow::Result<crate::image::ImageData> {
+            anyhow::ensure!(self.ask(path), "{path}: no such file");
+            Ok(crate::image::ImageData { width: 64, height: 64, rgba: vec![255; 64 * 64 * 4], source: path.into() })
+        }
+    }
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let mut lib = Library::new(Box::new(Asked(asked.clone())));
+    let m = movie(&mut lib, vec![vec![]]);
+    let large = [
+        "img://gamerpic://0_me_1@local.dds",
+        "img://gamerpic://2_anna_1.dds",
+        "imgps://gamerpic://1_x_1@local.dds",
+        "img://gamerpic://0_a_b c_1.dds",
+        "img://gamerpic://0_a_1",
+        "img://gamerpic:// +5_me_\t1.dds",
+        "img://gamerpic://0_me_-4294967295.dds",
+        "img://gamerpic://0_me_4294967297.dds",
+    ];
+    let small = [
+        "img://gamerpic://3_me_0@local.dds",
+        "img://gamerpic://2_anna_0.dds",
+        "imgps://gamerpic://0_x_0.dds",
+        "img://gamerpic://3__0.dds",
+        "img://gamerpic://0_me_2.dds",
+        "img://gamerpic://-1_me_-1x.dds",
+    ];
+    let own = lib.load_movie(GAMER_PICTURE_ICON).expect("the icon loads");
+    for (srcs, side) in [(&large[..], 64), (&small[..], 32)] {
+        let ids: Vec<_> = srcs.iter().map(|s| lib.load_movie(s).unwrap_or_else(|e| panic!("{s}: {e:#}"))).collect();
+        assert!(ids.iter().all(|&id| id == ids[0] && id != own), "one movie per side, not the icon path's: {ids:?}");
+        let def = lib.movie(ids[0]);
+        let px = side as f32 * 20.0;
+        assert_eq!(def.stage, RectF::new(0.0, 0.0, px, px));
+        let Some(crate::library::Character::Bitmap(b)) = def.chars.get(&1) else { panic!("no bitmap") };
+        assert_eq!((b.rect, b.size), ([0, 0, 64, 64], [side, side]));
+        lib.load_text_images(m, srcs.iter().copied());
+        for src in srcs {
+            assert!(is_gamer_picture(src) && gamer_picture_side(src) == Some(side), "{src}");
+            let b = lib.text_image(m, src, &[]).unwrap_or_else(|| panic!("{src}: no image"));
+            assert_eq!((b.rect, b.size), ([0, 0, 64, 64], [side, side]), "{src}");
+        }
+    }
+    assert_eq!(lib.text_image_sources(None), 2, "the gamer pictures of one side share one entry");
+    let bad = [
+        "img://gamerpic://0_me.dds",
+        "img://gamerpic://x_me_1.dds",
+        "img://gamerpic://1x_me_1.dds",
+        "img://gamerpic://0_me_.dds",
+        "img://gamerpic://0_me_+.dds",
+        "img://gamerpic:0_me_1.dds",
+        "img://gamerpic://0_Mr.X_1",
+        "imgps://gamerpic://_0_1.dds",
+    ];
+    let long = format!("img://gamerpic://0_{}_1.dds", "x".repeat(MAX_TEXT_IMAGE_SRC_BYTES));
+    let before = asked.lock().map(|a| a.len()).unwrap_or(usize::MAX);
+    for src in bad {
+        assert!(is_gamer_picture(src) && gamer_picture_side(src).is_none(), "{src}");
+        let why = lib.load_movie(src).expect_err(src);
+        assert!(format!("{why:#}").contains("does not open"), "{src}: {why:#}");
+    }
+    lib.load_text_images(m, bad.iter().copied().chain([long.as_str()]));
+    for src in bad.iter().copied().chain([long.as_str()]) {
+        assert_eq!(lib.text_image(m, src, &[]), None, "{}", crate::avm1::cut(src, 64));
+    }
+    assert_eq!(asked.lock().map(|a| a.len()).unwrap_or(usize::MAX), before, "no file asked for");
+    assert_eq!(lib.log.iter().filter(|l| l.contains("a gamer picture the handler does not open")).count(), bad.len());
+    assert!(lib.log.iter().any(|l| l.starts_with("text image refused") && l.contains("bytes (at most")));
+    for other in ["img://assets/gamertagIcons/player.dds", "gamerpic://0_me_1.dds", "img://http://gamerpic:x"] {
+        assert!(!is_gamer_picture(other) && gamer_picture_side(other).is_none(), "{other}");
+    }
 }
 
 #[test]

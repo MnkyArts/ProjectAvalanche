@@ -83,12 +83,16 @@ pub struct RideOptions {
     pub looks: Vec<(ssx_assets::character::GearItem, ssx_content::item::ItemDraw)>,
     pub intro_visits: Option<u32>,
     pub own_tombstone: Option<ssx_physics::session::tombstones::OwnRecord>,
+    pub online_geotags: Option<ssx_physics::session::geotags::OnlineRide>,
+    pub online_collected_geotags: Vec<u64>,
     pub own_ghost: Option<(usize, Option<ssx_assets::ghosts::GhostReplay>)>,
+    pub friend_ghost: Option<ride::FriendGhost>,
     pub live: Option<ride::live::LiveRules>,
     pub game_mode: Option<i64>,
     pub event_name: Option<String>,
     pub map_mode: Option<String>,
     pub quick_select: Option<ssx_assets::career::quick_select::QuickSelectDrop>,
+    pub generated: Option<ssx_assets::career::generated::GeneratedDrop>,
     pub viewer: crate::viewer_controls::ViewerRide,
 }
 
@@ -478,8 +482,9 @@ fn ride_parts(
     } else {
         None
     };
-    let geotags = geotags::load_level(root, name, riding);
-    let bots = ride.and_then(|r| bots::load_level(root, name, drop_key, r.ride(), riders));
+    let online = ride.and_then(|r| r.ride().session.geotags.as_ref()).is_some_and(|g| g.data.online.is_some());
+    let geotags = geotags::load_level(root, name, riding, online);
+    let bots = ride.and_then(|r| bots::load_level(root, name, r.ride(), riders));
     let particles = root.map(|root| {
         let mut p = crate::particles::load_level(
             root,
@@ -599,6 +604,10 @@ fn load_ride(
         let def = spawn::quick_select_event(big_root, track, qs).context("the quick-select drop's event")?;
         world.events.push(def);
     }
+    if let Some(g) = &cli.generated {
+        let def = spawn::generated_event(big_root, track, g).context("the live event's generated drop's event")?;
+        world.events.push(def);
+    }
     world.switches = rules.switches;
     let looks = looks?;
     let load_secs = start.elapsed().as_secs_f32();
@@ -607,6 +616,7 @@ fn load_ride(
         spawn,
         drop_start: drop.is_some() && cli.spawn.is_none(),
         drop_key,
+        start_index: drop,
         load_secs,
         map: None,
         vault_track: Some(track),
@@ -645,6 +655,7 @@ pub(super) struct RideWorld<'a> {
     pub(super) spawn: (Vec3, Vec3),
     pub(super) drop_start: bool,
     pub(super) drop_key: Option<u32>,
+    pub(super) start_index: Option<usize>,
     pub(super) load_secs: f32,
     pub(super) map: Option<ride::MapRide>,
     pub(super) vault_track: Option<&'a str>,
@@ -741,6 +752,8 @@ fn setup_with_looks(
         wire_key,
         track: w.track_name.to_string(),
         drop_key: w.drop_key,
+        vault_track: w.vault_track.map(str::to_string),
+        start_index: w.start_index,
         fixed_input,
         jump_release: cli.jump_release.clone(),
         air_input: cli.air_input,
@@ -765,7 +778,10 @@ fn setup_with_looks(
         looks: cli.looks.clone(),
         intro_visits: cli.intro_visits,
         own_tombstone: cli.own_tombstone.clone(),
+        online_geotags: cli.online_geotags.clone(),
+        online_collected_geotags: cli.online_collected_geotags.clone(),
         own_ghost: cli.own_ghost.clone(),
+        friend_ghost: cli.friend_ghost.clone(),
         live: cli.live,
         game_mode: cli.game_mode,
         sim_content_id: ride::ResultSimId::loaded(w.sim_content_id),

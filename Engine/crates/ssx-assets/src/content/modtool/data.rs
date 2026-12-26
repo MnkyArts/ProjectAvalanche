@@ -81,7 +81,7 @@ impl Disc {
     }
 }
 
-pub(super) fn check(c: &mut Checked, m: &Manifest, dir: &Path, big: &Path) {
+pub(super) fn check(c: &mut Checked, m: &Manifest, dir: &Path, big: &Path, dlc: Option<&Path>) {
     let ours = |id: &ContentId| KINDS.contains(&id.kind());
     let added_kinds = crate::content::data::places::routed::ADDED_KINDS;
     for (id, _) in m.add.iter().filter(|(id, _)| ours(id) && !added_kinds.contains(&id.kind())) {
@@ -99,11 +99,13 @@ pub(super) fn check(c: &mut Checked, m: &Manifest, dir: &Path, big: &Path) {
         };
         push_for(c, id, Severity::Error, MANIFEST_FILE, at, message);
     }
-    let patched = changes(c, m, dir, big);
-    super::places::check(c, m, dir, big, &patched);
+    let (patched, places) = changes(c, m, dir, big);
+    super::places::check(c, m, dir, big, &patched, &places, dlc);
 }
 
-fn changes(c: &mut Checked, m: &Manifest, dir: &Path, big: &Path) -> std::collections::BTreeMap<u32, Vec<String>> {
+type Changes = (std::collections::BTreeMap<u32, Vec<String>>, std::collections::BTreeMap<ContentId, toml::Table>);
+
+fn changes(c: &mut Checked, m: &Manifest, dir: &Path, big: &Path) -> Changes {
     let ours = |id: &ContentId| KINDS.contains(&id.kind());
     let overrides: Vec<(&ContentId, &str)> = m
         .overrides
@@ -211,7 +213,8 @@ fn changes(c: &mut Checked, m: &Manifest, dir: &Path, big: &Path) -> std::collec
     linked(c, m, &disc, &results);
     camera(c, m, &disc, &results);
     vault_ties(c, m, &disc, &results);
-    disc.patched.take()
+    let places = results.into_iter().filter(|(id, _)| matches!(id.kind(), Kind::Range | Kind::Peak)).collect();
+    (disc.patched.take(), places)
 }
 
 fn vault_ties(

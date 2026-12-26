@@ -91,6 +91,7 @@ pub mod id {
     pub const BOOT: u32 = 1;
     pub const MAIN_MENU: u32 = 2;
     pub const EXPLORE_WALL_MENU: u32 = 3;
+    pub const GLOBAL_WALL_MENU: u32 = 4;
     pub const WELCOME_HUB: u32 = 5;
     pub const EXPLORE_RANGE: u32 = 0xC;
     pub const EXPLORE_PEAK: u32 = 0xD;

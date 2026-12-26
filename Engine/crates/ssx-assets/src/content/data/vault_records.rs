@@ -343,7 +343,53 @@ fn struct_bytes(st: &StructType, bytes: &[u8], table: &toml::Table) -> Result<Ve
             out[at..at + 4].copy_from_slice(&w);
         }
     }
+    if st.name == CATCHUP_CURVE_TYPE {
+        check_catchup_points(&catchup_points(&out)).map_err(|e| format!("the curve: {e}"))?;
+    }
     Ok(out)
+}
+
+const CATCHUP_CURVE_TYPE: &str = "FN::TCBSpline8Variable";
+
+// PORT(choice): a package's catch-up curve is refused (`mod check`, and the record at its load) when a point's x lies
+// beyond ±f32::MAX/2 = ±1.7014117e38 (the bound under which `FUN_82ACE7B0`'s differences of xs cannot overflow); the
+// disc's six curves have xs −50 … 100. The console evaluated whatever the vault held: the differences overflow to ±∞
+// and t to NaN or ±∞, and a NaN factor far from the end ran into the race clock (rnhostile10, finding 2).
+pub const MAX_CATCHUP_X: f32 = f32::MAX / 2.0;
+
+// PORT(choice): a package's catch-up curve is refused when a point's y lies beyond ±f32::MAX/3 = ±1.1342745e38 (the
+// bound under which `FUN_82ACE7B0` cannot overflow); the disc's six curves have ys 0.3 … 2.0. The console evaluated
+// whatever the vault held (rnhostile10, finding 2: ys of ±f32::MAX gave a NaN factor at a lead of 0).
+pub const MAX_CATCHUP_Y: f32 = f32::MAX / 3.0;
+
+fn catchup_points(bytes: &[u8]) -> Vec<(f32, f32)> {
+    let word = |o: usize| bytes.get(o..o + 4).and_then(|w| w.try_into().ok());
+    let n = word(0x10).map_or(0, u32::from_be_bytes) as usize;
+    if n > 8 {
+        return Vec::new();
+    }
+    (0..n)
+        .filter_map(|k| Some((f32::from_be_bytes(word(0x14 + 4 * k)?), f32::from_be_bytes(word(0x34 + 4 * k)?))))
+        .collect()
+}
+
+// PORT(choice): the xs must rise strictly: `FUN_82ACE5B8` walks back from the point it found last (+0x54) while x is
+// below it and forward to the first point above x, so for xs out of order its segment (and a `t` outside [0, 1], an
+// overflow) depends on the race's history; every disc curve's xs rise (six curves, 5 or 7 points). The console took
+// any order.
+pub fn check_catchup_points(points: &[(f32, f32)]) -> Result<(), String> {
+    for (k, &(x, y)) in points.iter().enumerate() {
+        if !(x.is_finite() && x.abs() <= MAX_CATCHUP_X) {
+            return Err(format!("point {k}'s x {x} is not within ±{MAX_CATCHUP_X:e}"));
+        }
+        if !(y.is_finite() && y.abs() <= MAX_CATCHUP_Y) {
+            return Err(format!("point {k}'s y {y} is not within ±{MAX_CATCHUP_Y:e}"));
+        }
+        if k > 0 && x <= points[k - 1].0 {
+            return Err(format!("point {k}'s x {x} does not rise above point {}'s {}", k - 1, points[k - 1].0));
+        }
+    }
+    Ok(())
 }
 
 impl DiscVaultRecords {
@@ -741,6 +787,34 @@ mod tests {
         assert_eq!(struct_bytes(st, &b, &zero).expect("no curve")[0x10..0x14], 0u32.to_be_bytes());
         assert!(struct_bytes(st, &b[..0x50], &toml::Table::new()).is_err());
         assert!(struct_table(st, &b[..0x50]).is_none());
+    }
+
+    #[test]
+    fn a_catchup_curve_that_could_overflow_is_refused() {
+        assert_eq!((MAX_CATCHUP_X.to_bits(), MAX_CATCHUP_Y.to_bits()), (0x7EFF_FFFF, 0x7EAA_AAAA));
+        assert_eq!((MAX_CATCHUP_X * 2.0, MAX_CATCHUP_Y * 3.0), (f32::MAX, f32::MAX));
+        let (st, b) = spline();
+        let four = |xs: &str, ys: &str| -> toml::Table {
+            format!("count = 4\nx = [{xs}, 0.0, 0.0, 0.0, 0.0]\ny = [{ys}, 0.0, 0.0, 0.0, 0.0]").parse().unwrap()
+        };
+        let max = "3.4028234663852886e38";
+        for (xs, ys, why) in [
+            ("-30.0, -20.0, 20.0, 30.0", &*format!("-{max}, -{max}, {max}, {max}"), "point 0's y"),
+            ("-30.0, -20.0, 20.0, 30.0", "1e38, -1e38, 1.2e38, -1e38", "point 2's y"),
+            ("0.0, 50.0, -50.0, 10.0", "1.0, 2.0, 3.0, 4.0", "point 2's x -50 does not rise above point 1's 50"),
+            ("-30.0, -30.0, 20.0, 30.0", "1.0, 2.0, 3.0, 4.0", "point 1's x -30 does not rise"),
+            (&*format!("-{max}, 0.0, 1.0, 2.0"), "1.0, 2.0, 3.0, 4.0", "point 0's x"),
+        ] {
+            let e = struct_bytes(st, &b, &four(xs, ys)).expect_err(why);
+            assert!(e.starts_with("the curve: ") && e.contains(why), "{why}: {e}");
+        }
+        let edge = four(
+            &format!("{:?}, -1e-30, 1e-30, {:?}", -MAX_CATCHUP_X, MAX_CATCHUP_X),
+            &format!("{:?}, {:?}, {:?}, {:?}", MAX_CATCHUP_Y, -MAX_CATCHUP_Y, MAX_CATCHUP_Y, -MAX_CATCHUP_Y),
+        );
+        assert!(struct_bytes(st, &b, &edge).is_ok());
+        let none: toml::Table = format!("count = 0\ny = [{max}, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]").parse().unwrap();
+        assert!(struct_bytes(st, &b, &none).is_ok());
     }
 
     #[test]

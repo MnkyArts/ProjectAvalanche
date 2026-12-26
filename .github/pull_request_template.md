@@ -17,4 +17,5 @@ game: the drop, the menu, the steps. -->
 - [ ] Decisions of the port's own (PC input and windows, the launcher, mods, online play) carry a `PORT(choice):`
       marker that says the choice and what the console had instead
 - [ ] No game data, extracted files or other copyrighted material in the change
-- [ ] I agree that my contribution is licensed under the project's MIT License
+- [ ] I agree that my contribution is licensed under the project's terms: GPL-3.0-or-later with the additional
+      permission for mods (LICENSING.md)

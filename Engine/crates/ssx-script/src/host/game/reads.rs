@@ -143,6 +143,8 @@ pub const NEVER_NAMES: &[&str] = &[
 pub const HUD_OBJECTS: &[&str] =
     &["hud_message", "hud_message_rival", "tutorial_hud", "dp_race_results_data", "dp_race_results_campaign_data"];
 
+pub const NEVER_OBJECTS: &[&str] = &["dp_race_results_liveevent_data"];
+
 pub const HIDDEN_FIELDS: &[&str] = &["strGamertag", "strGamertagIcon", "strRivalName", "rivalName", "gamertagIcon"];
 
 pub fn tier(name: &str) -> Tier {

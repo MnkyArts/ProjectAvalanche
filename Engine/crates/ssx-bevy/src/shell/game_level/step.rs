@@ -100,7 +100,15 @@ pub(super) fn feed_step(
         }
     }
     let clock = &ride.session.event.clock;
-    let (ghosts, racers) = l.ghosts.step(clock.seconds, clock.ms(), &ride.world().triggers, &mut ui.loc);
+    let feed = ride.session.recorder.now();
+    let rival = ssx_ui::game::ride::RivalStep {
+        feed,
+        seconds: clock.seconds,
+        ms: clock.ms(),
+        dt_ticks: e.dt,
+        race_start: e.race_start,
+    };
+    let (ghosts, racers) = l.ghosts.step(rival, &ride.world().triggers, &mut ui.loc);
     let explore = ssx_physics::event::shows_explore_ghosts(ride.session.event.setup.event_type);
     l.feed.ghost_racers = if explore { racers } else { Vec::new() };
     let ui_loc = &mut ui.loc;
@@ -124,6 +132,7 @@ pub(super) fn feed_step(
                 })
                 .collect();
             list.extend(b.live.billboards());
+            list.extend(b.streamed.billboards());
             list
         }),
         _ => listed.then(|| match ghost_models.as_mut().filter(|_| explore) {
@@ -167,10 +176,24 @@ pub(super) fn feed_step(
                     });
                 info!(
                     "level: geotag {id} picked up ({value} credits): paid {paid:?}, USER_bank {}, GEOCACHE_ResultList {:?}",
-                    ui.values.int(0x228),
+                    ssx_ui::game::bank::balance(&ui.values),
                     ui.values.ints(ssx_ui::game::values::id::GEOCACHE_RESULT_LIST)
                 );
             }
+        }
+    }
+    if let Some(g) = ride.session.geotags.as_mut().filter(|g| g.placing.is_some()) {
+        let paused = l.paused;
+        match l.sim_hold.as_mut() {
+            Some(hold) => hold.run(ui, |ui| ui.geotag_ride_step(g, paused)),
+            None => ui.geotag_ride_step(g, paused),
+        }
+    }
+    let course = ride.session.event.setup.course;
+    if let Some(t) = ride.session.tombstones.as_mut().filter(|t| t.online.is_some()) {
+        match l.sim_hold.as_mut() {
+            Some(hold) => hold.run(ui, |ui| ui.geotag_tombstone_step(t, course)),
+            None => ui.geotag_tombstone_step(t, course),
         }
     }
     if l.result.is_none()

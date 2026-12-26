@@ -156,3 +156,26 @@ fn a_replays_key_is_refused_where_it_would_be_ambiguous() {
     assert!(e.contains("is also pkg:ghost/run2's"), "{e}");
     assert!(replay_key(&g, "pkg", Some(&ok), &none, &|_| Some(g.clone())).is_ok());
 }
+
+#[test]
+fn a_replays_run_starts_at_its_first_trajectory_point() {
+    use ssx_formats::ghost::{GhostFile, POSE_BLOCK_SIZE, PoseBlock, RECORDER_BUILD, RECORDER_STREAMS, UserHeader};
+    let file = |trajectory: [f32; 3]| {
+        let header = UserHeader { gamertag: "Probe".into(), gear_flags: 0, score: 1, build: RECORDER_BUILD };
+        let mut f = GhostFile::empty(header, &RECORDER_STREAMS).unwrap();
+        for k in 0..3u8 {
+            let mut b = PoseBlock::parse(&[0; POSE_BLOCK_SIZE]).unwrap();
+            let t = [trajectory[0], trajectory[1], trajectory[2] + f32::from(k)];
+            (b.trajectory_rotation, b.trajectory_position, b.pose_weight) = ([0.0, 0.0, 0.0, 1.0], t, 1.0);
+            let posi: Vec<u8> = [40.0f32, 0.0, f32::from(k)].iter().flat_map(|c| c.to_be_bytes()).collect();
+            let time = f32::from(k) / 3.0;
+            assert!(f.streams[0].push(time, &posi));
+            assert!(f.streams[1].push(time, &b.to_bytes()));
+            assert!(f.streams[2].push(time, &0.0f32.to_be_bytes()));
+        }
+        f
+    };
+    assert_eq!(ghost_facts_of(&file([0.0, 5.0, 0.0])).unwrap().first, [0.0, 5.0, 0.0]);
+    let e = ghost_facts_of(&file([f32::NAN, 5.0, 0.0])).unwrap_err();
+    assert!(e.contains("a pose block's trajectory is"), "{e}");
+}

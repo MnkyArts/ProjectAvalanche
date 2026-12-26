@@ -1,3 +1,5 @@
+use crate::executable::Executable;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Int,
@@ -133,6 +135,27 @@ pub const STATS: [(&str, Kind, &[usize]); 123] = [
     ("TimeExceedingTargetSpeed3", Kind::Float, &[0, 2]),
     ("TimeExceedingTargetSpeed4", Kind::Float, &[0, 2]),
 ];
+
+pub const GAME_UPDATE_TIME_STAMP: (&str, Kind, &[usize]) = ("GameUpdateTimeStamp", Kind::Int, &[PERSISTENT]);
+pub const GAME_UPDATE_TIME_STAMP_ID: usize = 11;
+
+pub fn stats(executable: Executable) -> impl Iterator<Item = (&'static str, Kind, &'static [usize])> {
+    let (head, tail) = STATS.split_at(GAME_UPDATE_TIME_STAMP_ID);
+    let inserted = executable.registers_game_update_time_stamp().then_some(GAME_UPDATE_TIME_STAMP);
+    head.iter().copied().chain(inserted).chain(tail.iter().copied())
+}
+
+pub fn image_id(executable: Executable, disc_id: usize) -> usize {
+    if executable.registers_game_update_time_stamp() && disc_id >= GAME_UPDATE_TIME_STAMP_ID {
+        disc_id + 1
+    } else {
+        disc_id
+    }
+}
+
+pub fn stat_id(executable: Executable, name: &str) -> Option<usize> {
+    stats(executable).position(|(n, ..)| n == name)
+}
 
 pub(super) mod id {
     pub const COMBO_SCORE_TRICK_COMBO: usize = 1;

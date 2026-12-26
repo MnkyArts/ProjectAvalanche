@@ -2,7 +2,7 @@ use std::path::Path;
 
 use bevy::prelude::*;
 use ssx_assets::particles::ParticleNode;
-use ssx_physics::session::tombstones::{TOMBSTONE_ENTITIES, Tombstones};
+use ssx_physics::session::tombstones::Tombstones;
 
 use crate::particles::sim::{EffectInstance, RecordView, SetArena};
 use crate::particles::track::{DefCache, textures_of};
@@ -20,6 +20,7 @@ impl TombstoneSlots {
     pub fn load(
         root: &Path,
         track: &str,
+        entities: usize,
         defs: &mut DefCache,
         names: &mut Vec<String>,
         arena: &mut SetArena,
@@ -27,10 +28,10 @@ impl TombstoneSlots {
         let a = ssx_assets::track_objects::tombstones::load(root, track)?;
         let (def, _) = defs.node(root, &a.node)?;
         textures_of(&def, names);
-        let slots = (0..TOMBSTONE_ENTITIES).map(|_| EffectInstance::new(def.clone(), arena)).collect();
+        let slots = (0..entities).map(|_| EffectInstance::new(def.clone(), arena)).collect();
         let effect = a.node.lynx.as_ref().map_or("-", |l| l.name.as_str()).to_owned();
         let line = format!(
-            "tombstones: {TOMBSTONE_ENTITIES} entities of {} ({effect}; state {} {:?} / {:?}, mesh {})",
+            "tombstones: {entities} entities of {} ({effect}; state {} {:?} / {:?}, mesh {})",
             a.game_object, a.state, a.on_start, a.on_end, a.has_mesh
         );
         Ok((TombstoneSlots { node: Some(a.node), slots, resets: 0, start: 0.0 }, line))

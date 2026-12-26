@@ -35,6 +35,10 @@ pub fn game_mode(event: &str) -> GameMode {
     if event.starts_with("chapter_") { GameMode::WorldTour } else { GameMode::Explore }
 }
 
+pub fn reaction_mode(flow: Option<i64>, event: &str) -> GameMode {
+    if flow == Some(3) { GameMode::Explore } else { game_mode(event) }
+}
+
 pub fn beats(ascending: bool, a: u32, b: u32) -> bool {
     match (a, b) {
         (u32::MAX, _) => false,
@@ -420,6 +424,15 @@ mod tests {
         assert!(beats(true, 10, 20) && !beats(true, 20, 10) && !beats(true, 10, 10));
         assert!(beats(false, 20, 10) && !beats(false, 10, 20));
         assert!(!beats(true, u32::MAX, 5) && beats(true, 5, u32::MAX));
+    }
+
+    #[test]
+    fn a_global_events_reaction_takes_the_explore_path() {
+        assert_eq!(reaction_mode(Some(3), "chapter_11_drop_h2h"), GameMode::Explore);
+        assert_eq!(reaction_mode(Some(3), "exp_himeast_lhotse_drop_2_race"), GameMode::Explore);
+        assert_eq!(reaction_mode(Some(1), "chapter_11_drop_h2h"), GameMode::WorldTour);
+        assert_eq!(reaction_mode(None, "chapter_11_drop_h2h"), GameMode::WorldTour);
+        assert_eq!(reaction_mode(Some(0), "exp_himeast_lhotse_drop_2_race"), GameMode::Explore);
     }
 
     #[test]

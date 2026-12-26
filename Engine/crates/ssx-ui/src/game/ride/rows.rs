@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use anyhow::Context;
 use ssx_physics::Vec3;
 use ssx_physics::event::EventDef;
 
@@ -38,14 +39,67 @@ pub fn board_rivals(
     out
 }
 
+pub fn rival_idles(
+    big_root: &Path,
+    level: ssx_physics::session::bots::RacerLevel,
+    def: Option<&EventDef>,
+    rivals: &mut DropRivals,
+    idles: Option<&ssx_physics::session::bots::StartIdles>,
+) -> Vec<ssx_physics::session::bots::StartIdle> {
+    use ssx_physics::session::bots::{StartIdles, explore_requests};
+    let reqs = def.map(explore_requests).unwrap_or_default();
+    let build = |idles: &StartIdles, replays: &[(usize, ssx_assets::ghosts::GhostReplay)]| -> Vec<_> {
+        let idle = |slot: usize| reqs.get(slot).context("no explore request").and_then(|r| idles.racer_idle(r));
+        replays.iter().map(|(slot, _)| idle(*slot)).collect()
+    };
+    let mut built = idles.map(|i| build(i, &rivals.replays));
+    if built.as_ref().is_none_or(|b| b.iter().any(Result::is_err)) && !rivals.replays.is_empty() {
+        match StartIdles::load_alone(big_root, level, &reqs) {
+            Ok((own, problems)) => {
+                rivals.problems.extend(problems);
+                built = Some(build(&own, &rivals.replays));
+            }
+            Err(e) => rivals.problems.push(format!("the rival ghosts' idles: {e:#}")),
+        }
+    }
+    let built = built.unwrap_or_default();
+    let mut out = Vec::new();
+    let mut kept = Vec::new();
+    for (k, (slot, replay)) in std::mem::take(&mut rivals.replays).into_iter().enumerate() {
+        match built.get(k) {
+            Some(Ok(idle)) => {
+                out.push(idle.clone());
+                kept.push((slot, replay));
+            }
+            Some(Err(e)) => rivals.problems.push(format!("ghost {} (row {slot} of the board): {e:#}", replay.id)),
+            None => rivals.problems.push(format!("ghost {} (row {slot} of the board): no idle", replay.id)),
+        }
+    }
+    rivals.replays = kept;
+    out
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct RivalGhosts {
     pub replays: Vec<(usize, ssx_assets::ghosts::GhostReplay)>,
     names: Vec<String>,
     finish: Vec<Option<u32>>,
-    pins: Vec<Option<[f32; 3]>>,
+    plays: Vec<ssx_assets::ghosts::GhostPlayback>,
+    idles: Vec<Option<ssx_physics::session::bots::StartIdle>>,
+    started: bool,
+    pins: Vec<Option<Option<[f32; 3]>>>,
     last: f32,
+    feed: f32,
     targets: Vec<(String, u32)>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RivalStep {
+    pub feed: f32,
+    pub seconds: f32,
+    pub ms: u32,
+    pub dt_ticks: f32,
+    pub race_start: bool,
 }
 
 impl RivalGhosts {
@@ -53,7 +107,29 @@ impl RivalGhosts {
         let names =
             replays.iter().map(|(slot, _)| rivals.get(*slot).map_or_else(String::new, |r| r.0.clone())).collect();
         let (finish, pins) = (vec![None; replays.len()], vec![None; replays.len()]);
-        RivalGhosts { finish, pins, replays, names, last: 0.0, targets: Vec::new() }
+        let plays = replays.iter().map(|(_, g)| ssx_assets::ghosts::GhostPlayback::running(g)).collect();
+        let (idles, started) = (vec![None; replays.len()], false);
+        RivalGhosts { finish, plays, idles, started, pins, replays, names, last: 0.0, feed: 0.0, targets: Vec::new() }
+    }
+
+    pub fn with_idles(mut self, idles: Vec<ssx_physics::session::bots::StartIdle>) -> Self {
+        self.idles = idles.into_iter().map(Some).collect();
+        self.idles.resize(self.replays.len(), None);
+        self
+    }
+
+    pub fn idle_position(&self, id: u64) -> Option<[f32; 3]> {
+        let k = self.replays.iter().position(|(_, r)| u64::from(r.id) == id)?;
+        self.idles.get(k)?.as_ref().map(|i| i.position().to_array())
+    }
+
+    pub fn playback(
+        &self,
+        id: u64,
+    ) -> Option<(usize, &ssx_assets::ghosts::GhostReplay, &ssx_assets::ghosts::GhostPlayback)> {
+        let k = self.replays.iter().position(|(_, r)| u64::from(r.id) == id)?;
+        let (slot, replay) = self.replays.get(k)?;
+        Some((*slot, replay, self.plays.get(k)?))
     }
 
     pub fn with_targets(mut self, targets: Vec<(String, u32)>) -> Self {
@@ -63,28 +139,44 @@ impl RivalGhosts {
 
     pub fn step(
         &mut self,
-        seconds: f32,
-        ms: u32,
+        clock: RivalStep,
         set: &ssx_physics::triggers::TriggerSet,
         loc: &mut crate::game::loc::Localization,
     ) -> (Vec<crate::game::hud::billboards::Ghost>, Vec<crate::game::leaderboard::RaceEntrant>) {
+        let RivalStep { feed, seconds, ms, dt_ticks, race_start } = clock;
         let mut ghosts = Vec::new();
         let mut racers = Vec::new();
         if seconds < self.last {
-            (self.last, self.pins) = (0.0, vec![None; self.replays.len()]);
+            (self.last, self.pins, self.feed) = (0.0, vec![None; self.replays.len()], feed);
+            self.plays = self.replays.iter().map(|(_, g)| ssx_assets::ghosts::GhostPlayback::running(g)).collect();
+            self.idles.iter_mut().flatten().for_each(ssx_physics::session::bots::StartIdle::reset);
+            self.started = false;
         }
+        if !self.started {
+            for idle in self.idles.iter_mut().flatten() {
+                let _position_and_warp = idle.update(dt_ticks);
+            }
+        }
+        self.started |= race_start;
+        let dt = feed - self.feed;
+        self.feed = feed;
         for (k, (slot, g)) in self.replays.iter().enumerate() {
             let key = MEDAL_NAMES.get(*slot).copied().unwrap_or_default();
             let name = loc.text(key);
-            let pin = &mut self.pins[k];
-            if pin.is_none() && g.finished(seconds) {
-                *pin = Some(g.position(self.last));
+            let (pin, play) = (&mut self.pins[k], &mut self.plays[k]);
+            let entity = |play: &ssx_assets::ghosts::GhostPlayback| play.pose(g).map(|p| p.trajectory_position);
+            let (present, drawn) = (play.fed(), entity(play));
+            let idle = self.idles[k].as_ref().map(|i| i.position().to_array());
+            if play.advance(g, 1.0, dt) == ssx_assets::ghosts::Feed::Ended && pin.is_none() {
+                *pin = Some(drawn.or(idle));
             }
             let active = pin.is_none();
-            let position = pin.unwrap_or_else(|| g.position(seconds));
-            let present = g.times.first().is_some_and(|&first| self.last > first);
-            let p = Vec3::from_array(position);
-            if active
+            let position = match *pin {
+                Some(kept) => kept,
+                None => entity(play).or(idle),
+            };
+            if let Some(p) = position.map(Vec3::from_array)
+                && active
                 && self.finish[k].is_none()
                 && set
                     .touching(p, ssx_physics::triggers::PLAYER_TOUCH_RADIUS, ssx_physics::triggers::IG_GHOST)
@@ -98,14 +190,16 @@ impl RivalGhosts {
                 name: racer,
                 active: present,
                 finish_ms: self.finish[k],
-                y: Some(position[1]),
+                y: position.map(|p| p[1]),
             });
-            ghosts.push(crate::game::hud::billboards::Ghost {
-                id: u64::from(g.id),
-                name,
-                colour: ssx_assets::ghosts::EXPLORE_GHOST_TINT,
-                position,
-            });
+            if let Some(position) = position {
+                ghosts.push(crate::game::hud::billboards::Ghost {
+                    id: u64::from(g.id),
+                    name,
+                    colour: ssx_assets::ghosts::EXPLORE_GHOST_TINT,
+                    position,
+                });
+            }
         }
         self.last = seconds;
         for (key, value) in &self.targets {
@@ -158,13 +252,36 @@ mod tests {
             places: None,
             goal: None,
             quick_select: false,
+            generated: None,
         }
     }
 
     fn replay(id: u32) -> ssx_assets::ghosts::GhostReplay {
         let header = ssx_formats::ghost::UserHeader { gamertag: String::new(), gear_flags: 0, score: 0, build: 0 };
-        let (times, positions, scores) = (vec![0.0], vec![[0.0; 3]], vec![0.0]);
-        ssx_assets::ghosts::GhostReplay { id, header, times, positions, scores, poses: Vec::new(), rejected: 0 }
+        let times = || vec![0.0, 1.0];
+        let posi = ssx_assets::ghosts::Track { times: times(), samples: vec![[0.0; 3]; 2] };
+        let scor = ssx_assets::ghosts::Track { times: times(), samples: vec![0.0; 2] };
+        let gmpy = ssx_assets::ghosts::Track { times: times(), samples: vec![block([0.0; 3]); 2] };
+        ssx_assets::ghosts::GhostReplay { id, header, posi, gmpy, scor }
+    }
+
+    fn block(p: [f32; 3]) -> ssx_assets::ghosts::GhostPose {
+        ssx_assets::ghosts::GhostPose {
+            trajectory_rotation: [0.0, 0.0, 0.0, 1.0],
+            trajectory_position: p,
+            rotations: [[0.0, 0.0, 0.0, 1.0]; 29],
+            translations: [[0.0; 3]; 12],
+            flags: 0,
+            classic_rig: false,
+            velocity: [0.0; 3],
+            snow_spray_carving: [0.0; 3],
+            snow_spray_speed: 0.0,
+            landing_impact: 0.0,
+            snow_coverage: 0.0,
+            snow_coverage_code: 0,
+            velocity_code: 0,
+            ground_normal: [0.0; 3],
+        }
     }
 
     fn titles() -> std::collections::BTreeMap<u32, String> {
@@ -202,7 +319,8 @@ mod tests {
         let mut ghosts = RivalGhosts::new(r.replays, &r.rivals);
         let mut loc = crate::game::loc::Localization::empty(crate::game::loc::Language::English);
         let set = ssx_physics::triggers::TriggerSet::default();
-        let (billboards, racers) = ghosts.step(0.0, 0, &set, &mut loc);
+        let (billboards, racers) = ghosts.step(RivalStep::default(), &set, &mut loc);
+        assert!(billboards.is_empty(), "made without idles, before a block the racers stand nowhere");
         let names: Vec<(&str, &str)> = racers.iter().map(|e| (e.name.as_str(), e.picture.as_str())).collect();
         assert_eq!(
             names,
@@ -212,38 +330,43 @@ mod tests {
                 ("A", "assets\\gamertagIcons\\a.dds")
             ]
         );
+        let (billboards, _) = ghosts.step(RivalStep { feed: 0.5, ..RivalStep::default() }, &set, &mut loc);
         let labels: Vec<&str> = billboards.iter().map(|g| g.name.as_str()).collect();
-        assert_eq!(labels, MEDAL_NAMES);
+        assert_eq!(labels, MEDAL_NAMES, "fed to two blocks: each racer stands at its block, under its medal's name");
     }
 
     #[test]
-    fn a_ghost_is_present_from_the_update_after_the_race_start_and_kept_at_its_end() {
+    fn a_ghost_runs_on_the_feed_clock_and_is_kept_at_its_end() {
         let header = ssx_formats::ghost::UserHeader { gamertag: String::new(), gear_flags: 0, score: 0, build: 0 };
-        let (times, positions) = (vec![0.0, 1.0], vec![[0.0, 10.0, 0.0], [30.0, 0.0, 0.0]]);
+        let times = vec![0.0, 1.0];
+        let pose = block;
         let g = ssx_assets::ghosts::GhostReplay {
             id: 7,
             header,
-            times,
-            positions,
-            scores: vec![0.0; 2],
-            poses: Vec::new(),
-            rejected: 0,
+            posi: ssx_assets::ghosts::Track { times: times.clone(), samples: vec![[100.0, 0.0, 0.0]; 2] },
+            gmpy: ssx_assets::ghosts::Track {
+                times: times.clone(),
+                samples: vec![pose([0.0, 10.0, 0.0]), pose([30.0, 0.0, 0.0])],
+            },
+            scor: ssx_assets::ghosts::Track { times, samples: vec![0.0; 2] },
         };
         let mut ghosts = RivalGhosts::new(vec![(0, g)], &[("A".into(), 1)]);
         let mut loc = crate::game::loc::Localization::empty(crate::game::loc::Language::English);
         let set = ssx_physics::triggers::TriggerSet::default();
-        let mut step = |s: f32| {
-            let (b, r) = ghosts.step(s, (s * 1000.0) as u32, &set, &mut loc);
+        let mut step = |feed: f32, s: f32| {
+            let clock = RivalStep { feed, seconds: s, ms: (s * 1000.0) as u32, ..RivalStep::default() };
+            let (b, r) = ghosts.step(clock, &set, &mut loc);
             (r[0].active, b.first().map(|g| g.position))
         };
         let dt = 1.0 / ssx_physics::SIM_HZ;
-        assert!(!step(0.0).0, "before the race start");
-        assert!(!step(dt).0, "the race start's update: the clock was 0");
-        assert!(step(2.0 * dt).0);
-        assert_eq!(step(0.5), (true, Some([15.0, 5.0, 0.0])));
-        assert_eq!(step(1.5), (true, Some([15.0, 5.0, 0.0])), "kept where it was last drawn");
-        assert_eq!(step(2.0), (true, Some([15.0, 5.0, 0.0])));
-        assert_eq!(step(0.0), (false, Some([0.0, 10.0, 0.0])), "the clock started over: it plays again");
+        let before = None;
+        assert_eq!(step(0.0, 0.0), (false, before), "before the race start: no block");
+        assert_eq!(step(0.0, dt), (false, before), "the race start's update: the feed's clock was 0, one sample");
+        assert_eq!(step(0.5, 2.0 * dt), (false, Some([15.0, 5.0, 0.0])), "fed to two samples in this update");
+        assert_eq!(step(0.5, 3.0 * dt), (true, Some([15.0, 5.0, 0.0])), "no feed change: the clock holds");
+        assert_eq!(step(1.5, 0.5), (true, Some([15.0, 5.0, 0.0])), "ended: kept where it was last drawn");
+        assert_eq!(step(2.0, 1.0), (true, Some([15.0, 5.0, 0.0])));
+        assert_eq!(step(2.0, 0.0), (false, before), "the race clock started over: it plays again");
     }
 
     fn rules() -> ssx_assets::career::Rules {
@@ -280,6 +403,7 @@ mod tests {
                 points: 0,
                 time_ms: ms,
                 descent_mm: 0,
+                heat_ms: 0,
                 rewinds: 0,
                 loops: 0,
                 failed: false,

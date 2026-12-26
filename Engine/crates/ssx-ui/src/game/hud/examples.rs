@@ -185,6 +185,7 @@ mod tests {
             nav_events: &mut nav_events,
             gear: [false; 15],
             icons: Default::default(),
+            posts: &mut crate::game::hud::NoHandlers,
         };
         let mut hud = HudProvider::default();
         hud.trick_lent.set(env.values, id::COMBO_INDICATOR_ACTIVE, UiValue::Bool(true));

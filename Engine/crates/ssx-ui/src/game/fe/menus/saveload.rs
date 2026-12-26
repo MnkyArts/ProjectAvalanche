@@ -250,7 +250,7 @@ fn sign_in_ghosts_failed(fe: &mut FrontEnd) {
     fe.note("the sign-in's ghosts load failed (0x825081E8): message 0xDDA6AD47, the ghosts group saved");
     fe.messages.push(crate::game::fe::FeMessage::BootFlowLoaded);
     fe.saveload.requests.push(Request::NewGhosts);
-    fe.savemgr.request(crate::game::fe::savemgr::SaveEnd::LeadGhosts);
+    fe.savemgr.request_ghosts(true);
 }
 
 pub fn lead_ghosts_saved(fe: &mut FrontEnd) {

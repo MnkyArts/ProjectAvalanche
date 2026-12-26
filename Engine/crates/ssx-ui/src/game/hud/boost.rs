@@ -168,7 +168,6 @@ impl BoostNotification {
         }
         if !self.container_animating && !self.strip_animating && self.hidden {
             env.nav_events.push("boostnotification_disable".into());
-            self.hidden = false;
         }
     }
 }
@@ -192,7 +191,7 @@ mod tests {
             b.bind(cx, env, "db_hud_boostnotification", c);
             b.update(cx, env, dt);
             b.update(cx, env, dt);
-            assert_eq!(*env.nav_events, ["boostnotification_disable"]);
+            assert_eq!(*env.nav_events, ["boostnotification_disable", "boostnotification_disable"]);
         });
     }
 }

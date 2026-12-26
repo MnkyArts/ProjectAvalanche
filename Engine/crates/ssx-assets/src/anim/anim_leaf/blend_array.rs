@@ -1,5 +1,6 @@
 use super::*;
 
+#[derive(Clone)]
 pub struct BlendArrayInst {
     ctrl: CtrlId,
     cur: f32,
@@ -127,6 +128,9 @@ impl BlendArrayInst {
 }
 
 impl Controller for BlendArrayInst {
+    fn clone_box(&self) -> Box<dyn Controller> {
+        Box::new(self.clone())
+    }
     fn update(&mut self, env: &Env, gs: &mut GameState, dt: f32) {
         let Some(d) = array_data(env, self.ctrl) else { return };
         let target = d.signal.map_or(0.0, |s| gs.get(s));

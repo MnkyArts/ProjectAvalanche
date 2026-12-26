@@ -11,3 +11,5 @@ pub mod owned;
 mod rows;
 pub mod setup;
 pub mod subset;
+#[cfg(feature = "pipeline")]
+pub mod title_data;

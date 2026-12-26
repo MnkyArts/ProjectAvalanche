@@ -50,6 +50,7 @@ pub enum Effect {
     AwardBadge { badge: Name, category: i32 },
     AwardTrackBonus { bonus: Name, flag: bool },
     AwardAchievement(Name),
+    AwardAchievementRaw(i32),
     SetStatsWriteable(bool),
     BadgeProgress { badge: Name, progress: f32 },
     TutorialPopup(String),

@@ -11,19 +11,29 @@ const MAX_ASKED: usize = 4096;
 
 type Found = Vec<(usize, Vec<u8>)>;
 
-#[derive(Default)]
-pub(super) struct OverlayFonts {
+pub(in crate::shell::game_mode) struct OverlayFonts {
+    who: &'static str,
     loaded: [Option<Handle<Font>>; FONTS],
     asked: HashSet<char>,
     task: Option<Task<Found>>,
 }
 
+impl Default for OverlayFonts {
+    fn default() -> Self {
+        Self::named("performance overlay")
+    }
+}
+
 impl OverlayFonts {
-    pub(super) fn idle(&self) -> bool {
+    pub(in crate::shell::game_mode) fn named(who: &'static str) -> Self {
+        OverlayFonts { who, loaded: Default::default(), asked: HashSet::new(), task: None }
+    }
+
+    pub(in crate::shell::game_mode) fn idle(&self) -> bool {
         self.task.is_none()
     }
 
-    pub(super) fn need(&mut self, text: &str) {
+    pub(in crate::shell::game_mode) fn need(&mut self, text: &str) {
         if self.task.is_some() {
             return;
         }
@@ -46,14 +56,14 @@ impl OverlayFonts {
         self.task = Some(IoTaskPool::get().spawn(async move { find(&missing, have) }));
     }
 
-    pub(super) fn poll(&mut self, fonts: &mut Assets<Font>) -> Option<FontSource> {
+    pub(in crate::shell::game_mode) fn poll(&mut self, fonts: &mut Assets<Font>) -> Option<FontSource> {
         let found = block_on(poll_once(self.task.as_mut()?))?;
         self.task = None;
         if found.is_empty() {
             return None;
         }
         for (i, bytes) in found {
-            info!("performance overlay: {} for its text", SHIPPED[i].id);
+            info!("{}: {} for its text", self.who, SHIPPED[i].id);
             self.loaded[i] = Some(fonts.add(Font::from_bytes(bytes)));
         }
         Some(FontSource::List(self.loaded.iter().flatten().cloned().map(FontSource::Handle).collect()))

@@ -14,8 +14,9 @@ use ssx_formats::xdvdfs::{Disc, Extent};
 use super::folder::{INDEX_FILE, check_files};
 use super::rows::{self, Part};
 use super::setup::{
-    ARCHIVES, Cancelled, MARKER, MARKER_FORMAT, MARKER_XEX_HEADER, Progress, Summary, big_root, check_disc, disc_root,
-    hold_folder, marker, movie_files, not_newer, open_disc, read_index, safe_relative, write_marker, xex_header_hex,
+    ARCHIVES, Cancelled, EXECUTABLE, MARKER, MARKER_EXECUTABLE, MARKER_FORMAT, MARKER_XEX_HEADER, Progress, Summary,
+    big_root, check_disc, disc_root, hold_folder, marker, movie_files, not_newer, open_disc, read_index, safe_relative,
+    write_marker, xex_header_hex,
 };
 
 pub mod copy;
@@ -45,7 +46,8 @@ pub fn run(iso: &Path, out: &Path, cancel: &AtomicBool, progress: &mut dyn FnMut
     let earlier = if previous.is_some() { rows::earlier(out) } else { ContentIndex::default() };
     let damage = check_files(out, &earlier);
     let pinned = |entry: &Value, part: Part<'_>| {
-        entry["rows"].as_str() == Some(&rows::digest(&earlier, part).to_string()) && !damage.below(&part.prefix())
+        entry["rows"].as_str() == Some(&rows::digest(&earlier, part).to_string())
+            && !damage.rows.iter().any(|(path, _)| part.holds(path))
     };
 
     let mut summary = Summary::default();
@@ -72,6 +74,8 @@ pub fn run(iso: &Path, out: &Path, cancel: &AtomicBool, progress: &mut dyn FnMut
     }
     let movies_entry = previous.as_ref().map_or(&Value::Null, |m| &m["movies"]);
     let movies_done = movies_entry.is_object() && pinned(movies_entry, Part::Movies);
+    let executable_entry = previous.as_ref().map_or(&Value::Null, |m| &m[MARKER_EXECUTABLE]);
+    let executable_done = executable_entry.is_object() && pinned(executable_entry, Part::Executable);
     let mut marker = json!({
         "format": MARKER_FORMAT,
         "iso": iso.display().to_string(),
@@ -92,15 +96,29 @@ pub fn run(iso: &Path, out: &Path, cancel: &AtomicBool, progress: &mut dyn FnMut
         entry.as_object_mut().map(|o| o.remove("rows"));
         marker["movies"] = entry;
     }
+    if executable_done {
+        rows::take_part(&earlier, Part::Executable, &mut done);
+        marker[MARKER_EXECUTABLE] = executable_entry.clone();
+    } else if complete_before && executable_entry.is_object() {
+        let mut entry = executable_entry.clone();
+        entry.as_object_mut().map(|o| o.remove("rows"));
+        marker[MARKER_EXECUTABLE] = entry;
+    }
     rows::write(out, &done)?;
     write_marker(out, &marker)?;
 
     let movies = if movies_done { Vec::new() } else { movie_files(&disc) };
+    let executable = if executable_done {
+        Vec::new()
+    } else {
+        vec![(EXECUTABLE.to_string(), disc.find(EXECUTABLE).context("default.xex vanished")?.extent())]
+    };
     let member_bytes: u64 = todo.iter().map(|(_, _, b)| b.entries.iter().map(|e| e.size as u64).sum::<u64>()).sum();
+    let loose = movies.iter().chain(&executable);
     let p = Progress {
-        archive_count: todo.len() + usize::from(!movies_done),
-        files_total: todo.iter().map(|(_, _, b)| b.entries.len()).sum::<usize>() + movies.len(),
-        bytes_total: member_bytes + movies.iter().map(|(_, e)| e.size as u64).sum::<u64>(),
+        archive_count: todo.len() + usize::from(!movies_done) + usize::from(!executable_done),
+        files_total: todo.iter().map(|(_, _, b)| b.entries.len()).sum::<usize>() + movies.len() + executable.len(),
+        bytes_total: member_bytes + loose.map(|(_, e)| e.size as u64).sum::<u64>(),
         ..Default::default()
     };
     let mut job = Job { disc: &mut disc, cancel, p, progress, summary: &mut summary, top: out.to_path_buf() };
@@ -120,11 +138,26 @@ pub fn run(iso: &Path, out: &Path, cancel: &AtomicBool, progress: &mut dyn FnMut
         job.p.archive = "movies".to_string();
         job.p.archive_index = todo.len();
         (job.progress)(&job.p);
-        let (mut entry, part) = job.movies(&movies, &disc_root(out))?;
+        let (mut entry, part, counts) = job.loose(&movies, &disc_root(out))?;
+        (job.summary.movies_written, job.summary.movies_kept, job.summary.movies_replaced) =
+            (counts.written, counts.kept, counts.replaced);
         entry["rows"] = json!(rows::digest(&part, Part::Movies).to_string());
         done.entries.extend(part.entries);
         rows::write(out, &done)?;
         marker["movies"] = entry;
+        write_marker(out, &marker)?;
+    }
+    if !executable_done {
+        job.p.archive = EXECUTABLE.to_string();
+        job.p.archive_index = todo.len() + usize::from(!movies_done);
+        (job.progress)(&job.p);
+        let (mut entry, part, counts) = job.loose(&executable, &disc_root(out))?;
+        (job.summary.executable_written, job.summary.executable_kept, job.summary.executable_replaced) =
+            (counts.written, counts.kept, counts.replaced);
+        entry["rows"] = json!(rows::digest(&part, Part::Executable).to_string());
+        done.entries.extend(part.entries);
+        rows::write(out, &done)?;
+        marker[MARKER_EXECUTABLE] = entry;
         write_marker(out, &marker)?;
     }
     if cancel.load(Ordering::Relaxed) {
@@ -166,7 +199,7 @@ struct Placed {
     hash: ContentHash,
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 struct Counts {
     written: usize,
     kept: usize,
@@ -195,7 +228,7 @@ impl Job<'_> {
         Ok(())
     }
 
-    fn movies(&mut self, list: &[(String, Extent)], root: &Path) -> Result<(Value, ContentIndex)> {
+    fn loose(&mut self, list: &[(String, Extent)], root: &Path) -> Result<(Value, ContentIndex, Counts)> {
         let mut list: Vec<_> = list.iter().collect();
         list.sort_by_key(|(_, e)| e.sector);
         let mut counts = Counts::default();
@@ -228,14 +261,11 @@ impl Job<'_> {
             Ok(())
         })?;
         sync_folders(&self.top, &folders)?;
-        self.summary.movies_written += counts.written;
-        self.summary.movies_kept += counts.kept;
-        self.summary.movies_replaced += counts.replaced;
         self.summary.bytes_written += counts.bytes;
         let Counts { written, kept, replaced, bytes } = counts;
         let entry =
             json!({ "files": list.len(), "written": written, "kept": kept, "replaced": replaced, "bytes": bytes });
-        Ok((entry, rows))
+        Ok((entry, rows, counts))
     }
 
     fn archive(&mut self, name: &str, extent: Extent, big: &BigArchive, root: &Path) -> Result<(Value, ContentIndex)> {

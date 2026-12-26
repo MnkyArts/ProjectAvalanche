@@ -161,6 +161,7 @@ pub fn rig_hierarchies(stream: &Stream, rig: &str) -> Result<HashSet<Guid>> {
 pub struct Skeleton {
     pub name: String,
     pub joints: Vec<SkeletonJoint>,
+    pub traj_joint: Option<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -189,7 +190,12 @@ impl Skeleton {
             let unk_joint_type = get("JointType")?.as_i64().ok_or_else(|| fl.bad("JointType"))?;
             joints.push(SkeletonJoint { name, parent, unk_joint_type });
         }
-        Ok(Skeleton { name: obj.name(schema).unwrap_or_default().to_string(), joints })
+        let traj_joint = match fl.int("TrajJointIndex")? {
+            -1 => None,
+            j if (0..joints.len() as i64).contains(&j) => Some(j as usize),
+            j => return invalid(Self::CLASS, format!("TrajJointIndex {j} of {} joints", joints.len())),
+        };
+        Ok(Skeleton { name: obj.name(schema).unwrap_or_default().to_string(), joints, traj_joint })
     }
 
     pub fn of_rig(stream: &Stream, rig: &str) -> Result<Self> {

@@ -19,7 +19,7 @@ pub struct FrontEnd {
     pub movie_playing: bool,
     pub in_drop: bool,
     pub screen: u32,
-    pub screen_busy: bool,
+    pub exit_save: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -30,7 +30,8 @@ pub enum FlowAction {
     GlobeProgression { from: u32, to: Vec<u32>, flag: bool },
     LaunchDrop(u32),
     GotoScreen(u32),
-    LockInput(bool),
+    Save,
+    Loading(bool),
 }
 
 impl Profile {
@@ -91,11 +92,12 @@ impl Profile {
                 out.push(FlowAction::GotoScreen(NEW_GAME_SCREEN));
             }
             0xF if fe.screen == NEW_GAME_SCREEN => {
-                out.push(FlowAction::LockInput(true));
+                out.push(FlowAction::Save);
                 self.new_game_state = 0x10;
+                out.push(FlowAction::Loading(true));
             }
-            0x10 if !fe.screen_busy => {
-                out.push(FlowAction::LockInput(false));
+            0x10 if !fe.exit_save => {
+                out.push(FlowAction::Loading(false));
                 out.push(FlowAction::PlayMovie(ROCKIES_MOVIE));
                 self.new_game_state = 0x11;
             }

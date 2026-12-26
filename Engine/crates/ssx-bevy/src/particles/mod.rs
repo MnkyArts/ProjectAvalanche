@@ -108,6 +108,11 @@ struct Spray {
     inputs: crate::particles::inputs::Trackers,
 }
 
+struct StreamedSpray {
+    entity: Option<u32>,
+    spray: Spray,
+}
+
 struct TrailSlot {
     set: usize,
     chunk: usize,
@@ -170,6 +175,7 @@ pub(crate) struct ParticleState {
     spray: Option<Spray>,
     bot_sprays: Vec<Spray>,
     live_sprays: live_spray::LiveSprays,
+    streamed_sprays: Vec<StreamedSpray>,
     sun: Option<SunSlot>,
     rider: Option<rider::RiderEffects>,
     rider_tried: bool,

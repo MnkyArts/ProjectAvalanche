@@ -62,6 +62,10 @@ impl PauseManager {
         (was != self.paused).then_some(self.paused)
     }
 
+    pub fn holds_without_reason_2(&self) -> bool {
+        self.paused && !self.active[reason::R2]
+    }
+
     pub fn locks_input(&self) -> bool {
         [3, 4, 5, 6, 8, 9, 10, 0xB, 0xC, 0xD, 0xE, 0xF].iter().any(|&r| self.active[r])
     }
@@ -103,12 +107,12 @@ pub struct Pause {
 }
 
 pub fn restart_allowed(fe: &FrontEnd, values: &crate::game::values::UiValues) -> bool {
-    // TODO(guess): a port choice — the game disables the restart entry only in a live event with under a minute left
-    // (game mode 3, LIVEEVENT_REMAINING_MS < 60 000, 0x8240D330); a network session's menu has no restart at all (its
-    // items are Resume, Players, Settings, Leave server), as the original's live-event pause (the online racers'
-    // sessions) is not decoded; settle: the live-event pause, if it is ever decoded (the live-event manager
-    // 0x82426C18).
-    !fe.network_session && (fe.game_mode != 3 || values.int(LIVEEVENT_REMAINING_MS) >= 60_000)
+    // PORT(choice): a network session's menu has no restart at all (its items are Resume, Players, Settings, Leave
+    // server): the session's drop and riders are the server's. The console had no network sessions: its online play is
+    // asynchronous, a Global Event's racers are the roster's ghosts (0x82425150, spawned by 0x82503940), and in a live
+    // event (game mode 3) the game disables the restart entry only with under a minute left (LIVEEVENT_REMAINING_MS
+    // < 60 000, 0x8240D330 with +0x64 0x8240D160), which the port keeps.
+    !fe.network_session && (fe.game_mode != 3 || values.int(LIVEEVENT_REMAINING_MS) as u32 >= 60_000)
 }
 
 pub fn game_input(fe: &mut FrontEnd, env: &mut FeEnv, start: bool) {
@@ -116,19 +120,20 @@ pub fn game_input(fe: &mut FrontEnd, env: &mut FeEnv, start: bool) {
         pause_menu(fe, env);
     } else if fe.screen == screens::id::PAUSE && fe.pause.resume_requested && !env.values.bool(POPUP_IS_ACTIVE) {
         fe.pause.resume_requested = false;
-        fe.note("pause: 0xC3CF3A7C {0} → view event Unpause");
-        unpause(fe, env);
+        fe.note("pause: 0xC3CF3A7C {0} → 0x82407538: Unpause");
+        fe.game_actions.push(("Unpause".into(), crate::game::fe::ActionParam::default()));
     }
 }
 
-pub fn pause_menu(fe: &mut FrontEnd, env: &mut FeEnv) {
+pub fn pause_menu(fe: &mut FrontEnd, env: &mut FeEnv) -> bool {
     if env.values.bool(LOADING_IN_LOADING_SCREEN) || env.values.bool(PAUSE_MENU_DISABLE) {
-        return;
+        return false;
     }
     fe.game_pause.set(reason::START, true);
     fe.pause.last = None;
-    fe.note("pause: 0xC3F77F89 {1} (pause reason 5), 0xC3CF3A7C {1} → view event Pause → hud provider");
-    fe.go_to_screen(env, screens::id::PAUSE);
+    fe.note("pause: 0xC3F77F89 {1} (pause reason 5), 0xC3CF3A7C {1} → 0x82407538: Pause");
+    fe.game_actions.push(("Pause".into(), crate::game::fe::ActionParam::default()));
+    true
 }
 
 fn unpause(fe: &mut FrontEnd, env: &mut FeEnv) {
@@ -193,7 +198,7 @@ pub fn update(fe: &mut FrontEnd, env: &mut FeEnv) {
 
 pub fn action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str) {
     match action {
-        "Unpause" | "A_GameUnpause" => unpause(fe, env),
+        "Unpause" => unpause(fe, env),
         "A_GameResume" => {
             fe.pause.leaving = false;
             fe.pause.restart = false;
@@ -268,8 +273,19 @@ pub fn save_ended(fe: &mut FrontEnd, env: &mut FeEnv) {
 }
 
 pub fn do_restart(fe: &mut FrontEnd, env: &mut FeEnv) {
-    fe.note("FENotificationRestartGameplay (0x5A5A5C39), FE manager +0x3C (0xB0E2239A)");
+    fe.note("FENotificationRestartGameplay (0x5A5A5C39)");
+    use crate::game::liveevents::disconnect::{FeNotification, post};
+    post(fe, FeNotification::RestartGameplay);
+    game_restart(fe, env);
+}
+
+pub fn game_restart(fe: &mut FrontEnd, env: &mut FeEnv) {
+    fe.note("FE manager +0x3C (0x824047E0): message 0xB0E2239A {2}");
     fe.requests.push(GameRequest::Restart { update: fe.updates });
+    fe.level_messages.push(2);
+    fe.playtime.race_end(crate::game::fe::playtime::time_base());
+    fe.geocache_calls.push(crate::game::geocache::Call::Restart);
+    crate::game::records::restart::mode_slot(fe, false);
     fe.level_start.due = true;
     fe.level_start.streamed = false;
     crate::game::hud::level_start(env.values, fe.level_start.nis);

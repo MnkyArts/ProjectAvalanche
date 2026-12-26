@@ -1,10 +1,13 @@
-use crate::event::{EventDef, EventType, Rival};
+use crate::Vec3;
+use crate::event::{Course, EventDef, EventType, Rival};
+use crate::session::geotags::Thinned;
 
 pub const TOMBSTONE_ENTITIES: usize = 25;
 pub const HIDDEN: f32 = -10_000.0;
 pub const MEDAL_KEYS: [&str; 3] =
     ["TXT_EXPLORE_GHOST_MEDAL_GOLD", "TXT_EXPLORE_GHOST_MEDAL_SILVER", "TXT_EXPLORE_GHOST_MEDAL_BRONZE"];
 pub const KIND_RIVAL: u32 = 4;
+pub const KIND_ONLINE: u32 = 2;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct OwnRecord {
@@ -33,6 +36,19 @@ pub struct TombstoneRecord {
     pub kind: u32,
     pub distance_m: u32,
     pub position: [f32; 3],
+    pub owner: u64,
+    pub age_s: i64,
+    pub displayed: u32,
+}
+
+impl Thinned for TombstoneRecord {
+    fn key(&self) -> u64 {
+        self.id
+    }
+
+    fn spacing_point(&self) -> Vec3 {
+        Vec3::from_array(self.position)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -66,6 +82,26 @@ pub struct Tombstones {
     pub race_started: bool,
     start_pool: Vec<TombstoneRecord>,
     pub loop_resets: u32,
+    pub online: Option<OnlineTombstones>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OnlineTombstones {
+    pub ask_due: bool,
+    pub mark: Option<Mark>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct OnlineStart {
+    pub held: Vec<TombstoneRecord>,
+    pub entities: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mark {
+    pub option_2: u32,
+    pub position: [f32; 3],
+    pub results: bool,
 }
 
 impl Tombstones {
@@ -81,6 +117,7 @@ impl Tombstones {
             race_started: false,
             start_pool: Vec::new(),
             loop_resets: 0,
+            online: None,
         };
         t.start_drop(def, own);
         if t.pool.is_empty() {
@@ -88,6 +125,31 @@ impl Tombstones {
         }
         t.start_pool = t.pool.clone();
         Some(t)
+    }
+
+    pub fn online(
+        def: Option<&EventDef>,
+        own: Option<&OwnRecord>,
+        held: Vec<TombstoneRecord>,
+        entities: usize,
+    ) -> Self {
+        let mut t = Tombstones {
+            lap: 1,
+            pool: Vec::new(),
+            entities: vec![Tombstone::default(); entities],
+            race_started: false,
+            start_pool: Vec::new(),
+            loop_resets: 0,
+            online: Some(OnlineTombstones { ask_due: true, mark: None }),
+        };
+        if let Some(def) = def {
+            t.start_drop(def, own);
+        }
+        t.start_pool = t.pool.clone();
+        let mut pool = held;
+        pool.append(&mut t.pool);
+        t.pool = pool;
+        t
     }
 
     fn start_drop(&mut self, def: &EventDef, own: Option<&OwnRecord>) {
@@ -118,6 +180,9 @@ impl Tombstones {
             kind: KIND_RIVAL,
             distance_m,
             position,
+            owner: 0,
+            age_s: 0,
+            displayed: 0,
         });
     }
 
@@ -146,6 +211,9 @@ impl Tombstones {
     pub fn on_loop(&mut self) {
         self.pool.clear();
         self.lap += 1;
+        if let Some(o) = self.online.as_mut() {
+            o.ask_due = true;
+        }
     }
 
     pub fn reset_in_place(&mut self) {
@@ -159,11 +227,33 @@ impl Tombstones {
         self.race_started = false;
     }
 
+    pub fn leave_mark(&mut self, descent: f32, position: [f32; 3], course: Option<Course>, results: bool) {
+        let option_2 = Self::mark_distance(descent, course, self.lap);
+        if let Some(o) = self.online.as_mut() {
+            o.mark = Some(Mark { option_2, position, results });
+        }
+    }
+
+    pub fn mark_distance(descent: f32, course: Option<Course>, lap: u32) -> u32 {
+        let own = descent as i64 as u32;
+        match span(course) {
+            Some(span) => span.wrapping_mul(lap.wrapping_sub(1)).wrapping_add(own),
+            None => own,
+        }
+    }
+
+    pub fn band(&self, course: Option<Course>) -> (u32, u32) {
+        span(course).map_or((0, 0), |s| (self.lap.wrapping_sub(1).wrapping_mul(s), s.wrapping_mul(self.lap)))
+    }
+
     pub fn reset(&mut self) {
         self.lap = 1;
         self.pool = self.start_pool.clone();
-        self.entities = vec![Tombstone::default(); TOMBSTONE_ENTITIES];
+        self.entities = vec![Tombstone::default(); self.entities.len()];
         self.race_started = false;
+        if let Some(o) = self.online.as_mut() {
+            o.ask_due = true;
+        }
     }
 
     pub fn hud_running(&self) -> bool {
@@ -177,6 +267,10 @@ impl Tombstones {
     pub fn shown(&self) -> impl Iterator<Item = &Tombstone> {
         self.entities.iter().filter(|e| e.shown)
     }
+}
+
+fn span(course: Option<Course>) -> Option<u32> {
+    course.map(|c| (c.start_y - c.end_y) as i64 as u32)
 }
 
 pub fn leaderboard_order(rows: &[Rival], ascending: bool) -> Vec<&Rival> {
@@ -229,6 +323,7 @@ mod tests {
             places: None,
             goal: None,
             quick_select: false,
+            generated: None,
         }
     }
 
@@ -288,5 +383,65 @@ mod tests {
         let later = OwnRecord { lap: 1, ..own };
         race.event_type = Some(EventType::RaceClock);
         assert!(Tombstones::for_event_with(&race, Some(&later)).is_none());
+    }
+
+    fn online_record(id: u64, at: [f32; 3]) -> TombstoneRecord {
+        TombstoneRecord {
+            id,
+            name: "rider9".into(),
+            name_is_text_id: false,
+            kind: KIND_ONLINE,
+            distance_m: 1_234,
+            position: at,
+            owner: 9,
+            age_s: 60,
+            displayed: 0,
+        }
+    }
+
+    #[test]
+    fn a_connected_rides_tombstones_hold_the_managers_pool_and_ask_again_each_lap() {
+        let def = survive(vec![row(909_130, 0, [1.0, 2.0, 3.0])]);
+        let held = vec![online_record(7_001, [5.0, 6.0, 7.0])];
+        let mut t = Tombstones::online(Some(&def), None, held, 20);
+        let pool: Vec<_> = t.pool.iter().map(|r| (r.id, r.kind)).collect();
+        assert_eq!(pool, [(7_001, KIND_ONLINE), (909, KIND_RIVAL)]);
+        assert_eq!(t.entities.len(), 20);
+        assert_eq!(t.online.as_ref().map(|o| o.ask_due), Some(true));
+        t.online.as_mut().expect("online").ask_due = false;
+        t.on_race_start();
+        let shown: Vec<_> = t.shown().map(|e| (e.id, e.name.as_str(), e.distance_m, e.position)).collect();
+        assert_eq!(
+            shown,
+            [(7_001, "rider9", 1_234, [5.0, 6.0, 7.0]), (909, "TXT_EXPLORE_GHOST_MEDAL_GOLD", 909, [1.0, 2.0, 3.0])]
+        );
+        t.on_loop();
+        assert_eq!((t.lap, t.pool.len(), t.online.as_ref().map(|o| o.ask_due)), (2, 0, Some(true)));
+        t.online.as_mut().expect("online").ask_due = false;
+        t.reset();
+        let pool: Vec<_> = t.pool.iter().map(|r| r.id).collect();
+        assert_eq!((t.lap, pool, t.entities.len()), (1, vec![909], 20));
+        assert_eq!(t.online.as_ref().map(|o| o.ask_due), Some(true));
+        let race = Tombstones::online(None, None, Vec::new(), 25);
+        assert_eq!((race.pool.len(), race.entities.len()), (0, 25));
+    }
+
+    #[test]
+    fn the_mark_counts_the_whole_course_per_lap_and_the_band_brackets_the_lap() {
+        let course = Some(Course { start_y: 1_000.5, end_y: 100.25 });
+        assert_eq!(Tombstones::mark_distance(123.9, course, 1), 123);
+        assert_eq!(Tombstones::mark_distance(123.9, course, 3), 123 + 900 * 2);
+        assert_eq!(Tombstones::mark_distance(123.9, None, 3), 123);
+        assert_eq!(Tombstones::mark_distance(f32::NAN, None, 1), 0);
+        let mut t = Tombstones::online(None, None, Vec::new(), 25);
+        assert_eq!((t.band(course), t.band(None)), ((0, 900), (0, 0)));
+        t.lap = 3;
+        assert_eq!(t.band(course), (1_800, 2_700));
+        t.leave_mark(55.5, [1.0, 2.0, 3.0], course, false);
+        let mark = t.online.as_ref().and_then(|o| o.mark);
+        assert_eq!(mark, Some(Mark { option_2: 1_855, position: [1.0, 2.0, 3.0], results: false }));
+        let mut offline = Tombstones::for_event(&survive(vec![row(909_130, 0, [0.0; 3])])).expect("a record");
+        offline.leave_mark(55.5, [1.0, 2.0, 3.0], course, true);
+        assert!(offline.online.is_none());
     }
 }

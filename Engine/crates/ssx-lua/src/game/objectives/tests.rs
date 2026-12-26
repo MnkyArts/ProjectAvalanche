@@ -200,3 +200,68 @@ fn location_stat_keys_hash_the_decimal_location() {
     }
     assert_eq!(fnv1_continue(fnv1(b"ab"), b"cd"), fnv1(b"abcd"));
 }
+
+#[test]
+fn the_open_stats_block_is_the_last_one_begun() {
+    let src = r#"BeginObjective("A")
+            StatsBegin("outer")
+            WAIT_IsStat("NumWipeouts", PERSISTENT, GreaterThanOrEqualTo, 1)
+            StatsBegin("inner")
+            WAIT_IsStat("NumFlips", PERSISTENT, GreaterThanOrEqualTo, 1)
+            StatsEnd()
+            DO_AwardBadge("outer", BadgeCategory_Trick)
+        EndObjective()
+        BeginObjective("B")
+            WAIT_Time(1.0)
+            AND()
+            StatsBegin("b")
+            WAIT_IsStat("NumFlips", PERSISTENT, GreaterThanOrEqualTo, 1)
+            StatsEnd()
+            DO_AwardBadge("b", BadgeCategory_Trick)
+        EndObjective()"#;
+    let r = Runner { level_active: true, ..Runner::default() };
+    let (r, _, rep) =
+        load_batch(r, SetId::Level, &[("t.lua".into(), src.as_bytes().to_vec())], TestWorld::default(), None);
+    assert!(rep.scripts.iter().all(|s| s.1.is_none()), "{:?}", rep.scripts);
+    assert!(rep.problems.iter().any(|p| p.starts_with("StatsBegin swallowed in A")), "{:?}", rep.problems);
+    let stat_names = |s: &node::StatsBlock| -> Vec<String> {
+        s.waits
+            .iter()
+            .filter_map(|w| match w {
+                Wait::Stat(s) => Some(s.key.name.text.to_string()),
+                _ => None,
+            })
+            .collect()
+    };
+    match r.objective("A").expect("A").nodes.as_slice() {
+        [Node::Stats(s)] => {
+            assert!(!s.closed, "the StatsEnd closed the swallowed block");
+            assert_eq!(stat_names(s), ["NumWipeouts"], "NumFlips went to the swallowed block");
+            assert_eq!(s.swallowed, 5, "the wait, the block, its wait, the StatsEnd, the award");
+        }
+        n => panic!("A: {n:?}"),
+    }
+    match r.objective("B").expect("B").nodes.as_slice() {
+        [Node::And { b: Some(b), .. }, Node::Do(_)] => match b.as_ref() {
+            Node::Stats(s) => assert!(s.closed && stat_names(s) == ["NumFlips"] && s.swallowed == 2, "{s:?}"),
+            n => panic!("B's operand: {n:?}"),
+        },
+        n => panic!("B: {n:?}"),
+    }
+}
+
+#[test]
+fn the_raw_achievement_award_takes_its_first_argument() {
+    let (mut r, mut w) = load(
+        r#"BeginObjective("GoldMiner")
+            DO_AwardAchievementRaw(48, 3)
+            DO_AwardAchievement("TheGoldMiner")
+        EndObjective()"#,
+    );
+    r.update(0.1, &mut w);
+    let effects: Vec<&Effect> = w.effects.iter().map(|(_, e)| e).collect();
+    match effects.as_slice() {
+        [Effect::AwardAchievementRaw(48), Effect::AwardAchievement(n)] => assert_eq!(&*n.text, "TheGoldMiner"),
+        e => panic!("{e:?}"),
+    }
+}

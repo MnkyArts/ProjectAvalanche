@@ -1,4 +1,5 @@
 pub mod data;
+pub mod geotag_rows;
 pub mod geotags;
 pub mod globe;
 pub mod new_game;
@@ -24,6 +25,8 @@ pub use data::{
     StoreTables, StoreTemplate, UnlockKind, Unlockable,
 };
 pub use profile::{EventOutcome, EventRule, Medal, Notice, Profile, ResultReport, Rules};
+pub use ssx_rules::events::UiDropRecord;
+pub use ssx_rules::generated;
 pub use ssx_rules::quick_select;
 
 pub fn event_records(big_root: &Path) -> Result<Vec<ssx_rules::events::UiDropRecord>> {
@@ -36,6 +39,7 @@ pub struct CareerDb {
     pub peaks: Vec<Peak>,
     pub drops: Vec<data::Drop>,
     pub events: Vec<Event>,
+    pub drop_parents: BTreeMap<u32, u32>,
     pub event_titles: BTreeMap<u32, String>,
     pub riders: Vec<Rider>,
     pub rider_order: Vec<u32>,
@@ -60,6 +64,7 @@ pub struct CareerDb {
     pub unknown_classes: Vec<(u32, usize)>,
     pub table_caps: profile::ops::TableCaps,
     pub runtime_events: Vec<Event>,
+    pub records: Vec<UiDropRecord>,
 }
 
 pub fn profile_table_caps(big_root: &Path) -> Result<profile::ops::TableCaps> {
@@ -162,6 +167,8 @@ impl CareerDb {
             peaks: data::peaks(&v)?,
             drops: data::drops(&v)?,
             events: data::events(&v)?,
+            records: data::ui_drop_records(&v)?,
+            drop_parents: data::drop_parents(&v),
             event_titles: v.titles.clone(),
             riders: data::riders(&v)?,
             rider_order: globe::focus::class_order(&v.keys_of(data::CLASS_CHARACTER), character_capacity),
@@ -194,6 +201,10 @@ impl CareerDb {
 
     pub fn event(&self, key: u32) -> Option<&Event> {
         self.events.iter().chain(&self.runtime_events).find(|e| e.key == key)
+    }
+
+    pub fn record(&self, key: u32) -> Option<&UiDropRecord> {
+        self.records.iter().find(|r| r.key == key)
     }
 
     pub fn quick_select_event(&self, qs: quick_select::QuickSelectDrop) -> Option<Event> {
@@ -268,7 +279,7 @@ impl CareerDb {
                 .collect(),
             level_thresholds: self.progression.level_thresholds.clone(),
             level_prices: self.progression.level_prices.clone(),
-            track_bonuses: self.track_bonuses.iter().cloned().collect(),
+            track_bonuses: self.track_bonuses.iter().rev().cloned().collect(),
             riders: self.riders.iter().map(|r| (r.name.clone(), r.key)).collect(),
             rider_costs: self.riders.iter().map(|r| (r.key, r.cost)).collect(),
             rider_names: self.riders.iter().map(|r| (r.key, r.display_name.clone())).collect(),

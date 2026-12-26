@@ -103,6 +103,7 @@ impl Shell {
             // the input, so no answer comes; the log says the profile's state); the console has no exit.
             ("the save library's saves", ui.fe.as_ref().is_some_and(|fe| fe.savemgr.busy() && !fe.savemgr.asking())),
             ("the profile", self.save.writing()),
+            ("the achievements", self.save.achievements_writing()),
             ("the ghosts", self.ghosts.writing()),
             ("the window's state", display.as_deref().is_some_and(DisplayState::writing)),
             ("the port's settings and server lists", ui.fe.as_ref().is_some_and(|fe| fe.files_writing())),

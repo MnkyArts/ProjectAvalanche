@@ -9,6 +9,14 @@ use serde_json::Value as Json;
 pub use self::lua::{FrontScripts, LuaUsage};
 use crate::fs::FileSource;
 
+// PORT(choice): the nav takes none of these events, so no flow reaches the disc's EA sign-in screens or its Online Pass
+// screen: they are not built, by the user's decision of 2026-12-23, and the browser's sign-in (RiderNet's account
+// server) is the only one. On the console `GoToScreen` (0x825A15E8) raised them with the screens 0x13…0x1C (0x1B from
+// the main menu's `A_MenuOnlinePass`, 0x825DE1D0) and the welcome hub's movie dispatched `go_to_getonlinepass` itself
+// (its Y while `mShowOnlinePassButton`). The list is the content's (`ssx_content::ui::flow::signin`), whose checks keep
+// a package's flow from opening these screens another way (round rnsmall2).
+pub const REFUSED: [&str; 10] = ssx_content::ui::flow::signin::EVENTS;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Action {
     pub name: String,
@@ -187,6 +195,10 @@ impl Nav {
     }
 
     pub fn raise(&mut self, event: &str) {
+        if REFUSED.contains(&event) {
+            self.log.push(format!("{event}: refused (the disc's EA sign-in and Online Pass screens are not built)"));
+            return;
+        }
         if self.lua.is_some() {
             return self.lua_event(Some(event.to_string()));
         }
@@ -254,7 +266,11 @@ impl Nav {
                 Step::Action(a) => {
                     if a.name == "invoke" {
                         if let Some(e) = a.args.first() {
-                            self.internal.push_back(e.clone());
+                            if REFUSED.contains(&e.as_str()) {
+                                self.log.push(format!("{e}: refused (invoked)"));
+                            } else {
+                                self.internal.push_back(e.clone());
+                            }
                         }
                         continue;
                     }
@@ -652,5 +668,55 @@ mod tests {
         let mut p = Nav::from_json(&par).unwrap();
         p.run();
         assert!(p.rebase(&Nav::from_json(&more).unwrap()).unwrap_err().contains("root is active"));
+    }
+
+    #[test]
+    fn the_refused_events_are_the_screens_0x13_to_0x1c() {
+        let names: Vec<&str> = crate::game::fe::screens::SCREENS[0x13..=0x1C].iter().map(|s| s.0).collect();
+        assert_eq!(names, REFUSED);
+    }
+
+    #[test]
+    fn no_flow_reaches_the_sign_in_and_online_pass_screens() {
+        let j: Json = serde_json::from_str(
+            r#"{"name":"root","type":"parallel","states":[
+                {"name":"FrontEndGlobe","initial":{"targets":["MainMenu"]},"states":[
+                    {"name":"MainMenu","transitions":[
+                        {"event":"go_to_getonlinepass","targets":["MenuHubOnlinePass"]},
+                        {"event":"shop:x","targets":[],"actions":[["invoke",["go_to_getonlinepass"]]]},
+                        {"event":"go_to_fereconnect","targets":["FEReconnectIdle"]}]},
+                    {"name":"MenuHubOnlinePass","onEnter":[["loadView",["onlinepass"]]],
+                     "onExit":[["unloadView",["onlinepass"]]],
+                     "transitions":[{"event":"complete_getonlinepass","targets":["MainMenu"]}]},
+                    {"name":"FEReconnectIdle","transitions":[
+                        {"event":"go_to_ssx_login","targets":["SSXReconnectLogin"]},
+                        {"event":"go_to_menu","targets":["MainMenu"]}]},
+                    {"name":"SSXReconnectLogin","initial":{"targets":["SSXLoginIdle"]},
+                     "onEnter":[["loadView",["loginbanner"]]],"onExit":[["unloadView",["loginbanner"]]],
+                     "transitions":[{"event":"complete_ssx_login","targets":["FEReconnectIdle"]}],"states":[
+                        {"name":"SSXLoginIdle","transitions":[
+                            {"event":"go_to_ssx_login_info","targets":["SSXLoginInfo"]}]},
+                        {"name":"SSXLoginInfo","onEnter":[["loadView",["logininfo"]]]}]}]}]}"#,
+        )
+        .unwrap();
+        let mut n = Nav::from_json(&j).unwrap();
+        assert!(n.run().is_empty() && n.is_active("MainMenu"));
+        let refused = |n: &mut Nav| {
+            for e in REFUSED.iter().chain(&["shop:x"]) {
+                n.raise(e);
+            }
+            n.run()
+        };
+        assert!(refused(&mut n).is_empty(), "no action, no view");
+        assert!(n.is_active("MainMenu") && !n.is_active("MenuHubOnlinePass"));
+        assert!(n.log.iter().any(|l| l == "go_to_getonlinepass: refused (invoked)"));
+        n.raise("go_to_fereconnect");
+        n.run();
+        assert!(n.is_active("FEReconnectIdle"));
+        assert!(refused(&mut n).is_empty());
+        assert!(n.is_active("FEReconnectIdle") && !n.is_active("SSXReconnectLogin"));
+        n.raise("go_to_menu");
+        n.run();
+        assert!(n.is_active("MainMenu"), "the other events are taken");
     }
 }

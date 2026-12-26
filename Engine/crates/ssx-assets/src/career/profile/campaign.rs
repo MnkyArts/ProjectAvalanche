@@ -307,10 +307,11 @@ impl Profile {
         if !switches.affords(price, self.credits()) {
             return Err(PurchaseError::NotEnoughCredits { cost: price, credits: self.credits() });
         }
-        self.spend_under(price, switches);
         let stats = self.riders.entry(rider).or_default();
         update_rider_level(stats, &rules.level_thresholds, &rules.level_prices);
         stats.max_purchased_level = level;
+        self.spend_under(price, switches);
+        let stats = self.riders.entry(rider).or_default();
         stats.next_level_offset = stats.money_earned - previous;
         Ok(price)
     }

@@ -467,6 +467,7 @@ mod tests {
             round_icon: String::new(),
             icon: String::new(),
             content: None,
+            game_object: 0,
         }
     }
 

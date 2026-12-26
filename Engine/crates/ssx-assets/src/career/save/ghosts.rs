@@ -139,6 +139,12 @@ impl OwnGhosts {
         Ok(slot)
     }
 
+    pub fn keep_again(&mut self, drop: u32, score: u32) -> Result<Option<usize>> {
+        let slot = self.allocate(drop);
+        self.set_row(drop, score, slot)?;
+        Ok(slot)
+    }
+
     fn allocate(&mut self, drop: u32) -> Option<usize> {
         let s = self.slots.iter().position(|&k| k == 0)?;
         self.slots[s] = drop;
@@ -220,6 +226,26 @@ mod tests {
         assert_eq!(own.keep(DROP, 9).unwrap(), None);
         let back = OwnGhosts::from_chunk(&own.to_chunk(), &s).unwrap();
         assert_eq!(back.row(DROP), Some(GhostRow { score: 9, slot: None }));
+    }
+
+    #[test]
+    fn a_reposts_keep_takes_a_new_slot_and_the_old_one_keeps_its_key() {
+        let s = schema();
+        let mut own = OwnGhosts::fresh(&s).unwrap();
+        assert_eq!(own.keep(DROP, 73_320).unwrap(), Some(0));
+        assert_eq!(own.keep_again(DROP, 73_320).unwrap(), Some(1));
+        assert_eq!(own.row(DROP), Some(GhostRow { score: 73_320, slot: Some(1) }));
+        assert_eq!(own.to_chunk().slots[..3], [DROP, DROP, 0]);
+        let back = OwnGhosts::from_chunk(&own.to_chunk(), &s).unwrap();
+        assert_eq!(back.row(DROP), own.row(DROP));
+        assert_eq!(own.keep(DROP, 70_000).unwrap(), Some(1));
+        for k in 2..SLOTS {
+            assert_eq!(own.keep_again(DROP, 70_000).unwrap(), Some(k));
+        }
+        assert_eq!(own.keep_again(DROP, 69_000).unwrap(), None);
+        let back = OwnGhosts::from_chunk(&own.to_chunk(), &s).unwrap();
+        assert_eq!(back.row(DROP), Some(GhostRow { score: 69_000, slot: None }));
+        assert_eq!(own.keep(7, 1).unwrap(), None, "every slot holds the drop's key: another drop gets none");
     }
 
     #[test]

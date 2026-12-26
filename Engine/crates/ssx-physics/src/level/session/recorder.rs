@@ -43,8 +43,11 @@ impl Default for GhostRecorder {
 }
 
 impl GhostRecorder {
-    pub fn feed(&mut self, ui_ghost_clock_ms: u32) {
-        self.now = feed_seconds(ui_ghost_clock_ms);
+    pub fn feed(&mut self, ui_ghost_clock_ms: u32) -> f32 {
+        let now = feed_seconds(ui_ghost_clock_ms);
+        let dt = now - self.now;
+        self.now = now;
+        dt
     }
 
     pub fn now(&self) -> f32 {

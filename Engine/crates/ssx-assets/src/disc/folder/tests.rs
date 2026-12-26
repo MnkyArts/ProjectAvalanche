@@ -29,10 +29,11 @@ pub(crate) enum Setup {
     Format1,
     V020,
     V030,
+    NoExecutable,
     Now,
 }
 
-fn files(dir: &Path, movies: bool) -> ContentIndex {
+fn files(dir: &Path, movies: bool, executable: bool) -> ContentIndex {
     let mut index = ContentIndex::default();
     let mut put = |rel: &str, bytes: &[u8]| {
         let path = dir.join(rel);
@@ -47,16 +48,22 @@ fn files(dir: &Path, movies: bool) -> ContentIndex {
     if movies {
         put("disc/data/common/fmv/alps.vp6", b"movie");
     }
+    if executable {
+        put("disc/default.xex", b"XEX2");
+    }
     index
 }
 
-fn marker_of(format: u64, complete: bool, movies: bool) -> Value {
+fn marker_of(format: u64, complete: bool, movies: bool, executable: bool) -> Value {
     let finished: serde_json::Map<String, Value> =
         ARCHIVES.iter().map(|a| (a.to_string(), json!({ "members": 1, "written": 1, "kept": 0 }))).collect();
     let mut m =
         json!({ "format": format, "fingerprint": "660dcce05812cf68", "finished": finished, "complete": complete });
     if movies {
         m["movies"] = json!({ "files": 1, "written": 1, "kept": 0, "bytes": 5 });
+    }
+    if executable {
+        m["executable"] = json!({ "files": 1, "written": 1, "kept": 0, "bytes": 4 });
     }
     m
 }
@@ -67,19 +74,20 @@ fn write_marker(dir: &Path, m: &Value) {
 
 pub(crate) fn folder(dir: &Path, setup: Setup) -> ContentIndex {
     let movies = !matches!(setup, Setup::Format1);
-    let index = files(dir, movies);
-    let mut m = marker_of(if movies { 2 } else { 1 }, true, movies);
+    let executable = matches!(setup, Setup::Now);
+    let index = files(dir, movies, executable);
+    let mut m = marker_of(if movies { 2 } else { 1 }, true, movies, executable);
     let text = index.to_tsv();
     let bytes: u64 = index.entries.values().map(|(s, _)| s).sum();
     match setup {
         Setup::Format1 | Setup::V020 => {}
         Setup::V030 => m["content_index"] = json!({ "files": index.entries.len(), "bytes": bytes }),
-        Setup::Now => {
+        Setup::NoExecutable | Setup::Now => {
             let hash = ContentHash::of(text.as_bytes()).to_string();
             m["content_index"] = json!({ "files": index.entries.len(), "bytes": bytes, "blake3": hash });
         }
     }
-    if matches!(setup, Setup::V030 | Setup::Now) {
+    if matches!(setup, Setup::V030 | Setup::NoExecutable | Setup::Now) {
         fs::write(dir.join(INDEX_FILE), &text).unwrap();
     }
     write_marker(dir, &m);
@@ -91,8 +99,9 @@ fn each_earlier_setups_folder_is_told_apart() {
     let cases = [
         (Setup::Format1, State::NoMovies),
         (Setup::V020, State::NoIndex),
-        (Setup::V030, State::Complete { marked: true, files: 16 }),
-        (Setup::Now, State::Complete { marked: true, files: 16 }),
+        (Setup::V030, State::NoExecutable { files: 16 }),
+        (Setup::NoExecutable, State::NoExecutable { files: 16 }),
+        (Setup::Now, State::Complete { marked: true, files: 17 }),
     ];
     for (setup, want) in cases {
         let t = Temp::new(&format!("{setup:?}"));
@@ -124,12 +133,12 @@ fn unfinished_missing_and_unmarked_folders() {
     let t = Temp::new("states");
     assert_eq!(state(&t.0), State::Missing);
     assert_eq!(state(&t.0.join("nothing-here")), State::Missing);
-    files(&t.0, true);
+    files(&t.0, true, false);
     assert_eq!(state(&t.0), State::NoIndex, "an archive tree without a marker or an index");
-    let index = files(&t.0, true);
+    let index = files(&t.0, true, false);
     fs::write(t.0.join(INDEX_FILE), index.to_tsv()).unwrap();
     assert_eq!(state(&t.0), State::Complete { marked: false, files: 16 }, "a developer's extraction");
-    write_marker(&t.0, &marker_of(2, false, false));
+    write_marker(&t.0, &marker_of(2, false, false, false));
     assert_eq!(state(&t.0), State::Unfinished);
     assert!(!State::Unfinished.playable() && !State::Unfinished.needs_repair());
 }
@@ -220,10 +229,11 @@ fn a_complete_folders_files_are_checked_against_its_rows() {
     damaged("a movie and a member", "2 files: 2 missing");
     fs::remove_dir_all(t.0.join("disc")).unwrap();
     fs::write(t.0.join("disc"), b"").unwrap();
-    damaged("a file where a folder belongs", "1 not a plain file");
+    damaged("a file where a folder belongs", "2 not a plain file");
     fs::remove_file(t.0.join("disc")).unwrap();
     fs::create_dir_all(movie.parent().unwrap()).unwrap();
     fs::write(&movie, b"movie").unwrap();
+    fs::write(t.0.join("disc/default.xex"), b"XEX2").unwrap();
     fs::write(t.0.join("big/cache8/data/m_cache8.bin"), b"cache8").unwrap();
     assert!(state(&t.0).is_complete(), "as the setup left it");
     #[cfg(unix)]
@@ -250,7 +260,7 @@ fn a_complete_folders_files_are_checked_against_its_rows() {
 #[test]
 fn an_unmarked_trees_files_are_checked_and_hashed_again() {
     let t = Temp::new("files-dev");
-    let index = files(&t.0, true);
+    let index = files(&t.0, true, false);
     fs::write(t.0.join(INDEX_FILE), index.to_tsv()).unwrap();
     fs::remove_file(t.0.join("big/cache3/data/m_cache3.bin")).unwrap();
     assert!(matches!(state(&t.0), State::FilesDamaged(w) if w.contains("m_cache3.bin")));
@@ -296,12 +306,14 @@ fn a_damaged_marker_is_found() {
     let t = Temp::new("marker");
     folder(&t.0, Setup::Now);
     let good = crate::setup::read_marker(&t.0).unwrap();
-    let edits: [(&str, MarkerEdit); 5] = [
+    let edits: [(&str, MarkerEdit); 7] = [
         ("an archive missing", |m| _ = m["finished"].as_object_mut().unwrap().remove("cache8")),
         ("no movies", |m| _ = m.as_object_mut().unwrap().remove("movies")),
         ("no format", |m| m["format"] = json!("2")),
         ("a bad index record", |m| m["content_index"]["files"] = json!(-1)),
         ("a bad hash", |m| m["content_index"]["blake3"] = json!("abc")),
+        ("the executable's record gone", |m| _ = m.as_object_mut().unwrap().remove("executable")),
+        ("no executable record", |m| m["executable"] = json!(true)),
     ];
     for (what, edit) in edits {
         let mut m = good.clone();
@@ -333,7 +345,7 @@ fn a_newer_versions_folder_is_told_apart() {
 
 #[test]
 fn only_the_setups_paths_are_rows() {
-    for ok in ["big/data0/data/a.bin", "big/fecache/x/y.dds.$$$", "disc/data/common/fmv/alps.vp6"] {
+    for ok in ["big/data0/data/a.bin", "big/fecache/x/y.dds.$$$", "disc/data/common/fmv/alps.vp6", "disc/default.xex"] {
         assert!(setup_path(ok), "{ok}");
     }
     for bad in [
@@ -343,7 +355,9 @@ fn only_the_setups_paths_are_rows() {
         "big/data0/a/../b",
         "disc/data/common/fmv/sub/a.vp6",
         "disc/data/common/fmv/a.bik",
-        "disc/default.xex",
+        "disc/DEFAULT.XEX",
+        "disc/default.xex/a",
+        "disc/sub/default.xex",
         "content.tsv",
         "big/data0/a\\b",
         "big/data0/aux.bin",
@@ -362,7 +376,22 @@ fn the_mod_tools_never_index_a_setups_files_from_disk() {
     let complete = folder(&t.0, Setup::Now);
     assert_eq!(crate::content::hash::ensure_index(&t.0, 1).unwrap(), complete);
     let dev = Temp::new("ensure-dev");
-    let index = files(&dev.0, true);
+    let index = files(&dev.0, true, false);
     assert_eq!(crate::content::hash::ensure_index(&dev.0, 1).unwrap(), index);
     assert_eq!(state(&dev.0), State::Complete { marked: false, files: index.entries.len() });
+}
+
+#[test]
+fn a_folder_without_the_executable_plays_and_names_the_repair() {
+    let t = Temp::new("no-executable");
+    let index = folder(&t.0, Setup::NoExecutable);
+    let s = state(&t.0);
+    assert_eq!(s, State::NoExecutable { files: 16 });
+    assert!(s.playable() && s.is_complete() && s.needs_repair());
+    assert_eq!(content_index(&t.0).unwrap(), index);
+    assert!(s.to_string().contains("no copy of default.xex"), "{s}");
+    let t = Temp::new("executable-gone");
+    folder(&t.0, Setup::Now);
+    fs::remove_file(t.0.join("disc/default.xex")).unwrap();
+    assert!(matches!(state(&t.0), State::FilesDamaged(w) if w.contains("disc/default.xex")));
 }

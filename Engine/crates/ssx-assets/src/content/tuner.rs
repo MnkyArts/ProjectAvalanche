@@ -81,7 +81,7 @@ pub fn parse(data: &[u8]) -> Result<Option<Loaded>> {
         let file = ProfileFile::parse(buffer)?;
         let chunk = file.chunks.get(7).with_context(|| "a profile without chunk 7 (the tuning cache)")?;
         let tuning = TuningChunk::parse(chunk)?;
-        if tuning.unk_word == 0 && tuning.buffer.iter().all(|&b| b == 0) {
+        if !tuning.mounted() {
             return Ok(None);
         }
         let pack = TunerPack::parse(&tuning.write())?;
@@ -127,6 +127,31 @@ pub fn load(explicit: Option<&Path>, profile: Option<&Path>) -> Result<Option<Lo
     }
     let Some(profile) = profile else { return Ok(None) };
     read_profile(profile).with_context(|| format!("the profile {} (chunk 7)", profile.display()))
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Against<'a> {
+    pub big_root: &'a Path,
+    pub dlc_root: &'a Path,
+}
+
+fn phase3_refusal(unplaced: &[crate::career::globe::unplaced::Unplaced]) -> Option<String> {
+    let shown: Vec<String> = unplaced.iter().map(|u| u.sentence()).collect();
+    (!shown.is_empty()).then(|| format!("{}; the port takes no tuner pack that makes such a range", shown.join("; ")))
+}
+
+pub fn check_at_load(big_root: &Path, pack: &TunerPack) -> Result<()> {
+    let tuner = crate::data_roots::TunerVault::from_pack(pack, "the check");
+    let unplaced = crate::career::globe::unplaced::at_load(big_root, &tuner)
+        .context("the globe's ranges and peaks with the tuner pack cannot be read")?;
+    load_verdict(&unplaced)
+}
+
+fn load_verdict(unplaced: &[crate::career::globe::unplaced::Unplaced]) -> Result<()> {
+    match phase3_refusal(unplaced) {
+        Some(why) => bail!("with the mounted packages, {why}"),
+        None => Ok(()),
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -183,7 +208,13 @@ pub fn installed(dir: &Path) -> Option<PathBuf> {
     path.is_file().then_some(path)
 }
 
-pub fn install(source: &Path, dir: &Path, profile: Option<&Path>, replace: bool) -> Result<Report, InstallError> {
+pub fn install(
+    source: &Path,
+    dir: &Path,
+    profile: Option<&Path>,
+    replace: bool,
+    against: Against<'_>,
+) -> Result<Report, InstallError> {
     let data = read_bounded(source).map_err(|e| InstallError::Failed(format!("{e:#}")))?;
     let loaded = parse(&data).map_err(|e| InstallError::Failed(format!("{e:#}")))?;
     let Some(loaded) = loaded else {
@@ -192,6 +223,21 @@ pub fn install(source: &Path, dir: &Path, profile: Option<&Path>, replace: bool)
             source.display()
         )));
     };
+    let tuner = crate::data_roots::TunerVault::from_pack(&loaded.pack, source.display().to_string());
+    let dlc = crate::content::dlc::DlcSet::load(against.dlc_root).roots();
+    match crate::career::globe::unplaced::at_intake(against.big_root, &tuner, &dlc) {
+        Ok(unplaced) => {
+            if let Some(why) = phase3_refusal(&unplaced) {
+                return Err(InstallError::Failed(format!("{}: not installed: {why}", source.display())));
+            }
+        }
+        Err(e) => {
+            return Err(InstallError::Failed(format!(
+                "{}: not installed: the globe's ranges and peaks with it cannot be read ({e:#})",
+                source.display()
+            )));
+        }
+    }
     let target = dir.join(TUNER_FILE);
     let profile_target =
         profile.filter(|_| matches!(loaded.kind, Kind::SaveFile | Kind::SaveBuffer)).filter(|p| !same_file(source, p));
@@ -218,6 +264,10 @@ pub fn install(source: &Path, dir: &Path, profile: Option<&Path>, replace: bool)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::career::globe::unplaced::fixtures::{Disc, EARTH, decoded};
+    use ssx_formats::attrib::collection::{Collection, DecodedCollection};
+    use ssx_formats::attrib::fixtures::places_pair;
+    use ssx_formats::attrib::fnv1;
     use ssx_formats::save::chunks::TuningChunk;
 
     fn profile(tuning: TuningChunk) -> Vec<u8> {
@@ -232,6 +282,9 @@ mod tests {
         assert_eq!(parse(&buffer).unwrap(), None);
         let wrapped = save::Header::new(&buffer).wrap(&buffer);
         assert_eq!(parse(&wrapped).unwrap(), None);
+        let mut unmounted = TuningChunk::default();
+        unmounted.buffer[..4].copy_from_slice(b"junk");
+        assert_eq!(parse(&profile(unmounted)).unwrap(), None);
         assert!(parse(&vec![0u8; PROFILE_BUFFER_SIZE]).is_err());
         assert!(parse(&[0u8; 64]).is_err());
         assert!(parse(&[]).is_err());
@@ -239,7 +292,7 @@ mod tests {
 
     #[test]
     fn a_damaged_chunk_is_refused() {
-        let mut tuning = TuningChunk { unk_word: 4, ..TuningChunk::default() };
+        let mut tuning = TuningChunk { version: 4, ..TuningChunk::default() };
         tuning.buffer[..4].copy_from_slice(b"junk");
         assert!(parse(&profile(tuning)).is_err());
     }
@@ -259,7 +312,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ssx-tuner-load-{}", std::process::id()));
         let folder = dir.join(TUNER_DIR);
         std::fs::create_dir_all(&folder).unwrap();
-        let mut tuning = TuningChunk { unk_word: 4, ..TuningChunk::default() };
+        let mut tuning = TuningChunk { version: 4, ..TuningChunk::default() };
         tuning.buffer[..4].copy_from_slice(b"junk");
         let damaged = dir.join("damaged_profile");
         std::fs::write(&damaged, profile(tuning)).unwrap();
@@ -301,5 +354,54 @@ mod tests {
             assert!(err.contains("a link, a folder or another kind of file is not read"), "{err}");
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn pack_file(dir: &Path, name: &str, (vlt, bin): (Vec<u8>, Vec<u8>)) -> PathBuf {
+        let path = dir.join(name);
+        std::fs::write(&path, ssx_formats::tuner::fixtures::pack(b"4", &vlt, &bin)).unwrap();
+        path
+    }
+
+    #[test]
+    fn a_tuner_pack_making_a_phase_3_range_is_not_installed() {
+        let _lock = crate::OVERLAY_TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let alps = fnv1(b"alps");
+        let ranges = [("alps", None, Some(EARTH)), ("spare", None, Some(EARTH))];
+        let disc = Disc::new("tuner-intake", &ranges, &[("alps_peak", alps)]);
+        let dlc_root = disc.0.join("DLC");
+        let against = Against { big_root: &disc.0, dlc_root: &dlc_root };
+        let dir = disc.0.join("Tuner");
+        let bad = pack_file(&disc.0, "bad.bin", places_pair(&[("alps", None, None)], &[]));
+        let Err(InstallError::Failed(why)) = install(&bad, &dir, None, false, against) else {
+            panic!("the pack is not refused")
+        };
+        assert!(why.contains("not installed") && why.contains("the range alps"), "{why}");
+        assert!(!dir.join(TUNER_FILE).exists());
+        let fine = pack_file(&disc.0, "fine.bin", places_pair(&[("spare", None, None)], &[]));
+        assert!(install(&fine, &dir, None, false, against).is_ok());
+        assert!(dir.join(TUNER_FILE).exists());
+    }
+
+    #[test]
+    fn a_tuner_fine_alone_is_refused_at_load_with_a_mod() {
+        use crate::career::globe::unplaced::{self, Package, Packages};
+        let _lock = crate::OVERLAY_TEST_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let disc = Disc::new("tuner-load", &[("spare", None, Some(EARTH))], &[]);
+        let (vlt, bin) = places_pair(&[("spare", None, None)], &[]);
+        let pack = TunerPack::parse(&ssx_formats::tuner::fixtures::pack(b"4", &vlt, &bin)).unwrap();
+        let tuner = crate::data_roots::TunerVault::from_pack(&pack, "the test");
+        assert!(unplaced::at_intake(&disc.0, &tuner, &[]).unwrap().is_empty());
+        assert!(check_at_load(&disc.0, &pack).is_ok());
+        let (cols, records) = decoded(places_pair(&[], &[("mod_peak", fnv1(b"spare"))]));
+        let none = |_: &[Collection], _: &mut [DecodedCollection]| {};
+        let one = Package { added: (&cols, &records), change: &none };
+        assert!(unplaced::with_layers(&disc.0, None, Vec::new(), Packages::One(&one)).unwrap().is_empty());
+        let together = unplaced::with_layers(&disc.0, Some(&tuner), Vec::new(), Packages::One(&one)).unwrap();
+        let err = load_verdict(&together).unwrap_err().to_string();
+        let peak = format!("{:08x}", fnv1(b"mod_peak"));
+        assert!(
+            err.contains("with the mounted packages") && err.contains("the range spare") && err.contains(&peak),
+            "{err}"
+        );
     }
 }

@@ -147,6 +147,7 @@ fn a_servers_title_update_folder_has_no_problems() {
         skipped: vec![skip("one", "one title update applies: 3.02 is used; 1.02 is not")],
         list_error: None,
         applied: Some(0),
+        refused: std::collections::BTreeMap::new(),
     };
     assert!(problems(&set).is_empty(), "{:?}", problems(&set));
     let broken = TuSet {

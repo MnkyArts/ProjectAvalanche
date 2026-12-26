@@ -10,19 +10,17 @@ pub const POOL: usize = 1024;
 
 pub const NAME_PREFIX_BYTES: usize = 0x36;
 
-pub fn name(title: &[u8], counter: u32) -> Vec<u8> {
-    let mut out: Vec<u8> = b"QS_".iter().chain(title).copied().take(NAME_PREFIX_BYTES).collect();
-    out.push(b'_');
-    out.extend(format!("{counter:08x}").bytes());
-    out
+pub fn name(title: &[u8]) -> Vec<u8> {
+    b"QS_".iter().chain(title).copied().collect()
 }
 
-// PORT(choice): the counter counts the quick-select drops alone, from 1 for the session. On the console the process
-// counter 0x8385089C is shared by every run-time collection FUN_83140BB8 names — the equipment descriptions
-// (FUN_82932248 from FUN_82933760, vtable entry 0x82109CCC), FUN_82EACD70 (from 0x82413220 and 0x824160E0), the
-// vtable method 0x83142250, the clones of FUN_83143330 (from 0x82FFF770 … 0x83000200) — so its value at the QuickTrack
-// is the count of whatever the session made before; the port makes none of those collections (it keeps no run-time
-// vault records), and its keys are the console's of a session that made none.
+// PORT(choice): the port steps the counter for the two callers of FUN_83140BB8 it has, the quick-select drops
+// (FUN_82EACB78, class ui_drop) and the live events' generated drops (FUN_82EACD70 from 0x82413220 and 0x824160E0,
+// class ui_drop), in the order it makes them. The console's other three callers make run-time collections the port
+// does not have: FUN_82932248 (name "modified", class word 0x83829A70; from FUN_82933760, vtable entry 0x82109CCC),
+// the vtable method 0x83142250 (no direct caller) and FUN_83143330 (dynamic_root, Dynamic scene, Dynamic node,
+// from 0x82FFF770 … 0x83000200). Each of their tries the console makes before a quick-select or generated drop adds 1
+// to that drop's digits and changes its key; a session that made none has the port's keys.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Counter(pub u32);
 
@@ -33,12 +31,19 @@ impl Default for Counter {
 }
 
 impl Counter {
-    pub fn key(&mut self, title: &[u8], taken: impl Fn(u32) -> bool) -> u32 {
+    pub fn key(&mut self, name: &[u8], taken: impl Fn(u32) -> bool) -> u32 {
+        let name = name.split(|&b| b == 0).next().unwrap_or_default();
+        let mut cursor = 0;
         loop {
             let n = self.0;
-            self.0 = self.0.wrapping_add(1);
-            let key = fnv1(&name(title, n));
-            if !taken(key) {
+            self.0 = n.wrapping_add(1);
+            let end = name.len().min(cursor + NAME_PREFIX_BYTES);
+            let mut tried = name.get(cursor..end).unwrap_or_default().to_vec();
+            cursor = end;
+            tried.push(b'_');
+            tried.extend(format!("{n:08x}").bytes());
+            let key = fnv1(&tried);
+            if key != 0 && !taken(key) {
                 return key;
             }
         }
@@ -227,23 +232,44 @@ mod tests {
 
     #[test]
     fn the_name_is_cut_before_the_counter() {
-        assert_eq!(name(b"TXT_NM_DRP_ALPS_1_1", 1), b"QS_TXT_NM_DRP_ALPS_1_1_00000001");
-        let long = [b'A'; 80];
-        let n = name(&long, 0xBEEF);
-        assert_eq!(n.len(), NAME_PREFIX_BYTES + 9);
-        assert!(n.starts_with(b"QS_AAA") && n.ends_with(b"_0000beef"));
-        assert_eq!(name(b"", 0), b"QS__00000000");
+        let mut c = Counter::default();
+        assert_eq!(c.key(&name(b"TXT_NM_DRP_ALPS_1_1"), |_| false), fnv1(b"QS_TXT_NM_DRP_ALPS_1_1_00000001"));
+        let mut long = b"QS_".to_vec();
+        long.extend([b'A'; 80]);
+        let mut c = Counter(0xBEEF);
+        let mut want = long[..NAME_PREFIX_BYTES].to_vec();
+        want.extend(b"_0000beef");
+        assert_eq!(c.key(&long, |_| false), fnv1(&want));
+        let mut c = Counter(0);
+        assert_eq!(c.key(&name(b""), |_| false), fnv1(b"QS__00000000"));
+        assert_eq!(c.key(b"A\0B", |_| false), fnv1(b"A_00000001"), "the copy stops at the NUL");
     }
 
     #[test]
     fn a_taken_key_takes_the_next_counter() {
         let first = fnv1(b"QS_T_00000001");
         let mut c = Counter::default();
-        assert_eq!(c.key(b"T", |_| false), first);
+        assert_eq!(c.key(&name(b"T"), |_| false), first);
         assert_eq!(c, Counter(2));
         let mut c = Counter::default();
-        let k = c.key(b"T", |k| k == first);
-        assert_eq!((k, c), (fnv1(b"QS_T_00000002"), Counter(3)));
+        let k = c.key(&name(b"T"), |k| k == first);
+        assert_eq!((k, c), (fnv1(b"_00000002"), Counter(3)));
+        let mut long = vec![b'B'; NAME_PREFIX_BYTES];
+        long.extend(b"tail");
+        let mut c = Counter::default();
+        let mut head = long[..NAME_PREFIX_BYTES].to_vec();
+        head.extend(b"_00000001");
+        let taken = fnv1(&head);
+        assert_eq!(c.key(&long, |k| k == taken), fnv1(b"tail_00000002"));
+    }
+
+    #[test]
+    fn the_counter_wraps_and_names_the_first_generated_drop() {
+        let mut c = Counter(u32::MAX);
+        assert_eq!(c.key(b"x", |_| false), fnv1(b"x_ffffffff"));
+        assert_eq!(c, Counter(0));
+        let mut c = Counter::default();
+        assert_eq!(c.key(b"generated_liveevent_drop", |_| false), 0xBBDB_ABA1);
     }
 
     #[test]

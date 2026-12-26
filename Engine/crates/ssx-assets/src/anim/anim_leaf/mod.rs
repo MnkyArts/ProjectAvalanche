@@ -17,6 +17,7 @@ pub use mirror::*;
 pub use seq::*;
 pub use timeline::*;
 
+#[derive(Clone)]
 pub struct SwitchBlend {
     pub blend: Blend,
     pub elapsed: f32,

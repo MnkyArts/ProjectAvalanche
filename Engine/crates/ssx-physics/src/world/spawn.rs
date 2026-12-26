@@ -201,6 +201,17 @@ pub fn quick_select_event(
     Ok(def)
 }
 
+pub fn generated_event(
+    big_root: &Path,
+    track: &str,
+    g: &ssx_rules::generated::GeneratedDrop,
+) -> Result<crate::event::EventDef> {
+    let mut def = crate::event::generated_def(big_root, g)?;
+    let drop = crate::objectives::DropScripts::load(big_root, drop_objective_scripts(big_root, track, def.drop_key)?);
+    def.objectives = Some(std::sync::Arc::new(crate::objectives::EventObjectives::new(big_root, &drop, &def)));
+    Ok(def)
+}
+
 pub fn track_world_with_gear(
     big_root: &Path,
     track_dir: &Path,

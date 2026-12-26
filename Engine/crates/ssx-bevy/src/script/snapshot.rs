@@ -353,7 +353,12 @@ impl FrameView<'_> {
         if let Some(race) = &ride.session.bots {
             let bots = self.bots.as_deref();
             let titles = feed.map(|f| &f.rider_titles);
-            let name = |b: &Bot| leaderboard_key(b, titles).map(|key| loc.text(key));
+            let name = |b: &Bot| {
+                leaderboard_key(b, titles).map(|name| match name {
+                    LeaderboardName::Text(key) => loc.text(key),
+                    LeaderboardName::Player(name) => name.to_string(),
+                })
+            };
             f.riders.extend(racer_riders(race, name, |k| bots.is_some_and(|v| v.drawn_racer(race, k))));
         }
         #[cfg(feature = "net")]
@@ -405,11 +410,21 @@ impl FrameView<'_> {
     }
 }
 
-fn leaderboard_key<'a>(b: &Bot, titles: Option<&'a std::collections::BTreeMap<u32, String>>) -> Option<&'a str> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LeaderboardName<'a> {
+    Text(&'a str),
+    Player(&'a str),
+}
+
+fn leaderboard_key<'a>(
+    b: &'a Bot,
+    titles: Option<&'a std::collections::BTreeMap<u32, String>>,
+) -> Option<LeaderboardName<'a>> {
     let titles = titles?;
-    match b.request.name {
-        RacerName::Text(key) if b.request.identity_kind() != 1 => Some(key),
-        _ => titles.get(&b.request.character).map(String::as_str),
+    match &b.request.name {
+        RacerName::Text(key) if b.request.identity_kind() != 1 => Some(LeaderboardName::Text(key)),
+        RacerName::Player(name) if b.request.identity_kind() != 1 => Some(LeaderboardName::Player(name)),
+        _ => titles.get(&b.request.character).map(|key| LeaderboardName::Text(key)),
     }
 }
 

@@ -6,7 +6,8 @@ use bevy::prelude::{UVec2, Vec4, info, warn};
 use ssx_assets::particles::{self, BASE_SNOW_SPRAY, LOD_SNOW_SPRAY};
 
 use super::{
-    ParticleState, ParticleTexture, ParticleWorld, Scope, SlotEffect, Spray, SunSlot, TrailSlot, rider, tombstone,
+    ParticleState, ParticleTexture, ParticleWorld, Scope, SlotEffect, Spray, StreamedSpray, SunSlot, TrailSlot, rider,
+    tombstone,
 };
 use crate::particles::sim::{EffectInstance, Rng, SetArena};
 use crate::particles::spray::SnowSprayDriver;
@@ -28,6 +29,7 @@ pub(super) fn build(
         spray: None,
         bot_sprays: Vec::new(),
         live_sprays: Default::default(),
+        streamed_sprays: Vec::new(),
         sun: None,
         rider: None,
         rider_tried: !all,
@@ -87,6 +89,23 @@ pub(super) fn build(
         let n = world.bot_sprays[0].effects.len();
         info!("particles: {} bots' lod_snowspray ({n} effects each)", world.bot_sprays.len());
     }
+    let entries = ride
+        .and_then(|r| r.session.bots.as_ref())
+        .and_then(|b| b.spawner.as_ref())
+        .filter(|_| all)
+        .map_or(0, |sp| sp.entries.len());
+    for _ in 0..entries {
+        match build_spray(root, &mut world.arena, &mut defs, &mut names, LOD_SNOW_SPRAY, true) {
+            Ok(spray) => world.streamed_sprays.push(StreamedSpray { entity: None, spray }),
+            Err(e) => {
+                warn!("particles: a racers' pool entity's lod snow spray unavailable: {e:#}");
+                break;
+            }
+        }
+    }
+    if !world.streamed_sprays.is_empty() {
+        info!("particles: the racers' pool's {} entities' lod_snowspray", world.streamed_sprays.len());
+    }
     // PORT(choice): a live racer has the bots' `lod_snowspray` (every `BotSnowboarderRef`'s component) because it is
     // drawn as a bot (racer kind 1 or 2); a port feature: the original has no live racers.
     if all && ride.is_some_and(|r| r.live.is_some()) && !crate::render::post::env_is("SSX_SNOW_SPRAY", "off") {
@@ -133,8 +152,9 @@ pub(super) fn build(
                 Err(e) => warn!("particles: the map's placed objects' effects unavailable: {e:#}"),
             }
         }
-        if let Some(track) = track.filter(|_| ride.as_ref().is_some_and(|r| r.session.tombstones.is_some())) {
-            match tombstone::TombstoneSlots::load(root, track, &mut defs, &mut names, &mut world.arena) {
+        let entities = ride.as_ref().and_then(|r| r.session.tombstones.as_ref()).map(|t| t.entities.len());
+        if let (Some(track), Some(entities)) = (track, entities) {
+            match tombstone::TombstoneSlots::load(root, track, entities, &mut defs, &mut names, &mut world.arena) {
                 Ok((t, line)) => {
                     info!("particles: {line}");
                     world.tombstones = t;

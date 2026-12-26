@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use bevy::camera::visibility::DynamicSkinnedMeshBounds;
 use bevy::mesh::skinning::{SkinnedMesh, SkinnedMeshInverseBindposes};
 use bevy::prelude::{
@@ -15,8 +15,7 @@ use ssx_assets::content::characters::dress::LookChoice;
 use ssx_assets::ghosts::{GhostAnimation, GhostRig, load_bot_model};
 use ssx_content::{ContentId, Kind};
 use ssx_physics::session::bots::{
-    Bot, BotRace, FADE_STEP_S, RACER_ALPHA_DRAWN_ABOVE, RACER_POOL, RACER_SPHERE_RADIUS, RacerAlphaInputs, RacersView,
-    racer_alpha,
+    Bot, BotRace, FADE_STEP_S, RACER_POOL, RACER_SPHERE_RADIUS, RacerAlphaInputs, RacersView, racer_alpha,
 };
 
 use crate::render::lighting::GameLighting;
@@ -47,7 +46,6 @@ pub(super) struct LoadedBot {
     bound_joints: Vec<usize>,
     lamps: Vec<Vec<BotLamp>>,
     gear_flags: u16,
-    slot: Option<(Vec3, Quat)>,
     axes: Vec<(usize, usize, usize)>,
     racer_type: u32,
     hologram: Option<Hologram>,
@@ -88,9 +86,9 @@ pub(super) struct BotVisual {
     root: Entity,
     nodes: Vec<Entity>,
     board: Option<Entity>,
-    slot: Option<(Vec3, Quat)>,
-    idle_at: Option<(Vec3, Quat)>,
     axes: Vec<(usize, usize, usize)>,
+    snapshots: [Option<snapshot::RacerSnapshot>; 2],
+    drawn: Vec<JointRecord>,
     trigger_step: Option<u64>,
     frame: Option<RacerFrame>,
     ghost: Option<GhostFrame>,
@@ -150,7 +148,7 @@ impl HoloFade {
 
 // PORT(choice): the aspect of the port's game camera's projection (the window's); the console's camera view took the
 // display mode's, 1280 / 720 widescreen or 960 / 720 (0x82EE83F0 → 0x82EEA5C0 → 0x82EE9B58), the only shapes it drew.
-fn racers_view(camera: &Camera, at: &GlobalTransform) -> RacersView {
+pub(crate) fn racers_view(camera: &Camera, at: &GlobalTransform) -> RacersView {
     let clip = camera.clip_from_view();
     let aspect = if clip.x_axis.x.abs() > 0.0 { clip.y_axis.y.abs() / clip.x_axis.x.abs() } else { 1.0 };
     RacersView::of_camera(at.translation(), at.forward().into(), at.up().into(), aspect)
@@ -213,8 +211,9 @@ impl FadeClock {
 // PORT(choice): no update while the port holds its ride before the level is up (the port loads asynchronously and
 // takes the ride's first step when its level is there); the console's `FSGameSimulationBE_Step` 0x823D2DF0 runs the
 // fades from its level-start branch too (+0x21 = 1, 0x823D2F70), which polls the game mode's ready query (0x8239A550 →
-// 0x8247E0F8, whose readiness spawns the racers: `Racers_SpawnEntities` 0x82503940) at the simulation's rate for as long
-// as the console's loading takes.
+// slot +0x30: 0x8247E0F8 in modes 0, 1 and 2, words 0x82024738 / 0x82028828 / 0x8202CFB0; 0x82420D18 in the Global
+// Event mode 3, word 0x8201E868, true once +0x3F8 is set; whose readiness spawns the racers: `Racers_SpawnEntities`
+// 0x82503940) at the simulation's rate for as long as the console's loading takes.
 fn fade_step(
     ride: Option<Res<crate::ride::Ride>>,
     paused: Option<Res<crate::ride::PausedFrames>>,
@@ -225,15 +224,18 @@ fn fade_step(
     let Some(race) = ride.session.bots.as_ref() else { return };
     let phases = bots.faded.advance(ride.steps, paused.map_or(0, |p| p.0));
     let Some(view) = cameras.iter().find(|(c, _)| c.is_active).map(|(c, t)| racers_view(c, t)) else { return };
-    let racers = race.bots.len() + bots.live.drawn();
-    let Bots { list, rng, live, trajectories, .. } = &mut *bots;
+    let racers = race.bots.len() + bots.live.drawn() + bots.streamed.drawn();
+    let Bots { list, rng, live, streamed, .. } = &mut *bots;
     for phase in 0..phases {
         let behind = u32::try_from(phases - 1 - phase).unwrap_or(u32::MAX);
+        if let Some(sp) = race.spawner.as_ref() {
+            streamed.fade_step_streamed(sp, (ride.state.traj, &view, behind), racers, rng);
+        }
         for (k, v) in list.iter_mut().enumerate() {
             let (Some(v), Some((_, b))) = (v.as_mut(), race.request_racer(k)) else { continue };
             let Some(e) = b.entry.filter(|_| matches!(v.racer_type, 0 | 2)) else { continue };
             let Some(updates) = e.updates.checked_sub(behind) else { continue };
-            let at = trajectories.get(k).copied().flatten().map_or(b.position, |r| r.p);
+            let at = b.position;
             let visible = view.sees(at, RACER_SPHERE_RADIUS);
             v.fade_update(updates, e.fade, visible, b.position.distance_squared(ride.state.traj), racers, rng);
         }
@@ -257,7 +259,7 @@ fn ribbon_step(
     let (Some(ride), Some(mut bots)) = (ride, bots) else { return };
     let Some(race) = ride.session.bots.as_ref() else { return };
     let paused = paused.map_or(0, |p| p.0);
-    let Bots { list, trajectories, ribbons, .. } = &mut *bots;
+    let Bots { list, points, ribbons, .. } = &mut *bots;
     if ribbons.run != Some(ride.run()) {
         for v in list.iter_mut().flatten() {
             v.trail = trail::RacerTrail::default();
@@ -287,7 +289,7 @@ fn ribbon_step(
     // `Racer_SetTint` 0x824FD6A0 hands r25 on as the ribbon's visibility) and has no live racers of the port's kind.
     for (k, v) in list.iter_mut().enumerate() {
         let Some(v) = v.as_mut() else { continue };
-        trail::step(v, k, trajectories.get(k).copied().flatten(), &laying);
+        trail::step(v, k, points.get(k).copied().flatten(), &laying);
     }
     ribbons.flags = ride.session.objectives.as_ref().map_or([false; 3], |o| o.runner.events.flags);
 }
@@ -316,7 +318,9 @@ fn ribbon_draws(
 pub struct Bots {
     list: Vec<Option<BotVisual>>,
     pub boards: Vec<Option<JointRecord>>,
+    points: Vec<Option<JointRecord>>,
     pub trajectories: Vec<Option<JointRecord>>,
+    snapped: Option<snapshot::SnapClock>,
     nis_db: Option<(String, std::sync::Arc<AssetDb>)>,
     floats: Vec<String>,
     rng: ssx_assets::career::random::GlobalRandom,
@@ -324,6 +328,7 @@ pub struct Bots {
     ribbons: RibbonClock,
     board_mesh: Option<(Handle<Mesh>, Handle<CharacterMaterial>)>,
     pub live: live::LiveVisuals,
+    pub streamed: live::LiveVisuals,
     vault_track: Option<String>,
 }
 
@@ -371,6 +376,7 @@ pub struct RacersDrawSet;
 mod draw;
 mod keys;
 pub mod live;
+mod snapshot;
 mod trail;
 
 use draw::{FrameFacts, RacerDraw};
@@ -388,14 +394,14 @@ pub fn register(app: &mut App) {
         )
         .add_systems(
             FixedUpdate,
-            (fade_step, ribbon_step.run_if(resource_exists::<Ribbons>))
+            (fade_step, ribbon_step.run_if(resource_exists::<Ribbons>), snapshot::snapshot)
                 .chain()
                 .after(crate::ride::RideStepSet)
                 .run_if(resource_exists::<Bots>),
         )
         .add_systems(
             Update,
-            (fade_step, ribbon_step.run_if(resource_exists::<Ribbons>))
+            (fade_step, ribbon_step.run_if(resource_exists::<Ribbons>), snapshot::snapshot)
                 .chain()
                 .after(crate::ride::RideStepSet)
                 .run_if(resource_exists::<Bots>),
@@ -435,16 +441,12 @@ pub fn insert(world: &mut World, loaded: Loaded) {
 pub fn load_level(
     big_root: Option<&Path>,
     track: &str,
-    drop_key: Option<u32>,
     ride: &crate::ride::Ride,
     riders: Option<&RiderLooks>,
 ) -> Option<Loaded> {
     let root = big_root?;
     let race = ride.session.bots.as_ref()?;
-    let slots = drop_key
-        .and_then(|k| ssx_physics::spawn::load_drop_starts(root, track).ok()?.into_iter().find(|d| d.drop_key == k))
-        .context("the drop's start locator");
-    let mut loaded = loaded_racers(root, Some(track), slots, race, riders)?;
+    let mut loaded = loaded_racers(root, Some(track), race, riders)?;
     if ride.live.is_some() {
         loaded.keys = Some(keys::racer_keys(root, Some(track), &loaded.riders));
     }
@@ -454,42 +456,40 @@ pub fn load_level(
 pub fn load_map_level(
     big_root: &Path,
     vault_track: Option<&str>,
-    starts: &ssx_physics::spawn::DropStart,
     ride: &crate::ride::Ride,
     riders: Option<&RiderLooks>,
 ) -> Option<Loaded> {
     let race = ride.session.bots.as_ref()?;
-    loaded_racers(big_root, vault_track, Ok(starts.clone()), race, riders)
+    loaded_racers(big_root, vault_track, race, riders)
 }
 
 fn loaded_racers(
     root: &Path,
     track: Option<&str>,
-    slots: Result<ssx_physics::spawn::DropStart>,
     race: &ssx_physics::session::bots::BotRace,
     riders: Option<&RiderLooks>,
 ) -> Option<Loaded> {
     let requests: Vec<_> = (race.requests().into_iter().enumerate())
         .map(|(k, r)| (r, race.request_racer(k).map_or(0, |(_, b)| b.replay.header.gear_flags)))
         .collect();
-    let loaded = match slots.and_then(|slots| load(root, track, &slots, &requests, riders)) {
+    let loaded = match load(root, track, &requests, riders) {
         Ok(l) => l,
         Err(e) => {
             warn!("bots unavailable: {e:#}");
             return None;
         }
     };
-    for b in loaded.bots.iter().flatten() {
+    for (k, b) in loaded.bots.iter().enumerate() {
+        let Some(b) = b else { continue };
         let parts: Vec<usize> = b.lods.iter().map(Vec::len).collect();
         let nodes = b.lamps.iter().map(Vec::len).max().unwrap_or(0);
         for l in b.lamps.first().into_iter().flatten() {
             info!("bots: {} head lamp node on joint {}: {:?}", b.name, l.joint, l.light);
         }
+        let start = race.request_racer(k).and_then(|(_, r)| r.idle.as_ref()).map(|i| i.frame().0);
         info!(
-            "bots: {} (parts per LOD {parts:?}, head lamp nodes {nodes}, gear flags {:#x}, slot {:?})",
-            b.name,
-            b.gear_flags,
-            b.slot.map(|s| s.0)
+            "bots: {} (parts per LOD {parts:?}, head lamp nodes {nodes}, gear flags {:#x}, start {start:?})",
+            b.name, b.gear_flags
         );
     }
     Some(loaded)
@@ -498,7 +498,6 @@ fn loaded_racers(
 fn load(
     root: &Path,
     track: Option<&str>,
-    slots: &ssx_physics::spawn::DropStart,
     requests: &[(ssx_physics::session::bots::BotRequest, u16)],
     riders: Option<&RiderLooks>,
 ) -> Result<PendingBots> {
@@ -522,16 +521,13 @@ fn load(
         .map(|(r, gear_flags)| (r, *gear_flags, (r.racer_type != HOLOGRAM_RACER_TYPE).then(|| characters.next())))
         .collect();
     let src = RacerSources { root, track, db: &db, floats: &floats };
-    let built = crate::load_pool::ordered("bots", &jobs, |(r, gear_flags, look)| {
-        let slot = slots.slot(usize::try_from(r.start_slot).unwrap_or(0));
-        match look {
-            None => load_hologram_racer(&src, *gear_flags, slot, r.tint),
-            Some(look) => {
-                let Some((name, look)) = look else { anyhow::bail!("a racer's look") };
-                let mut bot = load_racer_as(&src, name, *gear_flags, slot, r.racer_type, look, None)?;
-                bot.tint = r.tint;
-                Ok(bot)
-            }
+    let built = crate::load_pool::ordered("bots", &jobs, |(r, gear_flags, look)| match look {
+        None => load_hologram_racer(&src, *gear_flags, r.tint),
+        Some(look) => {
+            let Some((name, look)) = look else { anyhow::bail!("a racer's look") };
+            let mut bot = load_racer_as(&src, name, *gear_flags, r.racer_type, look, None)?;
+            bot.tint = r.tint;
+            Ok(bot)
         }
     });
     let what = |k: usize| match requests.get(k) {
@@ -600,12 +596,7 @@ struct RacerPart {
 
 const HOLOGRAM_RACER_TYPE: u32 = 0;
 
-fn load_hologram_racer(
-    src: &RacerSources,
-    gear_flags: u16,
-    slot: Option<(Vec3, Quat)>,
-    tint: u32,
-) -> Result<LoadedBot> {
+fn load_hologram_racer(src: &RacerSources, gear_flags: u16, tint: u32) -> Result<LoadedBot> {
     let RacerSources { root, track, db, floats } = *src;
     let hologram = Hologram::load(root, track)?;
     for p in &hologram.model.problems {
@@ -629,7 +620,6 @@ fn load_hologram_racer(
         bound_joints,
         lamps: Vec::new(),
         gear_flags,
-        slot,
         axes: hologram.info.axes.clone(),
         racer_type: HOLOGRAM_RACER_TYPE,
         hologram: Some(hologram),
@@ -649,7 +639,6 @@ pub(super) fn load_racer_as(
     src: &RacerSources,
     name: &'static str,
     gear_flags: u16,
-    slot: Option<(Vec3, Quat)>,
     racer_type: u32,
     look: &LookChoice,
     added: Option<&ContentId>,
@@ -819,7 +808,6 @@ pub(super) fn load_racer_as(
         bound_joints,
         lamps,
         gear_flags,
-        slot,
         axes,
         racer_type,
         hologram: None,
@@ -1008,9 +996,9 @@ impl RacerSpawner<'_, '_> {
             root,
             nodes,
             board,
-            slot: b.slot,
-            idle_at: None,
             axes: b.axes,
+            snapshots: [None, None],
+            drawn: Vec::new(),
             trigger_step: None,
             frame,
             ghost,
@@ -1039,17 +1027,21 @@ fn spawn(mut pending: ResMut<PendingBots>, mut spawner: RacerSpawner, paused: Op
     let floats = std::mem::take(&mut pending.floats);
     let riders = std::mem::take(&mut pending.riders);
     let vault_track = pending.vault_track.take();
+    let live = live::LiveVisuals::with_riders(riders);
     spawner.commands.insert_resource(Bots {
         list,
         boards: vec![None; n],
+        points: vec![None; n],
         trajectories: vec![None; n],
+        snapped: None,
         nis_db: None,
         floats,
         rng,
         faded: FadeClock { steps: 0, paused: paused.map_or(0, |p| p.0) },
         ribbons: RibbonClock::default(),
         board_mesh,
-        live: live::LiveVisuals::with_riders(riders),
+        streamed: live.sibling(),
+        live,
         vault_track,
     });
 }
@@ -1085,117 +1077,35 @@ fn update(
     let night = lighting.as_ref().is_some_and(|l| l.f("isNightCondition") > 0.0);
     let facts = FrameFacts { view, night, steps: ride.steps };
     let dt_ticks = if ride.hold { 0.0 } else { (time.delta_secs() * 60.0).min(4.0) };
-    let lag = (ride.steps as f32 / ssx_physics::SIM_HZ - ride.render_time).max(0.0);
-    let Bots { list, boards, trajectories, nis_db, floats, live, .. } = &mut *bots;
-    let intro = ride.state.start.as_ref().and_then(|l| l.intro.as_ref());
-    let ghost = intro.and_then(|i| i.ghost().map(|g| (i, g)));
-    if let Some((i, _)) = ghost
-        && nis_db.as_ref().is_none_or(|(b, _)| *b != i.assets.nis.binding)
-    {
-        let read = match &i.assets.loaded {
-            Some(db) => Ok(db.clone()),
-            None => {
-                let bundles: Vec<&str> = i.assets.nis.bundles.iter().map(String::as_str).collect();
-                AssetDb::load(&ride.big_root, &bundles).map(std::sync::Arc::new)
-            }
-        };
-        match read {
-            Ok(db) => *nis_db = Some((i.assets.nis.binding.clone(), db)),
-            Err(e) => warn!("bots: the NIS {} for its Ghost1: {e:#}", i.assets.nis.binding),
-        }
-    }
+    let lag_ticks = ((ride.steps as f32 / ssx_physics::SIM_HZ - ride.render_time).max(0.0)) * 60.0;
+    let frac = 1.0 - (lag_ticks / ssx_physics::DT_TICKS).clamp(0.0, 1.0);
+    let Bots { list, trajectories, live, streamed, .. } = &mut *bots;
+    let bound = ride.state.start.as_ref().and_then(|l| l.intro.as_ref()).and_then(|i| i.ghost()).is_some();
     let inputs = alpha_inputs(&ride, race);
     for (k, v) in list.iter_mut().enumerate() {
         let Some(v) = v.as_mut() else { continue };
-        let Some((i, b)) = race.request_racer(k) else {
+        let Some((i, b)) = race.request_racer(k).filter(|(_, b)| b.entry.is_some()) else {
             draw.hide(v);
-            boards[k] = None;
             trajectories[k] = None;
             continue;
         };
-        if b.entry.is_none() {
-            draw.hide(v);
-            boards[k] = None;
-            trajectories[k] = None;
-            continue;
-        }
-        if b.kept.is_none() {
-            v.anim.reset_kept();
-        }
         if matches!(v.racer_type, 0 | 2) {
             draw.holo(v);
         }
-        v.alpha = v.racer_alpha(b, race, inputs, i == 0 && ghost.is_some());
+        v.alpha = v.racer_alpha(b, race, inputs, i == 0 && bound);
         draw.tint(v);
-        let shown = v.alpha > RACER_ALPHA_DRAWN_ABOVE;
-        if v.idle_at.is_none()
-            && let Some((p, q)) = v.slot
-        {
-            v.idle_at = ssx_physics::levelstart::offset_level_start(ride.world(), p).map(|o| (o, q));
-        }
-        let nis = ghost.filter(|_| i == 0).zip(nis_db.as_ref()).and_then(|((_, (root, t, (q, p))), (_, db))| {
-            v.anim.nis_pose(db, &v.rig, floats, root, t, p.to_array(), q.to_array())
-        });
-        let records = if let Some((pose, p)) = nis {
-            world_records(&v.rig.rig, &pose.nodes, Vec3::from_array(p))
-        } else if !race.running {
-            let Some((at, q)) = v.idle_at else { continue };
-            let Some((pose, p)) = v.anim.idle_pose(&v.rig, dt_ticks, at.to_array(), q.to_array()) else { continue };
-            world_records(&v.rig.rig, &pose.nodes, Vec3::from_array(p))
-        } else if let Some(ended) = b.ended {
-            let last = b.replay.pose(ended);
-            v.anim.set_signal("BLN_TriggerWipeout", 0.0);
-            let (pose, at) = match b.kept {
-                Some(pin) => {
-                    let Some(p) = v.anim.kept_pose(&v.rig, &last, dt_ticks, pin.rotation) else { continue };
-                    (p, pin.position)
-                }
-                None => (v.anim.pose(&v.rig, &last, dt_ticks), Vec3::from_array(last.trajectory_position)),
-            };
-            let mut records = world_records(&v.rig.rig, &pose.nodes, at);
-            let axe = if b.replay.header.gear_flags & 2 != 0 { 1.0 } else { 0.0 };
-            for &op in &v.axes {
-                crate::rider::skin::prop_in_hands(&v.rig.rig, &mut records, op, axe);
-            }
-            records
-        } else {
-            let t = b.clock.drawn(lag * ssx_physics::SIM_HZ);
-            let pose = b.replay.pose(t);
-            let wipeout = b.trigger_wipeout && v.trigger_step != Some(ride.steps);
-            if wipeout {
-                v.trigger_step = Some(ride.steps);
-            }
-            v.anim.set_signal("BLN_TriggerWipeout", if wipeout { 1.0 } else { 0.0 });
-            v.anim.set_signal("BLN_PlayerIsGrinding", if b.player_is_grinding { 1.0 } else { 0.0 });
-            v.anim.set_signal("BLN_InAir", if pose.flags & ssx_formats::ghost::FLAG_IN_AIR != 0 { 1.0 } else { 0.0 });
-            if let Some(w) = &b.wipeout {
-                v.anim.set_wipeout_weight(w.layer_weight);
-                v.anim.set_signal("BLN_TriggerGetup", if w.trigger_getup { 1.0 } else { 0.0 });
-            }
-            let p = v.anim.pose(&v.rig, &pose, dt_ticks);
-            let wipe: Vec<String> = v
-                .anim
-                .playing()
-                .into_iter()
-                .filter(|(n, w)| n.starts_with("bail_") && *w > 0.0)
-                .map(|(n, w)| format!("{n} {w:.2}"))
-                .collect();
-            if wipe != v.wipeout_clips {
-                info!("bot {k} ({}): wipeout layer {wipe:?} (contacts {})", v.name, b.contacts);
-                v.wipeout_clips = wipe;
-            }
-            let at = Vec3::from_array(pose.trajectory_position);
-            let mut records = world_records(&v.rig.rig, &p.nodes, at);
-            let axe = if b.replay.header.gear_flags & 2 != 0 { 1.0 } else { 0.0 };
-            for &op in &v.axes {
-                crate::rider::skin::prop_in_hands(&v.rig.rig, &mut records, op, axe);
-            }
-            records
+        let Some(shown) = snapshot::drawn(v, frac) else {
+            draw.hide(v);
+            trajectories[k] = None;
+            continue;
         };
         let lamp_on = night && v.gear_flags & 1 != 0 && race.running;
-        (boards[k], trajectories[k]) = draw.place(&format!("bot {k}"), v, &records, facts, lamp_on, shown);
+        let records = std::mem::take(&mut v.drawn);
+        (_, trajectories[k]) = draw.place(&format!("bot {k}"), v, &records, facts, lamp_on, shown);
+        v.drawn = records;
     }
     live.update(race, &ride, live::LiveFrame { facts, dt_ticks, inputs }, &mut draw);
+    streamed.update_streamed(race, live::LiveFrame { facts, dt_ticks, inputs }, &mut draw);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1222,7 +1132,7 @@ impl Bots {
     #[cfg(feature = "scripts")]
     pub(crate) fn drawn_racer(&self, race: &ssx_physics::session::bots::BotRace, bot: usize) -> bool {
         self.list.iter().enumerate().any(|(k, v)| {
-            v.as_ref().is_some_and(|v| v.alpha > RACER_ALPHA_DRAWN_ABOVE)
+            v.as_ref().is_some_and(|v| v.alpha > ssx_physics::session::bots::RACER_ALPHA_DRAWN_ABOVE)
                 && race.request_racer(k).is_some_and(|(i, b)| i == bot && b.entry.is_some())
         })
     }
@@ -1232,7 +1142,6 @@ pub fn hud_line(ride: &crate::ride::Ride) -> String {
     let Some(race) = ride.session.bots.as_ref() else { return String::new() };
     let ev = &ride.session.event;
     let split = ev.split_times.last().copied();
-    let course = ev.setup.course;
     let clock = |ms: u32| format!("{}:{:06.3}", ms / 60_000, (ms % 60_000) as f32 / 1000.0);
     let items: Vec<String> = race
         .bots
@@ -1253,10 +1162,10 @@ pub fn hud_line(ride: &crate::ride::Ride) -> String {
                 None => format!("{state}, inactive"),
             };
             let gap = split
-                .zip(course)
-                .and_then(|((k, ms), c)| {
-                    let h = c.splits()[usize::try_from(k).ok()?];
-                    b.replay.time_below(h).map(|tg| ms as f32 / 1000.0 - tg)
+                .zip(r)
+                .and_then(|((k, ms), r)| {
+                    let at = r.split_ms[usize::try_from(k).ok()?];
+                    (r.split >= k).then(|| (ms as f32 - at as f32) / 1000.0)
                 })
                 .map_or(String::new(), |d| format!(" {d:+.2} s"));
             format!(

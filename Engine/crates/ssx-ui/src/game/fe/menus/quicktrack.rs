@@ -46,8 +46,8 @@ pub struct QuickTrack {
     pub counter: Counter,
 }
 
-pub fn activate(fe: &mut FrontEnd) {
-    fe.game_mode = 0;
+pub fn activate(fe: &mut FrontEnd, env: &mut FeEnv) {
+    fe.set_game_mode(env, 0);
     fe.quick_track.active = true;
     fe.note("quicktrack: game mode 0 (0x825CCBB0)");
 }
@@ -65,7 +65,7 @@ fn quick_select_drop(fe: &mut FrontEnd, ge_drop: u32) -> Option<u32> {
     }
     let title = fe.career.drop(ge_drop).map(|d| d.title.clone()).unwrap_or_default();
     let career = &fe.career;
-    let key = fe.quick_track.counter.key(title.as_bytes(), |k| career.event(k).is_some());
+    let key = fe.quick_track.counter.key(&quick_select::name(title.as_bytes()), |k| career.event(k).is_some());
     let qs = QuickSelectDrop { key, ge_drop };
     let event = fe.career.quick_select_event(qs)?;
     let rule = fe.career.event_rule(&event);

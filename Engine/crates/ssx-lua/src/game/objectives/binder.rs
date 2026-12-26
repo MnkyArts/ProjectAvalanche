@@ -42,7 +42,8 @@ pub struct Builder<W: World> {
     script: String,
     current: Option<Cur>,
     pending: Vec<Objective>,
-    open_block: Option<(Cur, usize)>,
+    open_block: Option<(Cur, u32)>,
+    blocks_made: u32,
     objectives_made: usize,
     nodes_made: usize,
 }
@@ -74,6 +75,7 @@ pub fn load_batch_with<W: World + 'static>(
         current: None,
         pending: Vec::new(),
         open_block: None,
+        blocks_made: 0,
         objectives_made: 0,
         nodes_made: 0,
     }));
@@ -197,12 +199,15 @@ impl<W: World> Builder<W> {
 
     fn append_stat(&mut self, l: &mut Lua, b: &'static Binding, w: Wait) -> LuaResult<()> {
         self.append(l, b, Node::Wait(w.clone()))?;
-        if let Some((c, k)) = self.open_block
-            && let Some(Node::Stats(s)) = self.objective(c).nodes.get_mut(k)
-        {
+        if let Some(s) = self.open_stats() {
             s.waits.push(w);
         }
         Ok(())
+    }
+
+    fn open_stats(&mut self) -> Option<&mut StatsBlock> {
+        let (c, id) = self.open_block?;
+        self.objective(c).nodes.iter_mut().find_map(|n| block_in(n, id))
     }
 
     fn call(&mut self, l: &mut Lua, b: &'static Binding, a: &[Value]) -> LuaResult<Option<Box<dyn std::any::Any>>> {
@@ -213,6 +218,12 @@ impl<W: World> Builder<W> {
             "EndObjective" => return self.end(l).map(|_| None),
             "AND" | "OR" => {
                 let c = self.current(l)?;
+                // PORT(choice): an `AND()` / `OR()` with no node before it stops its script with a Lua error. The
+                // console's pop tests nothing (0x824DA048 … 0x824DA064, eight instructions, no compare): it takes the
+                // word before the objective's node vector as the operand (0x824DA05C `lwz r3,-0x4(r9)`) and moves the
+                // vector's end below its begin (0x824DA054 `subi r8,r9,0x4`, 0x824DA060 `stw r8,0x14(r11)`), so the
+                // next node is written outside the vector; no disc script has such a call (the loads of every drop's,
+                // event's and the game's objective scripts raise no such error), only a mod's script can.
                 let Some(prev) = self.objective(c).nodes.pop() else {
                     return Err(l.rt_error(&format!("{}() with no node before it", b.name)));
                 };
@@ -245,6 +256,7 @@ impl<W: World> Builder<W> {
             "DO_AwardBadge" => d(Effect::AwardBadge { badge: name(l, a, 1)?, category: l.check_int(a, 2)? }),
             "DO_AwardTrackBonus" => d(Effect::AwardTrackBonus { bonus: name(l, a, 1)?, flag: to_bool(a, 2) }),
             "DO_AwardAchievement" => d(Effect::AwardAchievement(name(l, a, 1)?)),
+            "DO_AwardAchievementRaw" => d(Effect::AwardAchievementRaw(l.check_int(a, 1)?)),
             "DO_SetStatsWriteable" => d(Effect::SetStatsWriteable(to_bool(a, 1))),
             "DO_PlayNis" => d(Effect::PlayNis(nis_request(l, a)?)),
             "DO_FadeIn" | "DO_FadeOut" => {
@@ -375,12 +387,13 @@ impl<W: World> Builder<W> {
             "StatsBegin" => {
                 let c = self.current(l)?;
                 let badge = name(l, a, 1)?;
-                let block = StatsBlock { badge, waits: Vec::new(), closed: false, swallowed: 0, reported: 0.0 };
+                self.blocks_made = self.blocks_made.wrapping_add(1);
+                let id = self.blocks_made;
+                let block = StatsBlock { id, badge, waits: Vec::new(), closed: false, swallowed: 0, reported: 0.0 };
                 self.append(l, b, Node::Stats(block))?;
-                let k = self.objective(c).nodes.len() - 1;
-                if let Some(Node::Stats(_)) = self.objective(c).nodes.get(k) {
-                    self.open_block = Some((c, k));
-                } else {
+                self.open_block = Some((c, id));
+                if self.open_stats().is_none() {
+                    self.open_block = None;
                     let what = format!("StatsBegin swallowed in {}", self.objective(c).name);
                     self.report.problems.push(what);
                 }
@@ -388,11 +401,14 @@ impl<W: World> Builder<W> {
             }
             "StatsEnd" => {
                 self.append(l, b, Node::Nop)?;
-                if let Some((c, k)) = self.open_block.take()
-                    && let Some(Node::Stats(s)) = self.objective(c).nodes.get_mut(k)
-                {
+                // PORT(choice): a `StatsEnd()` with no open block closes nothing. The console tests nothing: it loads
+                // `DAT_838C9130` and stores 1 at its +0x2C (0x824E2398 `lwz r11`, 0x824E239C `stb r8,0x2c(r11)`), a
+                // write to address 0x2C when no block is open; no disc script has one (`stats\awards.lua`'s 150
+                // `StatsEnd()` each close the block of the `StatsBegin` before them), only a mod's script can.
+                if let Some(s) = self.open_stats() {
                     s.closed = true;
                 }
+                self.open_block = None;
                 return Ok(None);
             }
             "WAIT_GameStateValue" => match game_state_wait(l, a)? {
@@ -493,11 +509,11 @@ impl<W: World> Builder<W> {
             self.report.problems.push(format!("objective {} ends with an incomplete node {n:?}", o.name));
         }
         self.runner.start(s, i, &mut self.world);
-        if let Some((oc, k)) = self.open_block {
+        if let Some((oc, id)) = self.open_block {
             self.open_block = match (oc, c) {
-                _ if oc == c => Some((Cur::Set(s, i), k)),
-                (Cur::Pending(b), Cur::Pending(r)) if b > r => Some((Cur::Pending(b - 1), k)),
-                _ => Some((oc, k)),
+                _ if oc == c => Some((Cur::Set(s, i), id)),
+                (Cur::Pending(b), Cur::Pending(r)) if b > r => Some((Cur::Pending(b - 1), id)),
+                _ => Some((oc, id)),
             };
         }
         self.current = None;
@@ -605,4 +621,18 @@ fn nis_request(l: &mut Lua, a: &[Value]) -> LuaResult<NisRequest> {
         actors.push(NisActorBinding { role, entity, set_index });
     }
     Ok(NisRequest { name, for_debug, origin, location, locator, locator_alternate, actors })
+}
+
+fn block_in(n: &mut Node, id: u32) -> Option<&mut StatsBlock> {
+    match n {
+        Node::Stats(s) if s.id == id => Some(s),
+        Node::And { a, b, .. } | Node::Or { a, b, .. } => {
+            if let Some(s) = block_in(a, id) {
+                return Some(s);
+            }
+            b.as_deref_mut().and_then(|b| block_in(b, id))
+        }
+        Node::Not(Some(c)) => block_in(c, id),
+        _ => None,
+    }
 }

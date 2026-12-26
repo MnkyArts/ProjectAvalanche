@@ -15,6 +15,7 @@ fn rider(name: &str, display: &str) -> Rider {
         default: false,
         score: 0,
         stat_bonuses: Vec::new(),
+        game_object: 0,
         portrait: String::new(),
         description: String::new(),
         round_icon: String::new(),
@@ -87,12 +88,17 @@ fn credits_set_and_add_through_the_one_path() {
     assert_eq!(p.persistent_stat(crate::career::profile::STAT_LIFETIME_SPENDING), 100_000 - 40);
     assert_eq!(p.package_add_credits(-1_000), Ok(0), "the game's clamp at 0");
     assert_eq!(p.package_add_credits(i64::from(i32::MAX)), Ok(i64::from(i32::MAX)));
-    assert_eq!(p.package_add_credits(5), Ok(i64::from(i32::MAX)), "the game's clamp at 2³¹ − 1");
-    for bad in [-1, i64::from(i32::MAX) + 1, i64::MIN] {
+    assert_eq!(p.package_add_credits(5), Ok(i64::from(i32::MAX) + 5), "no clamp at 2³¹ − 1");
+    assert_eq!(p.package_set_credits(5_000_000_000), Ok(5_000_000_000 - i64::from(i32::MAX) - 5));
+    assert_eq!(p.credits(), 5_000_000_000, "past 2³² − 1");
+    assert_eq!(p.package_add_credits(i64::MAX), Ok(i64::MAX), "saturates at the 64-bit top");
+    assert_eq!(p.package_add_credits(i64::MIN), Ok(0), "and at 0");
+    assert_eq!(p.package_set_credits(i64::MAX), Ok(i64::MAX));
+    assert_eq!(p.persistent_stat(crate::career::profile::STAT_LIFETIME_SPENDING), u32::MAX);
+    for bad in [-1, i64::MIN] {
         assert_eq!(p.package_set_credits(bad), Err(CareerError::CreditsOutOfRange(bad)));
     }
-    assert!(matches!(p.package_add_credits(i64::from(i32::MAX) + 1), Err(CareerError::NotAnInteger(_))));
-    assert_eq!(p.attribs[&ATTRIB_CREDITS], i64::from(i32::MAX), "a refusal writes nothing");
+    assert_eq!(p.attribs[&ATTRIB_CREDITS], i64::MAX, "a refusal writes nothing");
 }
 
 #[test]

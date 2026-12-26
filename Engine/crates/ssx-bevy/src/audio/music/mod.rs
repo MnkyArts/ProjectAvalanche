@@ -304,10 +304,11 @@ pub fn load_level(big_root: Option<&Path>, track: &str, drop_key: Option<u32>, s
     load_level_event(big_root, track, drop_key, Launched::default(), &SongSwitches::default(), None, screenshot)
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Launched {
     pub event_key: Option<u32>,
     pub quick_select: Option<ssx_assets::career::quick_select::QuickSelectDrop>,
+    pub generated: Option<ssx_assets::career::generated::GeneratedDrop>,
 }
 
 pub fn load_level_event(
@@ -433,7 +434,7 @@ fn load(
     big_root: &Path,
     track: &str,
     drop_key: Option<u32>,
-    Launched { event_key, quick_select }: Launched,
+    Launched { event_key, quick_select, generated }: Launched,
     song_flags: &SongSwitches,
     openers: Option<Marks>,
     mode: &str,
@@ -442,6 +443,10 @@ fn load(
     let mut events = drop_key.and_then(|k| ssx_physics::spawn::load_drop_events(big_root, track, k).ok()).map(|e| e.0);
     if let Some(qs) = &quick_select {
         let def = ssx_physics::spawn::quick_select_event(big_root, track, qs)?;
+        events.get_or_insert_with(Vec::new).push(def);
+    }
+    if let Some(g) = &generated {
+        let def = ssx_physics::spawn::generated_event(big_root, track, g)?;
         events.get_or_insert_with(Vec::new).push(def);
     }
     let launched = event_key.and_then(|k| events.as_ref()?.iter().find(|e| e.key == k).cloned());

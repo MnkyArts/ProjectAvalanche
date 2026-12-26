@@ -35,7 +35,7 @@ impl CareerError {
         let n = |k: u32| key_shown(name, k);
         match self {
             Self::NotAnInteger(v) => format!("{v} is not a whole number from -2147483648 to 2147483647"),
-            Self::CreditsOutOfRange(v) => format!("credits {v} are outside 0 to 2147483647"),
+            Self::CreditsOutOfRange(v) => format!("credits {v} are below 0 (a balance is 0 or more)"),
             Self::UnknownRider(k) => match name(*k) {
                 Some(id) => format!("{id} is not a rider"),
                 None => format!("no rider has the key {k:#010x}"),
@@ -120,18 +120,15 @@ impl Profile {
     }
 
     pub fn package_set_credits(&mut self, value: i64) -> Result<i64, CareerError> {
-        if !(0..=i64::from(i32::MAX)).contains(&value) {
+        if value < 0 {
             return Err(CareerError::CreditsOutOfRange(value));
         }
-        let delta = value - self.credits().clamp(0, i64::from(i32::MAX));
+        let delta = value.saturating_sub(self.credits());
         self.package_pay(delta);
         Ok(delta)
     }
 
     pub fn package_add_credits(&mut self, amount: i64) -> Result<i64, CareerError> {
-        if i32::try_from(amount).is_err() {
-            return Err(CareerError::NotAnInteger(amount.to_string()));
-        }
         self.package_pay(amount);
         Ok(self.credits())
     }

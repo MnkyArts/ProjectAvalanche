@@ -232,6 +232,51 @@ mod tests {
     }
 
     #[test]
+    fn the_place_class_is_the_event_types() {
+        assert_eq!(bots_place(Some(RaceBots), 100, &[110]), 0, "type 7: a racer above the player matches");
+        assert_eq!(bots_place(Some(TrickBots), 100, &[110]), u32::MAX, "type 1: the same racer does not");
+        for t in [TrickScore, TrickGhosts, SurviveToBottom, SurviveToDeath, RaceClock, RaceGhosts, FreeRide] {
+            assert_eq!(bots_place(Some(t), 100, &[110, 90]), 0, "{t:?}: no compare");
+        }
+        assert_eq!(bots_place(None, 100, &[110, 90]), 0, "no event type: no compare");
+    }
+
+    #[test]
+    fn the_place_compare_is_unsigned_one_way_per_class() {
+        assert_eq!(bots_place(Some(RaceBots), 0x7FFF_FFFF, &[0x8000_0000]), 0, "type 7: value < racer, unsigned");
+        assert_eq!(bots_place(Some(RaceBots), 0x8000_0000, &[0x7FFF_FFFF]), u32::MAX);
+        assert_eq!(bots_place(Some(TrickBots), 0x8000_0000, &[0x7FFF_FFFF]), 0, "type 1: racer < value, unsigned");
+        assert_eq!(bots_place(Some(TrickBots), 0x7FFF_FFFF, &[0x8000_0000]), u32::MAX);
+    }
+
+    #[test]
+    fn a_tied_racer_matches_nothing() {
+        assert_eq!(bots_place(Some(RaceBots), 100, &[100, 101]), 1);
+        assert_eq!(bots_place(Some(TrickBots), 100, &[100, 99]), 1);
+        assert_eq!(bots_place(Some(RaceBots), 100, &[100]), u32::MAX);
+    }
+
+    #[test]
+    fn the_players_minus_one_matches_no_racer() {
+        assert_eq!(bots_place(Some(RaceBots), u32::MAX, &[5, u32::MAX]), u32::MAX);
+        assert_eq!(bots_place(Some(TrickBots), u32::MAX, &[5, u32::MAX]), u32::MAX);
+    }
+
+    #[test]
+    fn a_racers_minus_one_always_matches() {
+        assert_eq!(bots_place(Some(RaceBots), 500, &[100, u32::MAX, 900]), 1);
+        assert_eq!(bots_place(Some(TrickBots), 0, &[100, u32::MAX]), 1);
+    }
+
+    #[test]
+    fn no_match_is_minus_one_and_no_racers_is_0() {
+        assert_eq!(bots_place(Some(RaceBots), 200, &[100, 150]), u32::MAX);
+        assert_eq!(bots_place(Some(TrickBots), 50, &[100, 150]), u32::MAX);
+        assert_eq!(bots_place(Some(RaceBots), 200, &[]), 0);
+        assert_eq!(bots_place(Some(TrickBots), 50, &[]), 0);
+    }
+
+    #[test]
     fn the_run_end_message() {
         let e = RunEnd::explore(false, 101_598, Some(2), true);
         assert_eq!((e.code, e.won, e.bronze, e.gold), (3, true, true, false));

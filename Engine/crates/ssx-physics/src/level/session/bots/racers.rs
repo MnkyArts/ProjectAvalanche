@@ -1,5 +1,6 @@
 use glam::Vec3;
 
+use super::spawner::{self, RacerCandidate};
 use super::{Bot, BotRace};
 
 pub const RACER_POOL: usize = 4;
@@ -75,6 +76,10 @@ impl RacerEntry {
     }
 
     pub fn update(&mut self, dt_s: f32, removed: bool) -> bool {
+        self.update_flags(dt_s, removed, true)
+    }
+
+    pub fn update_flags(&mut self, dt_s: f32, out: bool, leave: bool) -> bool {
         self.updates = self.updates.saturating_add(1);
         if self.updates > FADE_WAIT_UPDATES {
             self.fade = (self.fade + self.rate * dt_s).clamp(0.0, 1.0);
@@ -82,9 +87,9 @@ impl RacerEntry {
         let mut leaves = false;
         if (self.target - self.fade).abs() < FADE_AT_TARGET {
             (self.rate, self.fade) = (0.0, self.target);
-            leaves = (-FADE_TARGET_ZERO..=FADE_TARGET_ZERO).contains(&self.target);
+            leaves = leave && (-FADE_TARGET_ZERO..=FADE_TARGET_ZERO).contains(&self.target);
         }
-        if removed {
+        if out {
             (self.target, self.rate) = (0.0, FADE_OUT_RATE);
         }
         leaves
@@ -105,9 +110,10 @@ impl Bot {
     pub(super) fn end_playback(&mut self, before: f32) {
         self.ended = Some(before);
         if self.request.racer_kind == 1 && self.entry.is_some() {
-            let p = self.replay.pose(before);
-            let position = Vec3::from_array(p.trajectory_position);
-            self.kept = Some(KeptPin { position, rotation: p.trajectory_rotation });
+            self.kept = Some(self.pose.as_ref().map(|p| KeptPin {
+                position: Vec3::from_array(p.trajectory_position),
+                rotation: p.trajectory_rotation,
+            }));
         } else {
             self.removed = true;
         }
@@ -116,12 +122,21 @@ impl Bot {
 
 impl BotRace {
     pub fn on_race_start(&mut self) {
-        for b in &mut self.bots {
-            (b.fed, b.removed) = (false, false);
+        for b in self.bots.iter_mut().filter(|b| !b.playback.playing()) {
+            b.playback.start();
+            b.removed = false;
+            b.ended = None;
+            if b.entry.is_some() {
+                b.kept = None;
+            }
         }
     }
 
     pub fn update_racers(&mut self, dt_s: f32, clocks: &[crate::event::RacerProgress]) {
+        if let Some(sp) = self.spawner.as_mut() {
+            sp.set_ring_times();
+            sp.fade_records(dt_s);
+        }
         let mut leaving = Vec::new();
         for (i, b) in self.bots.iter_mut().enumerate() {
             let removed = b.removed;
@@ -135,16 +150,94 @@ impl BotRace {
         for i in leaving {
             if let Some(b) = self.bots.get_mut(i) {
                 b.entry = None;
+                b.playback.deactivate();
+                if let Some(sp) = self.spawner.as_mut() {
+                    sp.release_racer(b.slot);
+                }
             }
         }
         for b in self.bots.iter_mut().filter(|b| b.entry.is_some()) {
-            b.present = b.fed;
+            b.present = b.playback.fed();
         }
-        let active = self.bots.iter().filter(|b| b.entry.is_some()).count();
-        if active < RACER_POOL
-            && let Some(b) = self.bots.iter_mut().find(|b| b.entry.is_none() && !b.removed)
-        {
-            b.entry = Some(RacerEntry::activated());
+        if let Some(sp) = self.spawner.as_mut() {
+            sp.record_presence();
+        }
+        if let Some(sp) = self.spawner.as_mut() {
+            sp.update_masks();
+        }
+        self.choice();
+        if let Some(sp) = self.spawner.as_mut() {
+            sp.far_drop();
+        }
+    }
+
+    pub(super) fn choice(&mut self) {
+        let mut candidates: Vec<RacerCandidate> = (self.bots.iter().enumerate())
+            .filter(|(_, b)| b.slot != 0 && b.entry.is_none() && !b.removed)
+            .map(|(index, b)| RacerCandidate {
+                index,
+                slot: b.slot,
+                racer_type: b.request.racer_type,
+                character: b.request.character,
+            })
+            .collect();
+        candidates.sort_by_key(|c| c.slot);
+        let bound = match self.spawner.as_mut() {
+            Some(sp) => sp.choose(&candidates),
+            None => {
+                let active = self.bots.iter().filter(|b| b.entry.is_some()).count();
+                candidates.first().filter(|_| active < RACER_POOL).map(|c| c.index).into_iter().collect()
+            }
+        };
+        for index in bound {
+            if let Some(b) = self.bots.get_mut(index) {
+                b.entry = Some(RacerEntry::activated());
+                b.playback.activate(&b.replay);
+            }
+        }
+    }
+}
+
+impl BotRace {
+    pub(super) fn forget_racers(&mut self, mut keep: impl FnMut(&Bot) -> bool) {
+        let mut spawner = self.spawner.take();
+        self.bots.retain(|b| {
+            let kept = keep(b);
+            if !kept
+                && b.entry.is_some()
+                && let Some(sp) = spawner.as_mut()
+            {
+                sp.release_racer(b.slot);
+            }
+            kept
+        });
+        self.spawner = spawner;
+    }
+
+    pub(super) fn slot_made(&mut self, index: usize) {
+        let Some(b) = self.bots.get_mut(index) else { return };
+        self.slots_made = self.slots_made.wrapping_add(1);
+        b.slot = self.slots_made.wrapping_add(0x4000_0000);
+        if let Some(sp) = self.spawner.as_mut() {
+            sp.spawn_entities();
+        }
+        self.choice();
+    }
+
+    pub fn attach_spawner(&mut self, game_objects: std::collections::BTreeMap<u32, u32>) {
+        let mut sp = spawner::Spawner::new();
+        sp.game_objects = game_objects;
+        self.spawner = Some(sp);
+        for b in self.bots.iter_mut().filter(|b| b.entry.is_some()) {
+            b.entry = None;
+            b.playback.deactivate();
+        }
+        let made = self.bots.iter().filter(|b| b.slot != 0).count();
+        for _ in 0..made {
+            if let Some(sp) = self.spawner.as_mut() {
+                sp.spawn_entities();
+            }
+            self.choice();
         }
     }
 }

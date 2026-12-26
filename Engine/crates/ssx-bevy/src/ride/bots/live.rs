@@ -68,6 +68,7 @@ pub struct LiveVisuals {
     loaders: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     pub now: f64,
     riders: std::sync::Arc<RiderLooks>,
+    tint: Option<u32>,
 }
 
 impl LiveVisuals {
@@ -75,7 +76,14 @@ impl LiveVisuals {
         LiveVisuals { riders: std::sync::Arc::new(riders), ..Default::default() }
     }
 
-    #[cfg(feature = "net")]
+    pub(super) fn sibling(&self) -> Self {
+        LiveVisuals { riders: self.riders.clone(), ..Default::default() }
+    }
+
+    pub fn set_tint(&mut self, tint: u32) {
+        self.tint = Some(tint);
+    }
+
     pub fn want(&mut self, id: u16, look: LiveLook) {
         if self.wanted.get(&id) != Some(&look) {
             self.failed.remove(&id);
@@ -83,10 +91,13 @@ impl LiveVisuals {
         }
     }
 
-    #[cfg(feature = "net")]
     pub fn forget(&mut self, id: u16) {
         self.wanted.remove(&id);
         self.failed.remove(&id);
+    }
+
+    pub fn wanted_ids(&self) -> Vec<u16> {
+        self.wanted.keys().copied().collect()
     }
 
     pub fn drawn(&self) -> usize {
@@ -112,7 +123,7 @@ impl LiveVisuals {
                 Some(ssx_ui::game::hud::billboards::Ghost {
                     id: PLAYER_IDS + u64::from(r.id),
                     name: r.look.name.clone(),
-                    colour: racer_label_colour(NAME_COLOUR, r.visual.alpha),
+                    colour: racer_label_colour(self.tint.unwrap_or(NAME_COLOUR), r.visual.alpha),
                     position: t.p.to_array(),
                 })
             })
@@ -187,6 +198,70 @@ impl LiveVisuals {
     }
 }
 
+fn finite_pose(p: &ssx_assets::ghosts::GhostPose) -> bool {
+    let all = |v: &[f32]| v.iter().all(|x| x.is_finite());
+    all(&p.trajectory_rotation)
+        && all(&p.trajectory_position)
+        && p.rotations.iter().all(|q| all(q))
+        && p.translations.iter().all(|t| all(t))
+}
+
+impl LiveVisuals {
+    pub(super) fn fade_step_streamed(
+        &mut self,
+        sp: &ssx_physics::session::bots::spawner::Spawner,
+        (traj, view, behind): (bevy::prelude::Vec3, &ssx_physics::session::bots::RacersView, u32),
+        racers: usize,
+        rng: &mut dyn ssx_assets::career::random::GameRandom,
+    ) {
+        for r in &mut self.drawn {
+            let Some(e) = sp.entries.get(usize::from(r.id)) else { continue };
+            let (Some(root), Some(updates)) = (e.position(), e.fade.updates.checked_sub(behind)) else { continue };
+            let visible = view.sees(root, super::RACER_SPHERE_RADIUS);
+            r.visual.fade_update(updates, e.fade.fade, visible, root.distance_squared(traj), racers, rng);
+        }
+    }
+
+    pub(super) fn update_streamed(
+        &mut self,
+        race: &ssx_physics::session::bots::BotRace,
+        frame: LiveFrame,
+        draw: &mut RacerDraw,
+    ) {
+        let LiveFrame { facts, dt_ticks, inputs } = frame;
+        let sp = race.spawner.as_ref();
+        for r in &mut self.drawn {
+            // PORT(choice): a streamed pose block with a value that is not finite (a hostile or broken sender's) is not
+            // drawn; the console posed its entity with whatever the block held.
+            let pose = sp.and_then(|sp| sp.entries.get(usize::from(r.id))).and_then(|e| e.pose()).filter(finite_pose);
+            let Some(pose) = pose else {
+                draw.hide(&r.visual);
+                (r.trajectory, r.spray, r.root) = (None, None, None);
+                continue;
+            };
+            let root = bevy::prelude::Vec3::from_array(pose.trajectory_position);
+            r.root = Some(root);
+            let v = &mut r.visual;
+            draw.holo(v);
+            v.alpha = racer_alpha(v.racer_type, v.fade.alpha, race.ready_gate, inputs, false, 0);
+            let shown = v.alpha > RACER_ALPHA_DRAWN_ABOVE;
+            let in_air = pose.flags & ssx_formats::ghost::FLAG_IN_AIR != 0;
+            v.anim.set_signal("BLN_InAir", if in_air { 1.0 } else { 0.0 });
+            let posed = v.anim.pose(&v.rig, &pose, dt_ticks);
+            let mut records = world_records(&v.rig.rig, &posed.nodes, root);
+            let axe = if r.look.gear & 2 != 0 { 1.0 } else { 0.0 };
+            for &op in &v.axes {
+                crate::rider::skin::prop_in_hands(&v.rig.rig, &mut records, op, axe);
+            }
+            let lamp_on = facts.night && r.look.gear & 1 != 0;
+            let (board, trajectory) =
+                draw.place(&format!("streamed player {}", r.id), v, &records, facts, lamp_on, shown);
+            r.trajectory = trajectory;
+            r.spray = board.map(|b| (b, pose));
+        }
+    }
+}
+
 pub(super) fn spawn_live(
     bots: Option<ResMut<Bots>>,
     root: Option<Res<crate::render::lighting::BigRoot>>,
@@ -195,7 +270,21 @@ pub(super) fn spawn_live(
     let (Some(mut bots), Some(root)) = (bots, root) else { return };
     let bots = &mut *bots;
     let vault_track = bots.vault_track.clone();
-    let live = &mut bots.live;
+    let Bots { live, streamed, board_mesh, .. } = bots;
+    spawn_visuals(live, &root.0, vault_track.as_ref(), board_mesh.as_ref(), &mut spawner);
+    spawn_visuals(streamed, &root.0, vault_track.as_ref(), board_mesh.as_ref(), &mut spawner);
+}
+
+fn spawn_visuals(
+    live: &mut LiveVisuals,
+    root: &std::path::Path,
+    vault_track: Option<&String>,
+    board_mesh: Option<&(
+        bevy::prelude::Handle<bevy::prelude::Mesh>,
+        bevy::prelude::Handle<crate::rider::material::CharacterMaterial>,
+    )>,
+    spawner: &mut RacerSpawner,
+) {
     let gone: Vec<u16> = live.drawn.iter().map(|r| r.id).filter(|id| !live.wanted.contains_key(id)).collect();
     for id in gone {
         if let Some(k) = live.drawn.iter().position(|r| r.id == id) {
@@ -224,7 +313,7 @@ pub(super) fn spawn_live(
         .collect();
     for (id, look) in starts {
         let (tx, rx) = std::sync::mpsc::channel();
-        let (root, track, l) = (root.0.clone(), vault_track.clone(), look.clone());
+        let (root, track, l) = (root.to_path_buf(), vault_track.cloned(), look.clone());
         let before: Vec<u32> = live
             .drawn
             .iter()
@@ -270,7 +359,7 @@ pub(super) fn spawn_live(
         match result {
             Ok(b) => {
                 let t0 = std::time::Instant::now();
-                let visual = spawner.spawn_racer(bots.board_mesh.as_ref(), b);
+                let visual = spawner.spawn_racer(board_mesh, b);
                 info!(
                     "live rider {id} ({}): drawn as {} ({} style), spawned in {:.2} ms",
                     look.name,
@@ -308,7 +397,7 @@ fn load_live(
     ids.extend(id_of(look.character));
     let choice = content.more_rider_looks(level, &ids).1.pop().unwrap_or(LookChoice::Disc);
     let src = RacerSources { root, track, db: &db, floats: &floats };
-    load_racer_as(&src, name, look.gear, None, if look.hologram { 2 } else { 1 }, &choice, added.as_ref())
+    load_racer_as(&src, name, look.gear, if look.hologram { 2 } else { 1 }, &choice, added.as_ref())
 }
 
 fn live_rider(content: &ssx_assets::content::GameContent, key: u32) -> (&'static str, Option<ContentId>) {

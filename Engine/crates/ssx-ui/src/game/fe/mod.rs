@@ -7,11 +7,14 @@ pub mod flow;
 pub mod frame_state;
 pub mod globe;
 pub mod host;
+pub mod hud_provider;
 pub mod level_lost;
 mod loadout;
 mod menus;
 pub mod pads;
+pub mod playtime;
 pub mod progression;
+pub mod raceresults;
 pub mod recommend;
 pub mod revived;
 mod ridernet;
@@ -19,8 +22,10 @@ pub mod savemgr;
 pub mod screen;
 pub mod screens;
 pub mod scripts;
+pub mod wallmenu;
 
 mod dispatch;
+mod meta;
 mod movies;
 mod objects;
 
@@ -30,7 +35,7 @@ pub use menus::{
     awards, boot, errorscreen, hint, menu, pause, popup, postrace, quicktrack, saveload, settings, tutorial_pause,
     unlocks,
 };
-pub use ridernet::{badges, credits, music, notify, user};
+pub use ridernet::{badges, credits, music, notify, onlinepass, user};
 
 use std::path::Path;
 
@@ -56,6 +61,7 @@ pub enum FeMessage {
 pub struct ActionParam {
     pub number: f64,
     pub fields: std::collections::BTreeMap<String, f64>,
+    pub texts: std::collections::BTreeMap<String, String>,
 }
 
 impl ActionParam {
@@ -66,6 +72,9 @@ impl ActionParam {
             for k in cx.enumerate(v) {
                 let k = k.to_string();
                 if let Ok(f) = cx.get_member(v, &k) {
+                    if let Value::String(text) = &f {
+                        p.texts.insert(k.clone(), text.to_string());
+                    }
                     let n = cx.to_number(&f);
                     p.fields.insert(k, n);
                 }
@@ -81,6 +90,10 @@ impl ActionParam {
     pub fn field(&self, name: &str) -> f64 {
         self.fields.get(name).copied().unwrap_or(f64::NAN)
     }
+
+    pub fn text(&self, name: &str) -> Option<&str> {
+        self.texts.get(name).map(String::as_str)
+    }
 }
 
 pub struct FeEnv<'a> {
@@ -88,6 +101,9 @@ pub struct FeEnv<'a> {
     pub loc: &'a mut Localization,
     pub nav_events: &'a mut Vec<String>,
     pub nav_idle: bool,
+    pub ridernet: &'a mut dyn super::ridernet::RiderNet,
+    pub live_events: (&'a mut crate::game::liveevents::cache::EventCache, u32),
+    pub geocache: &'a crate::game::geocache::GeoCache,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -119,6 +135,7 @@ pub struct Launch {
     pub direct: bool,
     pub map: Option<MapLaunch>,
     pub quick_select: Option<ssx_assets::career::quick_select::QuickSelectDrop>,
+    pub generated: Option<ssx_assets::career::generated::GeneratedDrop>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -142,10 +159,13 @@ pub struct FrontEnd {
     pub globe: globe::Globe,
     pub globe_scene: Option<globe::scene::GlobeScene>,
     pub scene_made: bool,
+    pub drop_db_post_due: bool,
+    pub drop_db: crate::game::drop_db::DropDb,
     pub equipment: equipment::Equipment,
     pub loading: loading::Loading,
     pub user: user::UserData,
     pub dimmer: user::Dimmer,
+    pub online_pass: onlinepass::OnlinePass,
     pub new_game: flow::NewGameHost,
     pub movie: Option<MovieRequest>,
     pub movie_queue: std::collections::VecDeque<MovieRequest>,
@@ -168,6 +188,7 @@ pub struct FrontEnd {
     pub popups: popup::Popups,
     pub saveload: saveload::SaveLoad,
     pub savemgr: savemgr::SaveManager,
+    pub executable: ssx_physics::executable::Executable,
     pub frame_state_due: bool,
     pub frame_state: frame_state::FrameState,
     frame_state_request: Option<frame_state::FrameState>,
@@ -182,7 +203,11 @@ pub struct FrontEnd {
     pub simulation: bool,
     pub pads: pads::Pads,
     pub load_latches: flow::LoadLatches,
+    pub playtime: playtime::Playtime,
+    pub geocache_calls: Vec<crate::game::geocache::Call>,
+    pub geotag_prices: Option<ssx_assets::career::store::GeotagPrices>,
     pub change_gear: bool,
+    pub quit_to_main_menu: bool,
     pub hud_ready_seen: bool,
     pub camera_type: Option<i32>,
     pub camera_restore: Option<i32>,
@@ -202,6 +227,7 @@ pub struct FrontEnd {
     pub post_race: postrace::PostRaceMenu,
     pub explore_list: explore::ExploreList,
     pub quick_track: quicktrack::QuickTrack,
+    pub ui_drops: crate::game::liveevents::drops::UiDropClass,
     pub awards: awards::Awards,
     pub snowboards: Vec<(u32, String)>,
     pub revived: Vec<revived::Opened>,
@@ -222,10 +248,43 @@ pub struct FrontEnd {
     pub tutorial_pause: tutorial_pause::TutorialPause,
     pub tutorial_ui: bool,
     pub badges: badges::Badges,
+    pub friends: crate::game::friends::Friends,
+    pub friend_screen: ridernet::friends::FriendScreen,
+    pub wall_menu: wallmenu::WallMenu,
+    pub counters: crate::game::activity::Counters,
+    pub server_activity: Option<crate::game::activity::push::ServerActivity>,
+    pub signin: crate::game::signin::glue::SignIn,
+    pub feed: crate::game::activity::wall::Wall,
+    pub boards: crate::game::records::board::Boards,
+    pub results_run: Option<crate::game::records::results::ResultsRun>,
+    pub raceresults: raceresults::RaceResults,
+    pub explore_reposts: u32,
+    pub locker: Vec<crate::game::records::upload::OwnerGroup>,
+    pub record_posts: Vec<crate::game::records::posts::RecordPost>,
+    pub level_messages: Vec<i32>,
+    pub race_interface: Option<crate::game::liveevents::ride_end::RideEnd>,
+    pub restart_reports: crate::game::records::restart::RestartReports,
+    pub hub_status: i32,
+    pub hub_logged_in_once: bool,
+    pub live_event_saves: u32,
+    pub live_ride: Vec<crate::game::liveevents::Message>,
+    pub live_calls: Vec<crate::game::liveevents::front::Call>,
+    pub live_posts: Vec<crate::game::liveevents::front::Post>,
+    pub globe_selection: crate::game::liveevents::screen::Selection,
+    pub live_request: i32,
+    pub drop_start_done: bool,
+    pub welcome: crate::game::activity::welcome::Provider,
+    pub exit_save: bool,
     pub badge_progress: std::collections::BTreeMap<u32, f32>,
+    pub badge_awards: i32,
+    pub achievements: crate::game::achievements::AchievementManager,
+    pub achievement_notices: crate::game::achievements::notice::Notices,
+    pub achievement_mirror: crate::game::achievements::mirror::Mirror,
+    achievements_changed: bool,
     pub ride_stats: Option<crate::game::stats::StatsLink>,
     pub scripts: Option<scripts::FeScripts>,
     pub credits_text: Option<Vec<u8>>,
+    pub economy: crate::game::economy::Economy,
     pub music: music::Music,
     pub ava: ava::Ava,
     pub input_lock: i32,
@@ -258,6 +317,38 @@ struct DiscData {
     scripts: Option<scripts::FeScripts>,
     credits_text: Option<Vec<u8>>,
     songs: Vec<music::LicensedSong>,
+    dime: crate::game::economy::dime::Dime,
+}
+
+// PORT(choice): DIME's packages are the mounted DLC folders in the game's mount order, head first; a mod takes no part
+// (it has no `dimecontentinfo.xml`; it can replace the loader's `dimecfg.xml` as any file). On the console they were
+// the content packages the enumeration 0x8290A788 found (XContentCreateEnumerator), in the order the system's
+// enumeration gave them, which no game data sets.
+fn dime_of(files: &dyn crate::fs::FileSource) -> crate::game::economy::dime::Dime {
+    use crate::game::economy::catalogue::{self, Document};
+    use crate::game::economy::dime::{Dime, Package};
+    use crate::game::economy::installed;
+    let file = files.read(catalogue::PATH).map(|b| Document::parse(&b));
+    let packages: Vec<Package> = ssx_assets::content::dlc::active_roots()
+        .iter()
+        .filter_map(|root| {
+            let name = root.file_name().map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+            let info = read_bounded(&root.join(installed::FILE), catalogue::MAX_BYTES)?;
+            let config = read_bounded(&root.join(catalogue::PACKAGE_FILE), catalogue::MAX_BYTES);
+            Some(Package::new(name, info, config.as_deref()))
+        })
+        .collect();
+    let descriptions = crate::game::economy::descriptions::LOCALES
+        .map(|locale| files.read(&crate::game::economy::descriptions::path(locale)));
+    Dime::from_file(file, packages).with_descriptions(descriptions)
+}
+
+fn read_bounded(path: &std::path::Path, max: usize) -> Option<Vec<u8>> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    let limit = u64::try_from(max).ok()?.saturating_add(1);
+    std::fs::File::open(path).ok()?.take(limit).read_to_end(&mut bytes).ok()?;
+    Some(bytes)
 }
 
 impl FrontEnd {
@@ -313,10 +404,13 @@ impl FrontEnd {
             popups: popup::Popups::load(files),
             scripts: Some(scripts::FeScripts::load(big_root, &[])),
             credits_text: credits::read(files),
+            dime: dime_of(files),
             songs: music::menu_songs(big_root),
             career,
         };
-        Ok(Self::of(data, profile))
+        let mut fe = Self::of(data, profile);
+        fe.ui_drops = crate::game::liveevents::drops::UiDropClass::load(big_root, &fe.career)?;
+        Ok(fe)
     }
 
     fn of(data: DiscData, mut profile: Profile) -> Self {
@@ -331,6 +425,7 @@ impl FrontEnd {
         profile.own_campaign_riders(&rules);
         let snowboards = globe_data.as_ref().map(|g| g.snowboards.clone()).unwrap_or_default();
         let globe_scene = globe_data.map(globe::scene::GlobeScene::new);
+        let drop_db = crate::game::drop_db::DropDb::of(&career);
         FrontEnd {
             career,
             rules,
@@ -343,11 +438,14 @@ impl FrontEnd {
             menu: menu::MainMenu::default(),
             globe: globe::Globe::default(),
             globe_scene,
+            drop_db,
             scene_made: false,
+            drop_db_post_due: false,
             equipment: equipment::Equipment::default(),
             loading: loading::Loading { tips, ..Default::default() },
             user: user::UserData::default(),
             dimmer: user::Dimmer::default(),
+            online_pass: onlinepass::OnlinePass::default(),
             new_game: flow::NewGameHost::default(),
             movie: None,
             movie_queue: Default::default(),
@@ -370,6 +468,7 @@ impl FrontEnd {
             popups: data.popups,
             saveload: saveload::SaveLoad::default(),
             savemgr: savemgr::SaveManager::default(),
+            executable: ssx_physics::executable::Executable::DISC,
             frame_state_due: false,
             frame_state: frame_state::FrameState::default(),
             frame_state_request: None,
@@ -384,7 +483,11 @@ impl FrontEnd {
             simulation: false,
             pads: pads::Pads::default(),
             load_latches: flow::LoadLatches::default(),
+            playtime: playtime::Playtime::default(),
+            geocache_calls: Vec::new(),
+            geotag_prices: None,
             change_gear: false,
+            quit_to_main_menu: false,
             hud_ready_seen: false,
             camera_type: None,
             camera_restore: None,
@@ -404,6 +507,7 @@ impl FrontEnd {
             post_race: postrace::PostRaceMenu::default(),
             explore_list: explore::ExploreList::default(),
             quick_track: quicktrack::QuickTrack::default(),
+            ui_drops: crate::game::liveevents::drops::UiDropClass::default(),
             awards: awards::Awards::default(),
             snowboards,
             revived: Vec::new(),
@@ -424,10 +528,43 @@ impl FrontEnd {
             tutorial_pause: Default::default(),
             tutorial_ui: false,
             badges: Default::default(),
+            friends: Default::default(),
+            friend_screen: Default::default(),
+            wall_menu: Default::default(),
+            counters: Default::default(),
+            server_activity: None,
+            signin: Default::default(),
+            results_run: None,
+            level_messages: Vec::new(),
+            race_interface: None,
+            restart_reports: Default::default(),
+            hub_status: 0,
+            hub_logged_in_once: false,
+            locker: Vec::new(),
+            record_posts: Vec::new(),
+            feed: Default::default(),
+            boards: Default::default(),
+            live_event_saves: 0,
+            live_ride: Vec::new(),
+            live_calls: Vec::new(),
+            raceresults: raceresults::RaceResults::default(),
+            explore_reposts: 0,
+            live_posts: Vec::new(),
+            globe_selection: crate::game::liveevents::screen::Selection::Other(0),
+            live_request: 0,
+            drop_start_done: false,
+            welcome: Default::default(),
+            exit_save: false,
             badge_progress: Default::default(),
+            badge_awards: 0,
+            achievements: Default::default(),
+            achievement_notices: Default::default(),
+            achievement_mirror: Default::default(),
+            achievements_changed: false,
             ride_stats: None,
             scripts: data.scripts,
             credits_text: data.credits_text,
+            economy: crate::game::economy::Economy::new(data.dime),
             music: music::Music::with_songs(data.songs),
             ava: ava::Ava::default(),
             input_lock: 0,
@@ -438,13 +575,31 @@ impl FrontEnd {
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn without_data(career: CareerDb) -> Self {
+    #[cfg(any(test, feature = "testkit"))]
+    pub fn without_data(career: CareerDb) -> Self {
         Self::of(DiscData { rules: career.rules(), career, ..Default::default() }, Profile::new())
     }
 
     pub fn note(&mut self, what: impl AsRef<str>) {
         self.log.push(format!("[{:7.2}] {}", self.time, ssx_core::text::Text::new(what.as_ref())));
+    }
+
+    pub fn mode_meta_update(&mut self) {
+        if !self.load_latches.commit_due && self.game_mode == 3 {
+            self.live_calls.push(crate::game::liveevents::front::Call::MetaUpdate);
+        }
+    }
+
+    pub fn set_game_mode(&mut self, env: &mut FeEnv, mode: i64) {
+        if mode == self.game_mode {
+            return;
+        }
+        if self.game_mode == 3 {
+            self.note(format!("FEModeChangedMessage {{3, {mode}}} → 0x82383A40: slot +0x54 (0x82425900)"));
+            let notifications = env.ridernet.notifications().clone();
+            env.live_events.0.leave(env.ridernet.online(), &notifications);
+        }
+        self.game_mode = mode;
     }
 
     pub fn pause_step(&mut self) -> Option<bool> {
@@ -467,6 +622,10 @@ impl FrontEnd {
             _ => return,
         };
         self.game_actions.push((action.0.to_string(), action.1));
+    }
+
+    pub fn wall_refresh_message(&mut self) {
+        self.game_actions.push((wallmenu::REFRESH.to_string(), ActionParam::default()));
     }
 
     pub fn play_sound(&mut self, id: i32) {
@@ -516,9 +675,13 @@ impl FrontEnd {
         self.screen = screen;
     }
 
-    pub fn construct(&mut self, provider: &str) {
+    pub fn construct(&mut self, values: &UiValues, provider: &str) {
         match provider {
             "globe" => globe::construct(self),
+            "onlinepass" => onlinepass::construct(self),
+            "gameactions" => crate::game::economy::moneypack::construct(self),
+            "customevent" => globe::custom_event::construct(self, values),
+            raceresults::PROVIDER => raceresults::construct(self),
             "notification" => {
                 let n = &mut self.notifications;
                 (n.request, n.current, n.live) = (0, None, true);
@@ -527,25 +690,68 @@ impl FrontEnd {
         }
     }
 
+    fn achievements_port_update(&mut self, env: &mut FeEnv, dt: f32) {
+        let notices_on = self.ava.options.kept.achievement_notices;
+        for id in self.achievements.take_new() {
+            self.achievements_changed = true;
+            self.achievement_mirror.unlocked();
+            if notices_on {
+                self.achievement_notices.push(id);
+            }
+            self.note(format!("achievement {id:#04x} unlocked (recorded beside the profile)"));
+        }
+        self.achievement_notices.update(dt, notices_on);
+        let me = env.ridernet.me().map(|u| u.id);
+        let synced = self.achievement_mirror.update(dt, env.ridernet.online(), me, &mut self.achievements.unlocked);
+        match synced {
+            crate::game::achievements::mirror::Synced::Nothing => {}
+            crate::game::achievements::mirror::Synced::Merged { added, changed } => {
+                self.achievements_changed |= changed;
+                self.note(format!("achievements: the account's set merged ({} new here)", added.len()));
+            }
+            crate::game::achievements::mirror::Synced::Failed(why) => {
+                self.note(format!("achievements: the account's sync failed ({why}); sent again later"))
+            }
+        }
+    }
+
+    pub fn take_achievements_changed(&mut self) -> bool {
+        std::mem::take(&mut self.achievements_changed)
+    }
+
     pub fn update(&mut self, env: &mut FeEnv, dt: f64) {
+        let head = self.update_head(env, dt);
+        let head = self.update_head_rest(env, dt, head);
+        self.update_providers(env, dt, head);
+    }
+
+    pub fn update_head(&mut self, env: &mut FeEnv, dt: f64) -> UpdateHead {
         self.time += dt;
         self.updates += 1;
-        scripts::update(self, env.loc, dt as f32);
         self.globe.advance_free = !self.globe_scene.as_ref().is_some_and(|s| s.entity_busy());
-        let fe = !self.movie_queued();
+        scripts::update(self, env, dt as f32);
         let held = self.movie.is_some();
         self.movie_update();
+        self.meta_update_first(env, dt);
+        UpdateHead { held }
+    }
+
+    pub fn update_head_rest(&mut self, env: &mut FeEnv, dt: f64, head: UpdateHead) -> UpdateHead {
+        self.meta_update_second(env, dt);
+        self.reader_lock = self.input_lock;
+        head
+    }
+
+    pub fn update_providers(&mut self, env: &mut FeEnv, dt: f64, head: UpdateHead) {
+        let fe = !self.movie_queued();
         if fe {
             boot::update(self, env, dt);
             menu::update(self, env);
             user::update(self, env);
-        }
-        flow::update(self, env, dt);
-        savemgr::update(self, env);
-        self.reader_lock = self.input_lock;
-        notify::now_playing_update(self, env.loc, dt as f32);
-        if fe {
-            flow::results_update(self, env);
+            user::feed_update(self, env);
+            onlinepass::update(self, env);
+            crate::game::economy::moneypack::update(self, env);
+            raceresults::update(self, env, dt);
             unlocks::update(self, env);
             loading::update(self, env, dt);
             equipment::update(self, env);
@@ -555,8 +761,8 @@ impl FrontEnd {
         if fe {
             notify::update(self, env);
             music::update(self, env);
+            wallmenu::update(self, env);
         }
-        progression::update(self, env, dt as f32);
         #[cfg(feature = "net")]
         if self.ava.hub.on {
             ava::browser::update(self, env);
@@ -565,25 +771,24 @@ impl FrontEnd {
             ava::session::players::update(self);
         }
         ava::options::saved(self, env);
+        if self.ava.hub.on {
+            ava::ridernet::update(self, env);
+        }
         ava::maps::update(self, env);
         ava::mods::update(self, env);
-        flow::level_start_update(self, env);
-        if !self.fader_by_ride {
-            self.fader.step(dt as f32);
-        }
-        if std::mem::take(&mut self.movie_finished_latch) {
-            self.note("MovieFinishedPlaybackMessage (0xF7067BBE): A_GameMovie");
-            self.game_actions.push(("GameMovie".into(), ActionParam::default()));
-        }
-        flow::load_latches(self, env);
-        progression::pending_navigation(self, env);
-        if held && self.movie.is_some() {
+        self.achievements_port_update(env, dt as f32);
+        if head.held && self.movie.is_some() {
             self.movie_seen = true;
             if std::mem::take(&mut self.movie_end) {
                 self.movie_finished(env);
             }
         }
     }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct UpdateHead {
+    held: bool,
 }
 
 #[cfg(test)]

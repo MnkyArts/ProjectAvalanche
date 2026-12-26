@@ -298,7 +298,7 @@ pub fn load_map_level(big_root: &Path, m: &ResolvedMap, gear_mix: f32) -> Result
     let gates = Gates::new(checkpoints, finish, limit);
     let start_y = world.starts.get(drop).and_then(|d| d.slot(0)).map(|(p, _)| p.y);
     let course = start_y.zip(world.end_locator).map(|(start_y, e)| Course { start_y, end_y: e.y });
-    let setup = EventSetup::new(None, course);
+    let setup = EventSetup { start_y: start_y.unwrap_or(0.0), ..EventSetup::new(None, course) };
     let map_volumes = def.checkpoints.len() + def.triggers.len() + def.deaths.len() + usize::from(def.finish.is_some());
     let entities = entities::place_entities(&mut world.triggers, big_root, def, &m.objects, map_volumes)
         .with_context(|| format!("{}: its entities", m.map.id))?;

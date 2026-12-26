@@ -2,6 +2,7 @@ use anyhow::{Context, Result};
 use ssx_assets::port_options::ButtonIcons;
 use ssx_formats::t3db::LocStrings;
 
+use super::locale;
 use crate::fs::FileSource;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -36,18 +37,6 @@ impl Language {
     pub fn font_region(self) -> &'static str {
         if self == Language::Japanese { "jp" } else { "na" }
     }
-
-    fn settings(self) -> [u32; 14] {
-        const T: [[u32; 14]; 6] = [
-            [0x0, 0x4, 0xA, 0x16, 0x1D, 0x1D, 0x25, 0x25, 0x26, 0x28, 0x2E, 0x32, 0x32, 0x32],
-            [0x2, 0x6, 0xA, 0x15, 0x1D, 0x1D, 0x25, 0x25, 0x27, 0x28, 0x2E, 0x33, 0x33, 0x33],
-            [0x1, 0x5, 0xE, 0x19, 0x20, 0x20, 0x25, 0x25, 0x27, 0x2B, 0x2E, 0x33, 0x33, 0x33],
-            [0x2, 0x6, 0xB, 0x17, 0x20, 0x20, 0x25, 0x25, 0x26, 0x2C, 0x2E, 0x33, 0x33, 0x33],
-            [0x1, 0x5, 0xB, 0x15, 0x20, 0x20, 0x25, 0x25, 0x26, 0x2D, 0x2E, 0x31, 0x31, 0x31],
-            [0x0, 0x4, 0xB, 0x15, 0x20, 0x20, 0x25, 0x25, 0x26, 0x2D, 0x2E, 0x31, 0x31, 0x31],
-        ];
-        T[self as usize]
-    }
 }
 
 pub const PS3_SUFFIX: &str = "_PS3";
@@ -73,7 +62,7 @@ impl Localization {
         Ok(Localization {
             language,
             strings,
-            settings: language.settings(),
+            settings: locale::settings(language),
             missing: Default::default(),
             package_hashes: Default::default(),
             port_hashes: Default::default(),
@@ -105,12 +94,12 @@ impl Localization {
         refused
     }
 
-    #[cfg(test)]
-    pub(crate) fn empty(language: Language) -> Self {
+    #[cfg(any(test, feature = "testkit"))]
+    pub fn empty(language: Language) -> Self {
         Localization {
             language,
             strings: Default::default(),
-            settings: language.settings(),
+            settings: locale::settings(language),
             missing: Default::default(),
             package_hashes: Default::default(),
             port_hashes: Default::default(),
@@ -207,39 +196,49 @@ impl Localization {
     }
 
     pub fn int(&self, v: i64) -> String {
-        let m = v.unsigned_abs();
+        let m = v.wrapping_abs();
         let text = if m < 1_000_000_000 {
-            group(&m.to_string(), self.thousands())
+            group(&(m as i32).to_string(), self.digit_separator())
         } else {
-            let n = m as f32 * f32::from_bits(0x3089_705F);
-            let suffix = self.find("TXT_CURRENCY_BILLIONS").unwrap_or_else(|| "TXT_CURRENCY_BILLIONS".into());
-            format!("{} {suffix}", self.number(f64::from(n), 1))
+            self.billions((m as f64) as f32, self.find_billions())
+        };
+        if v < 0 { format!("-{text}") } else { text }
+    }
+
+    pub fn int32(&self, v: i32) -> String {
+        let m = v.wrapping_abs();
+        let text = if m < 1_000_000_000 {
+            group(&m.to_string(), self.digit_separator())
+        } else {
+            self.billions(f64::from(m) as f32, self.find_billions())
         };
         if v < 0 { format!("-{text}") } else { text }
     }
 
     pub fn abbreviated_int(&mut self, v: u32) -> String {
         if v < 1_000_000_000 {
-            let sep = match self.setting(0) {
-                0 => Some(','),
-                1 => Some('.'),
-                2 => Some(' '),
-                _ => None,
-            };
-            return group(&v.to_string(), sep);
+            return group(&v.to_string(), self.digit_separator());
         }
-        let n = v as f32 * f32::from_bits(0x3089_705F);
         let suffix = self.text("TXT_CURRENCY_BILLIONS");
+        self.billions(f64::from(v) as f32, suffix)
+    }
+
+    fn digit_separator(&self) -> Option<char> {
+        match self.setting(0) {
+            0 => Some(','),
+            1 => Some('.'),
+            2 => Some(' '),
+            _ => None,
+        }
+    }
+
+    fn billions(&self, magnitude: f32, suffix: String) -> String {
+        let n = magnitude * f32::from_bits(0x3089_705F);
         format!("{} {suffix}", self.number(f64::from(n), 1))
     }
 
-    fn thousands(&self) -> Option<char> {
-        match self.setting(1) {
-            4 => Some(','),
-            5 => Some('.'),
-            6 | 9 => Some(' '),
-            _ => None,
-        }
+    fn find_billions(&self) -> String {
+        self.find("TXT_CURRENCY_BILLIONS").unwrap_or_else(|| "TXT_CURRENCY_BILLIONS".into())
     }
 
     pub fn number(&self, v: f64, decimals: u8) -> String {
@@ -279,7 +278,7 @@ impl Localization {
 
     pub fn speed(&self, metres_per_second: f32) -> String {
         let k = if self.metric() { 3.6 } else { 2.236_936_3 };
-        self.int((metres_per_second * k) as i32 as i64)
+        self.int32((metres_per_second * k) as i32)
     }
 
     pub fn speed_unit(&mut self) -> String {
@@ -321,9 +320,15 @@ impl Localization {
 
     pub fn currency(&mut self, v: i64, include_symbol: bool) -> String {
         let n = self.int(v);
-        if !include_symbol {
-            return n;
-        }
+        if include_symbol { self.with_symbol(n) } else { n }
+    }
+
+    pub fn currency32(&mut self, v: i32, include_symbol: bool) -> String {
+        let n = self.int32(v);
+        if include_symbol { self.with_symbol(n) } else { n }
+    }
+
+    fn with_symbol(&mut self, n: String) -> String {
         let symbol = self.text("TXT_DOLLAR");
         match self.setting(11) {
             0x31 => format!("{symbol} {n}"),
@@ -770,7 +775,7 @@ mod tests {
         Localization {
             language,
             strings: Default::default(),
-            settings: language.settings(),
+            settings: locale::settings(language),
             missing: Default::default(),
             package_hashes: Default::default(),
             port_hashes: Default::default(),
@@ -840,6 +845,93 @@ mod tests {
         let mut de = loc(Language::German);
         assert_eq!(de.abbreviated_int(1234), "1.234");
         assert_eq!(de.abbreviated_int(1_000_000_000), "1,0 TXT_CURRENCY_BILLIONS");
+    }
+
+    #[test]
+    fn formats_5_and_6_in_every_languages_column() {
+        let by_language = [
+            (
+                Language::English,
+                [
+                    "TXT_DOLLAR1,234,567",
+                    "TXT_DOLLAR-1.5 TXT_CURRENCY_BILLIONS",
+                    "3.0 TXT_CURRENCY_BILLIONS",
+                    "--2,147,483,648",
+                    "-2.1 TXT_CURRENCY_BILLIONS",
+                ],
+            ),
+            (
+                Language::French,
+                [
+                    "1 234 567 TXT_DOLLAR",
+                    "-1,5 TXT_CURRENCY_BILLIONS TXT_DOLLAR",
+                    "3,0 TXT_CURRENCY_BILLIONS",
+                    "--2 147 483 648",
+                    "-2,1 TXT_CURRENCY_BILLIONS",
+                ],
+            ),
+            (
+                Language::German,
+                [
+                    "1.234.567 TXT_DOLLAR",
+                    "-1,5 TXT_CURRENCY_BILLIONS TXT_DOLLAR",
+                    "3,0 TXT_CURRENCY_BILLIONS",
+                    "--2.147.483.648",
+                    "-2,1 TXT_CURRENCY_BILLIONS",
+                ],
+            ),
+            (
+                Language::Spanish,
+                [
+                    "1 234 567 TXT_DOLLAR",
+                    "-1,5 TXT_CURRENCY_BILLIONS TXT_DOLLAR",
+                    "3,0 TXT_CURRENCY_BILLIONS",
+                    "--2 147 483 648",
+                    "-2,1 TXT_CURRENCY_BILLIONS",
+                ],
+            ),
+            (
+                Language::Italian,
+                [
+                    "TXT_DOLLAR 1.234.567",
+                    "TXT_DOLLAR -1,5 TXT_CURRENCY_BILLIONS",
+                    "3,0 TXT_CURRENCY_BILLIONS",
+                    "--2.147.483.648",
+                    "-2,1 TXT_CURRENCY_BILLIONS",
+                ],
+            ),
+            (
+                Language::Japanese,
+                [
+                    "TXT_DOLLAR 1,234,567",
+                    "TXT_DOLLAR -1.5 TXT_CURRENCY_BILLIONS",
+                    "3.0 TXT_CURRENCY_BILLIONS",
+                    "--2,147,483,648",
+                    "-2.1 TXT_CURRENCY_BILLIONS",
+                ],
+            ),
+        ];
+        for (language, expected) in by_language {
+            let mut l = loc(language);
+            let got = [
+                l.currency32(1_234_567, true),
+                l.currency(-1_500_000_000, true),
+                l.abbreviated_int(3_000_000_000),
+                l.int32(i32::MIN),
+                l.int(i64::from(i32::MIN)),
+            ];
+            assert_eq!(got, expected.map(String::from), "{language:?}");
+            assert_eq!(
+                (l.int(i64::MIN), l.currency32(-7, false), l.int(999)),
+                ("-0".into(), "-7".into(), "999".into())
+            );
+        }
+        let en = loc(Language::English);
+        assert_eq!(en.int((1 << 60) + (1 << 36) + 1), "1,152,921,472.0 TXT_CURRENCY_BILLIONS");
+        assert_eq!(en.int(i64::MAX), "9,223,371,776.0 TXT_CURRENCY_BILLIONS");
+        assert_eq!(en.int(-999_999_999), "-999,999,999");
+        assert_eq!(en.int32(i32::MAX), "2.1 TXT_CURRENCY_BILLIONS");
+        assert_eq!(en.speed(-10.0), "-36");
     }
 
     #[test]

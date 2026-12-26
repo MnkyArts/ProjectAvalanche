@@ -175,8 +175,12 @@ fn base_file(big_root: &Path, rel: &str) -> Option<PathBuf> {
 }
 
 pub fn find(big_root: &Path, rel: &str) -> Option<PathBuf> {
+    find_in(&overlays(), big_root, rel)
+}
+
+pub fn find_in(roots: &[PathBuf], big_root: &Path, rel: &str) -> Option<PathBuf> {
     let rel = checked(rel)?;
-    overlays()
+    roots
         .iter()
         .find_map(|r| overlay_file(r, &rel))
         .or_else(|| title_update_file(&rel))
@@ -237,15 +241,43 @@ pub fn read(big_root: &Path, rel: &str) -> std::io::Result<Vec<u8>> {
 
 pub fn files_in(big_root: &Path, rel: &str, extension: &str) -> Vec<PathBuf> {
     let Some(rel) = checked(rel) else { return Vec::new() };
+    let mut dirs: Vec<PathBuf> =
+        overlays().iter().flat_map(|r| [r.join(&rel), r.join("bootcache").join(&rel)]).collect();
+    dirs.extend(base_dirs(big_root, &rel));
+    files_of(dirs, extension)
+}
+
+pub fn package_files_in(root: &Path, rel: &str, extension: &str) -> Vec<PathBuf> {
+    let Some(rel) = checked(rel) else { return Vec::new() };
+    files_of(vec![root.join(&rel), root.join("bootcache").join(&rel)], extension)
+}
+
+pub fn base_files_in(big_root: &Path, rel: &str, extension: &str) -> Vec<PathBuf> {
+    let Some(rel) = checked(rel) else { return Vec::new() };
+    files_of(base_dirs(big_root, &rel), extension)
+}
+
+pub fn disc_files_in(big_root: &Path, rel: &str, extension: &str) -> Vec<PathBuf> {
+    let Some(rel) = checked(rel) else { return Vec::new() };
+    files_of(disc_dirs(big_root, &rel), extension)
+}
+
+fn base_dirs(big_root: &Path, rel: &str) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> =
+        title_update().into_iter().flat_map(|r| [r.join(rel), r.join("bootcache").join(rel)]).collect();
+    dirs.extend(disc_dirs(big_root, rel));
+    dirs
+}
+
+fn disc_dirs(big_root: &Path, rel: &str) -> Vec<PathBuf> {
+    let mut dirs = vec![big_root.join(rel)];
+    dirs.extend(archives(big_root).into_iter().map(|a| a.join(rel)));
+    dirs
+}
+
+fn files_of(dirs: Vec<PathBuf>, extension: &str) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = Vec::new();
     let mut seen: std::collections::BTreeSet<PathBuf> = std::collections::BTreeSet::new();
-    let mut dirs: Vec<PathBuf> = overlays()
-        .iter()
-        .flat_map(|r| [r.join(&rel), r.join("bootcache").join(&rel)])
-        .chain(title_update().into_iter().flat_map(|r| [r.join(&rel), r.join("bootcache").join(&rel)]))
-        .collect();
-    dirs.push(big_root.join(&rel));
-    dirs.extend(archives(big_root).into_iter().map(|a| a.join(&rel)));
     for dir in dirs {
         let Ok(read) = std::fs::read_dir(&dir) else { continue };
         let mut files: Vec<PathBuf> = read

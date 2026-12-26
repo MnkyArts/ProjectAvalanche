@@ -469,7 +469,7 @@ mod tests {
     fn rig(name: &str) -> Rig {
         Rig {
             name: name.into(),
-            skeleton: Skeleton { name: name.into(), joints: Vec::new() },
+            skeleton: Skeleton { name: name.into(), joints: Vec::new(), traj_joint: None },
             defaults: HashMap::new(),
         }
     }

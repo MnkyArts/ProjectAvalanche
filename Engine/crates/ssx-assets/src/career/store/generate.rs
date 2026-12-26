@@ -10,8 +10,47 @@ pub struct Roll<'a> {
     pub stats: Option<&'a [(i64, u8)]>,
 }
 
+static ZERO_TEMPLATE: StoreTemplate = StoreTemplate {
+    key: 0,
+    title: String::new(),
+    slot: 0,
+    kind: 0,
+    stats: Vec::new(),
+    price_scale: 0.0,
+    charlock_chance: 0,
+    bonus_chance: 0,
+    min_level: 0,
+    max_level: 0,
+    min_rarity: 0,
+    max_rarity: 0,
+    fixed_points: 0,
+    bonus_stats: Vec::new(),
+    descriptions: Vec::new(),
+    members: Vec::new(),
+};
+
+#[derive(Clone, Copy, Debug)]
+enum Rows<'g> {
+    All,
+    Design(Option<&'g [(i64, u8)]>),
+}
+
+struct Fill<'a> {
+    req: &'a Request,
+    t: &'a StoreTemplate,
+    given: Option<([(i64, u8); 6], bool)>,
+    now_ms: i64,
+}
+
 fn scale(value: i64, factor: f32) -> i64 {
     ((value as f32) * factor).floor() as i64
+}
+
+fn geotag_bounds(gcpc: u32, spread: i64) -> (i64, i64) {
+    let (price, spread) = (gcpc as i32, spread as i32);
+    let low = price.wrapping_sub(spread).max(0);
+    let high = price.wrapping_add(spread).max(low);
+    (i64::from(low), i64::from(high))
 }
 
 pub(super) fn template_fits(t: &StoreTemplate, slot: i64, level: i64, rarity: i64) -> bool {
@@ -38,41 +77,50 @@ pub fn score(data: &StoreData, item: &StoreItem) -> i64 {
 }
 
 impl Store {
-    fn choose_template(
+    fn choose_template<'d>(
         &mut self,
-        data: &StoreData,
+        data: &'d StoreData,
         ctx: &StoreContext,
         kind: i64,
         slot: i64,
         (level, rarity): (i64, i64),
-        given: Option<&[(i64, u8)]>,
-    ) -> Option<u32> {
+        rows: Rows<'_>,
+    ) -> Option<(u32, &'d StoreTemplate)> {
         let mut slot = slot;
         if kind == KIND_GEAR && slot == SLOT_ANY {
             let blocked = ctx.equipped_gear | ctx.unk_gear_mask;
             let have = ctx.gear_types | ctx.required_gear;
             let free: Vec<i64> = (0..15).filter(|&s| blocked & (1 << s) == 0 && have & (1 << s) != 0).collect();
-            slot = if free.is_empty() { 3 } else { free[self.rng.pick(free.len())] };
+            slot = free.get(self.rng.pick(free.len())).copied().unwrap_or(3);
         }
-        let mut candidates = Vec::new();
-        for key in data.group(kind) {
-            let Some(t) = data.templates.get(key) else { continue };
+        let mut candidates: Vec<(u32, &StoreTemplate)> = Vec::new();
+        for &key in data.group(kind) {
+            let t = match (data.templates.get(&key), rows) {
+                (Some(t), _) => t,
+                (None, Rows::All) => &ZERO_TEMPLATE,
+                // PORT(choice): a design (a package's run-time item or restock design, `made`) draws only the rows that
+                // name a template: it is made from a template of its base's kind and takes that template's stats; the
+                // console's search had no designs and drew every passing row, one whose key names no equipment
+                // collection too (it then writes that key at 0x82520B84 and the generator makes the zero-template
+                // record from the empty container 0x8313F3E0 gives it).
+                (None, Rows::Design(_)) => continue,
+            };
             let fits = template_fits(t, slot, level, rarity);
             let gear_ok = kind != KIND_BOOST
                 || t.stats.iter().find_map(|&s| stat_gear_type(s)).is_none_or(|g| ctx.equipped_gear & (1 << g) != 0);
-            let takes = given.is_none_or(|g| super::made::given_stats(data, t, level, rarity, g).is_ok());
+            let takes = match rows {
+                Rows::Design(Some(g)) => super::made::given_stats(data, t, level, rarity, g).is_ok(),
+                Rows::Design(None) | Rows::All => true,
+            };
             if fits && gear_ok && takes {
-                candidates.push(*key);
+                candidates.push((key, t));
             }
         }
-        if candidates.is_empty() {
-            return None;
-        }
-        Some(candidates[self.rng.pick(candidates.len())])
+        candidates.get(self.rng.pick(candidates.len())).copied()
     }
 
-    fn choose_descriptions(&mut self, data: &StoreData, ctx: &StoreContext, item: &mut StoreItem) {
-        if let Some(t) = data.templates.get(&item.template).filter(|t| !t.descriptions.is_empty()) {
+    fn choose_descriptions(&mut self, data: &StoreData, ctx: &StoreContext, t: &StoreTemplate, item: &mut StoreItem) {
+        if !t.descriptions.is_empty() {
             for (i, &d) in t.descriptions.iter().take(2).enumerate() {
                 item.descriptions[i] = d;
             }
@@ -116,6 +164,45 @@ impl Store {
         req: &Request,
         now_ms: i64,
     ) -> Option<u32> {
+        let list = self.stock.get_mut(kind)?;
+        let at = list.len();
+        list.push(StoreItem { id: u32::MAX, wall_id: -1, ..Default::default() });
+        let level = if req.level < 0 { ctx.level } else { req.level };
+        let rarity = self.rarity(data, ctx, req);
+        if let Some(record) = self.stock[kind].get_mut(at) {
+            (record.level, record.rarity) = (level, rarity);
+        }
+        let Some((key, t)) = self.choose_template(data, ctx, kind as i64, req.slot, (level, rarity), Rows::All) else {
+            // PORT(choice): a search that finds no row makes nothing: the record the push above stocked is taken out
+            // again, the counter +0xE0 and the shown list stay as they were, the draws made before the search (the
+            // rarity's at 0x825230E8, a gear request's slot pick at 0x825207D0) stay made. So every stock record has an
+            // id and its template's values, the shown list names only those, and the save meets none of it (only the
+            // purchase inserts a row, 0x825245E4). The console has no such path: the search 0x82520650 reads address 0
+            // at 0x82520B60 (the empty candidate vector's begin pointer; unmapped, the image's first section starts at
+            // 0x82000400, and nothing in the image handles the fault) with the record in the stock, its id the
+            // constructor's −1 (0x8239F4E4) and its source 2 (0x8239F4F0), its level and rarity written, no id from
+            // the counter (0x825231AC comes later) and no shown entry (0x82523FB8 comes later); kept, such a record
+            // would reach the shown list as {−1, 2} by `Store_Refresh`'s count (0x8252435C reads +0x54 / +0x58 of a
+            // stock record at the rider's level, 0x82524334, that passes the rider check 0x82521478).
+            self.stock[kind].truncate(at);
+            return None;
+        };
+        let id = self.next_id;
+        self.next_id = id.wrapping_add(1);
+        let mut item = self.stock[kind].get_mut(at).map(std::mem::take).unwrap_or_default();
+        (item.id, item.template) = (id, key);
+        self.fill(data, ctx, Fill { req, t, given: None, now_ms }, &mut item);
+        if kind as i64 == KIND_SUIT {
+            item.level = 0;
+        }
+        if let Some(record) = self.stock[kind].get_mut(at) {
+            *record = item;
+        }
+        self.offered[kind].push(id);
+        Some(id)
+    }
+
+    fn rarity(&mut self, data: &StoreData, ctx: &StoreContext, req: &Request) -> i64 {
         let tb = &data.tables;
         let roll = self.rng.below_i(1000);
         let mut rarity = 0;
@@ -130,14 +217,7 @@ impl Store {
         // PORT(choice): a package's rarity floor raises the request's +0xC (`min_rarity`), which 0x82522FB8 already
         // applies after its draw, so the draw and every later one stay the game's; the console's requests carry a
         // normal offer's 0 or a special's `info` 0x48D83C1E = 4.
-        let rarity = rarity.max(req.min_rarity.max(ctx.rarity_floor));
-        let mut item = self.made_with(data, ctx, kind, req, Roll { rarity, stats: None }, now_ms)?;
-        item.id = self.next_id;
-        self.next_id += 1;
-        let id = item.id;
-        self.stock[kind].push(item);
-        self.offered[kind].push(id);
-        Some(id)
+        rarity.max(req.min_rarity.max(ctx.rarity_floor))
     }
 
     pub(super) fn made_with(
@@ -149,17 +229,23 @@ impl Store {
         roll: Roll<'_>,
         now_ms: i64,
     ) -> Option<StoreItem> {
-        let tb = &data.tables;
-        let mut item = StoreItem {
-            level: if req.level < 0 { ctx.level } else { req.level },
-            rarity: roll.rarity,
-            wall_id: -1,
-            stats: [(-1, 0); 6],
-            ..Default::default()
+        let level = if req.level < 0 { ctx.level } else { req.level };
+        let rows = Rows::Design(roll.stats);
+        let (key, t) = self.choose_template(data, ctx, kind as i64, req.slot, (level, roll.rarity), rows)?;
+        let given = match roll.stats {
+            Some(g) => Some(super::made::given_stats(data, t, level, roll.rarity, g).ok()?),
+            None => None,
         };
-        item.template =
-            self.choose_template(data, ctx, kind as i64, req.slot, (item.level, item.rarity), roll.stats)?;
-        let t = data.templates.get(&item.template)?;
+        let mut item = StoreItem { template: key, level, rarity: roll.rarity, wall_id: -1, ..Default::default() };
+        self.fill(data, ctx, Fill { req, t, given, now_ms }, &mut item);
+        if kind as i64 == KIND_SUIT {
+            item.level = 0;
+        }
+        Some(item)
+    }
+
+    fn fill(&mut self, data: &StoreData, ctx: &StoreContext, f: Fill<'_>, item: &mut StoreItem) {
+        let (tb, t, req, now_ms) = (&data.tables, f.t, f.req, f.now_ms);
         item.kind = t.kind;
         item.special = req.special;
         item.slot = t.slot;
@@ -188,6 +274,7 @@ impl Store {
         let fixed = t.fixed_points > 0;
         let mut points = if fixed { t.fixed_points } else { self.rng.range(lo, hi) };
         let n = t.stats.len().min(6);
+        item.stats = [(-1, 0); 6];
         for (i, &s) in t.stats.iter().take(6).enumerate() {
             item.stats[i] = (s, 0);
         }
@@ -242,26 +329,29 @@ impl Store {
                 }
             }
         }
-        if let Some(given) = roll.stats {
-            (item.stats, bonus) = super::made::given_stats(data, t, item.level, item.rarity, given).ok()?;
+        if let Some(given) = f.given {
+            (item.stats, bonus) = given;
         }
-        let sc = score(data, &item);
+        let sc = score(data, item);
         if item.kind < 5 {
-            self.choose_descriptions(data, ctx, &mut item);
+            self.choose_descriptions(data, ctx, t, item);
         }
-        item.cost = self.price(data, &item, sc, li, bonus);
+        item.cost = self.price(data, ctx, item, t, (sc, li), bonus);
         for (i, &c) in tb.name_variants.iter().enumerate() {
             item.name_format[i] = self.rng.pick(c.max(0) as usize) as i64;
         }
-        if kind as i64 == KIND_SUIT {
-            item.level = 0;
-        }
-        Some(item)
     }
 
-    fn price(&mut self, data: &StoreData, item: &StoreItem, score: i64, level_index: usize, bonus: bool) -> i64 {
+    fn price(
+        &mut self,
+        data: &StoreData,
+        ctx: &StoreContext,
+        item: &StoreItem,
+        t: &StoreTemplate,
+        (score, level_index): (i64, usize),
+        bonus: bool,
+    ) -> i64 {
         let tb = &data.tables;
-        let Some(t) = data.templates.get(&item.template) else { return 100 };
         let n = tb.prices.len().max(1) as i64;
         let idx = (n * score / 100).min(n - 1);
         let lo_pct = (100 / n) * idx;
@@ -270,9 +360,19 @@ impl Store {
         let base = (pmax - pmin) * (score - lo_pct) / (hi_pct - lo_pct).max(1) + pmin;
         let si = if item.kind == KIND_SUIT { 5 } else { level_index };
         let spread = tb.price_spread.get(si.min(tb.price_spread.len().saturating_sub(1))).copied().unwrap_or(0);
-        // TODO(guess): a geotag offer (only with the geotag server's configuration) is priced from the server's table (0x824408D0[level][rarity] ± spread); the port prices it like the others; settle: the server configuration (+0xBFD0), gone with EA's servers.
-        let lo = (base - spread).max(pmin).min(pmax);
-        let hi = (base + spread).max(lo).min(pmax);
+        let configured = ctx.geotags.as_ref().filter(|_| item.kind == KIND_GEOTAG);
+        let (lo, hi) = match configured.and_then(|prices| prices.price(item.level, item.rarity)) {
+            Some(gcpc) => geotag_bounds(gcpc, spread),
+            // PORT(choice): a geotag offer whose level or rarity the configuration's table does not have is priced as
+            // without a configuration (the bucket's clamps, 0x82523C6C…0x82523CB0): the table is the service's answer,
+            // kept when it covers every rider level (`Config::accept` in ssx-ui), and an offer's rarity can pass its
+            // qualities. The console indexed the table with no bound and took whatever word lay past its end
+            // (0x824408F0…0x8244090C).
+            None => {
+                let lo = (base - spread).max(pmin).min(pmax);
+                (lo, (base + spread).max(lo).min(pmax))
+            }
+        };
         let mut price = self.rng.range(lo, hi).max(100);
         if item.kind != KIND_GEOTAG {
             price = scale(price, t.price_scale);
@@ -286,3 +386,8 @@ impl Store {
         (price / 100 * 100).max(100)
     }
 }
+
+#[cfg(test)]
+mod geotag_tests;
+#[cfg(test)]
+mod tests;

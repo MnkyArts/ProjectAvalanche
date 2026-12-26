@@ -63,11 +63,14 @@ fn race(rivals: Vec<u32>) -> EventManager {
         places: None,
         goal: None,
         course: Some(Course { start_y: 0.0, end_y: -900.0 }),
+        start_y: 0.0,
         force_descent_in_air: false,
         objectives: None,
         message: Default::default(),
         time_up_result: false,
         free_ride: false,
+        global_event: false,
+        head_to_head: false,
     };
     EventManager::new(setup)
 }
@@ -465,6 +468,7 @@ fn the_launched_event_is_the_level_event() {
         places: None,
         goal: None,
         quick_select: false,
+        generated: None,
     };
     let events = [
         event("exp_x_drop_7_race", 1, EventType::RaceGhosts, [11, 12, 13]),
@@ -488,7 +492,8 @@ fn a_racers_race_clock_is_written_while_it_runs_unfinished() {
     let mut timer = DeathTimer::default();
     let racer = |y: f32, end: bool| {
         let mut i = inputs(-10.0, false, false);
-        i.racers[0] = Some(RacerInput { y, touching_end: end, points: 0.0, trigger_wipeout: false, in_air: false });
+        i.racers[0] =
+            Some(RacerInput { y: Some(y), touching_end: end, points: 0.0, trigger_wipeout: false, in_air: false });
         i
     };
     m.update(&mut timer, &racer(0.0, false));
@@ -524,8 +529,13 @@ fn an_unfinished_trick_bot_is_projected_from_its_points_at_the_results() {
     let mut timer = DeathTimer::default();
     let frame = |player_y: f32, end: bool, allow: bool, bot_y: f32, bot_points: f32| {
         let mut i = EventInputs { points: 450_000.0, ..inputs(player_y, end, allow) };
-        let bot =
-            RacerInput { y: bot_y, touching_end: false, points: bot_points, trigger_wipeout: false, in_air: false };
+        let bot = RacerInput {
+            y: Some(bot_y),
+            touching_end: false,
+            points: bot_points,
+            trigger_wipeout: false,
+            in_air: false,
+        };
         i.racers[0] = Some(bot);
         i
     };
@@ -654,8 +664,13 @@ fn a_races_split_from_index_one_writes_the_gap_to_the_lowest_racer() {
     let frame = |y: f32, racers: &[f32]| {
         let mut i = inputs(y, false, false);
         for (k, &r) in racers.iter().enumerate() {
-            i.racers[k] =
-                Some(RacerInput { y: r, touching_end: false, points: 0.0, trigger_wipeout: false, in_air: false });
+            i.racers[k] = Some(RacerInput {
+                y: Some(r),
+                touching_end: false,
+                points: 0.0,
+                trigger_wipeout: false,
+                in_air: false,
+            });
         }
         i
     };
@@ -692,7 +707,8 @@ fn a_racers_descent_lead_is_its_clamped_descent_less_the_players() {
     let mut timer = DeathTimer::default();
     let frame = |y: f32, r: f32, end: bool| {
         let mut i = inputs(y, false, false);
-        i.racers[0] = Some(RacerInput { y: r, touching_end: end, points: 0.0, trigger_wipeout: false, in_air: false });
+        i.racers[0] =
+            Some(RacerInput { y: Some(r), touching_end: end, points: 0.0, trigger_wipeout: false, in_air: false });
         i
     };
     m.update(&mut timer, &frame(-10.0, -30.0, false));
@@ -739,4 +755,98 @@ fn a_held_rewind_puts_back_the_time_it_went_back() {
     for ((.., clock), n) in [(game, 151.0), (fast, 91.0), (slow, 241.0)] {
         assert!((clock - n * dt).abs() < 1e-3, "{clock} vs {}", n * dt);
     }
+}
+
+#[test]
+fn a_failed_bots_run_has_no_racers_and_place_0() {
+    let setup = EventSetup {
+        event_type: Some(EventType::TrickBots),
+        results: Some(ResultsFlow::WorldTour),
+        course: Some(Course { start_y: 0.0, end_y: -1000.0 }),
+        ..EventSetup::default()
+    };
+    let mut m = EventManager::new(setup);
+    let mut timer = DeathTimer::default();
+    let mut i = EventInputs { points: 100.0, ..inputs(-10.0, false, false) };
+    i.racers[0] = Some(RacerInput {
+        y: Some(-100.0),
+        touching_end: false,
+        points: 5_000.0,
+        trigger_wipeout: false,
+        in_air: false,
+    });
+    m.on_trigger_race_start(&mut timer);
+    m.update(&mut timer, &i);
+    assert_eq!(m.racers.len(), 1, "the bot is a racer of the run");
+    timer.on_rider_dead(&RiderDead { by_death_volume: true, ..RiderDead::default() }, false, 0, false);
+    let ends = (0..200).find(|_| m.update(&mut timer, &i).timer == Some(DeathTimerEvent::EventEnds));
+    assert!(ends.is_some(), "the death ends the event");
+    let r = m.result.as_ref().expect("a failed result");
+    assert!(r.failed);
+    assert_eq!((r.place, r.rivals.len(), r.rank), (0, 0, None));
+    assert_eq!(r.points, 100);
+}
+
+#[test]
+fn the_result_records_clamp_keeps_minus_one() {
+    assert_eq!(update::result_word(0), 0);
+    assert_eq!(update::result_word(0x7FFF_FFFF), 0x7FFF_FFFF);
+    assert_eq!(update::result_word(0x8000_0000), 0x7FFF_FFFF);
+    assert_eq!(update::result_word(0xFFFF_FFFE), 0x7FFF_FFFF);
+    assert_eq!(update::result_word(u32::MAX), u32::MAX);
+    let word = |f: f32| update::result_word(f as i64 as u32);
+    assert_eq!((word(-1.0), word(-2.0), word(4_294_967_808.0)), (u32::MAX, 0x7FFF_FFFF, 512));
+}
+
+#[test]
+fn the_run_value_of_a_trick_drop_is_its_points() {
+    let m = EventManager::new(EventSetup::default());
+    for t in 0..=2 {
+        assert_eq!(m.run_value(t, 12_345.9, 7.0, 0.0), 12_345);
+    }
+    assert_eq!(m.run_value(0, -1.0, 0.0, 0.0), u32::MAX);
+    assert_eq!(m.run_value(1, f32::NAN, 0.0, 0.0), 0);
+}
+
+#[test]
+fn the_run_value_of_a_survive_drop_is_its_descent_with_the_loops() {
+    let course = Course { start_y: 100.0, end_y: -900.0 };
+    let mut m = EventManager::new(EventSetup { course: Some(course), ..Default::default() });
+    assert_eq!(m.run_value(3, 0.0, 250.5, 0.0), 250_500);
+    m.loops = 2;
+    assert_eq!(m.run_value(4, 0.0, 250.5, 0.0), 2_250_500);
+}
+
+#[test]
+fn the_run_value_of_a_race_is_its_clock_once_below_the_start() {
+    let course = Course { start_y: 100.0, end_y: -900.0 };
+    let mut m = EventManager::new(EventSetup { course: Some(course), ..Default::default() });
+    m.clock.seconds = 12.5;
+    for t in 5..=7 {
+        assert_eq!(m.run_value(t, 0.0, 0.0, 100.0), 360_000, "type {t} at the start");
+        assert_eq!(m.run_value(t, 0.0, 0.0, 99.0), 12_500, "type {t} below it");
+        assert_eq!(m.run_value(t, 0.0, 0.0, -2_000.0), 12_500, "type {t} below the end: the share is 1");
+    }
+    assert_eq!(m.run_value(5, 0.0, 0.0, f32::NAN), 12_500, "a NaN share becomes 1");
+    let mut m = EventManager::new(EventSetup { start_y: 40.0, ..Default::default() });
+    m.clock.seconds = 3.0;
+    assert_eq!(m.score_heights(), Course { start_y: 40.0, end_y: 0.0 });
+    assert_eq!((m.run_value(6, 0.0, 0.0, 41.0), m.run_value(6, 0.0, 0.0, 39.0)), (360_000, 3_000));
+}
+
+#[test]
+fn the_run_value_of_any_other_type_is_0() {
+    let mut m = EventManager::new(EventSetup::default());
+    m.clock.seconds = 9.0;
+    for t in [8, -1, 9, i32::MIN] {
+        assert_eq!(m.run_value(t, 500.0, 500.0, -10.0), 0);
+    }
+}
+
+#[test]
+fn the_race_share_is_clamped_as_the_fsel_chain_does() {
+    use super::update::race_share;
+    let c = Course { start_y: 0.0, end_y: -100.0 };
+    assert_eq!([race_share(c, 10.0), race_share(c, -25.0), race_share(c, -300.0)], [0.0, 0.25, 1.0]);
+    assert_eq!(race_share(Course { start_y: 5.0, end_y: 5.0 }, 0.0), 1.0);
 }

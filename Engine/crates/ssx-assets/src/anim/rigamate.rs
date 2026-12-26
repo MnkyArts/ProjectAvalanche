@@ -789,6 +789,7 @@ mod tests {
         let skeleton = Skeleton {
             name: "s".into(),
             joints: vec![SkeletonJoint { name: "root".into(), parent: None, unk_joint_type: 0 }],
+            traj_joint: None,
         };
         let program = Program {
             name: "p".into(),

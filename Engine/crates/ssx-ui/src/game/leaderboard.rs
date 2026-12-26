@@ -29,7 +29,7 @@ pub(crate) fn ghost_name(loc: &mut Localization, key: &str) -> String {
     cut_16(loc.text(key))
 }
 
-fn cut_16(mut t: String) -> String {
+pub(crate) fn cut_16(mut t: String) -> String {
     if t.len() > 16 {
         let mut end = 16;
         while !t.is_char_boundary(end) {
@@ -75,6 +75,7 @@ pub struct ExploreFrame<'a> {
     pub picture: &'a str,
     pub value: f32,
     pub own_best: Option<u32>,
+    pub friend: Option<&'a crate::game::records::rows::Row>,
 }
 
 impl ExploreLeaderboard {
@@ -94,7 +95,7 @@ impl ExploreLeaderboard {
     }
 
     pub fn update(&mut self, v: &mut UiValues, loc: &mut Localization, f: ExploreFrame) {
-        let ExploreFrame { event_type, player, picture, value, own_best } = f;
+        let ExploreFrame { event_type, player, picture, value, own_best, friend } = f;
         let mut list: Vec<Entry> = self
             .rivals
             .iter()
@@ -119,6 +120,9 @@ impl ExploreLeaderboard {
         }
         if let Some(best) = own_best {
             list.push(Entry { kind: 1, value: best as i32, name: cut_16(player.to_string()), picture: picture.into() });
+            sort_entries(&mut list, ascending, false);
+        } else if let Some(row) = friend {
+            list.push(Entry { kind: 1, value: row.value as i32, name: row.name.clone(), picture: row.picture.clone() });
             sort_entries(&mut list, ascending, false);
         }
         if place < self.rank && place < 3 {
@@ -187,8 +191,8 @@ pub fn race_update(
     event_type: EventType,
     player: &RaceEntrant,
     racers: &[RaceEntrant],
-    start_y: f32,
-    end_y: f32,
+    (start_y, end_y): (f32, f32),
+    head_to_head: bool,
 ) {
     let f = 500.0 + (start_y - end_y);
     let racing_value = |y: f32| {
@@ -199,10 +203,19 @@ pub fn race_update(
     };
     let (mut finished, mut racing) = (Vec::new(), Vec::new());
     for (kind, r) in std::iter::once((2u8, player)).chain(racers.iter().map(|r| (3u8, r))) {
-        let mut e = Entry { kind, value: -1, name: r.name.clone(), picture: r.picture.clone() };
+        let name = if kind == 3 { cut_16(r.name.clone()) } else { r.name.clone() };
+        let mut e = Entry { kind, value: -1, name, picture: r.picture.clone() };
         match (r.active || kind == 2, r.finish_ms) {
             (true, Some(ms)) => {
                 e.value = ms as i32;
+                if kind == 3 {
+                    e.name = if head_to_head {
+                        cut_16(loc.text("TXT_HUDMESSAGE_FINISHED"))
+                    } else {
+                        let with_unit = !matches!(event_type as i32, 5..=7);
+                        cut_16(value_text(loc, value_kind(event_type), e.value, with_unit))
+                    };
+                }
                 finished.push(e);
             }
             (true, None) => {
@@ -449,10 +462,10 @@ mod tests {
         };
         let player = r("me", None, 400.0);
         let racers = [r("a", None, 300.0), r("b", Some(61_000), -20.0), r("c", None, 1_200.0)];
-        race_update(&mut v, &mut loc, EventType::RaceGhosts, &player, &racers, 1_000.0, 0.0);
+        race_update(&mut v, &mut loc, EventType::RaceGhosts, &player, &racers, (1_000.0, 0.0), false);
         let rows = v.rows(id::LEADERBOARD).to_vec();
         let names: Vec<_> = rows.iter().map(|x| x.name.as_str()).collect();
-        assert_eq!(names, ["b", "a", "me", "c"]);
+        assert_eq!(names, ["01:01.00", "a", "me", "c"]);
         assert_eq!(rows.iter().map(|x| x.value).collect::<Vec<_>>(), [61_000, 800, 900, 1_500]);
         assert!(v.bool(id::EXPLORE_LEADERBOARD_IS_ACTIVE));
         assert!(rows[2].is_player);
@@ -471,11 +484,34 @@ mod tests {
         };
         let player = r("me", None, Some(400.0));
         let racers = [r("silver", Some(15_000), None), r("gold", Some(13_000), None), r("odd", None, None)];
-        race_update(&mut v, &mut loc, EventType::RaceGhosts, &player, &racers, 1_000.0, 0.0);
+        race_update(&mut v, &mut loc, EventType::RaceGhosts, &player, &racers, (1_000.0, 0.0), false);
         let rows = v.rows(id::LEADERBOARD).to_vec();
         let names: Vec<_> = rows.iter().map(|x| x.name.as_str()).collect();
-        assert_eq!(names, ["gold", "silver", "me", "odd"]);
+        assert_eq!(names, ["00:13.00", "00:15.00", "me", "odd"]);
         assert_eq!(rows.iter().map(|x| x.value).collect::<Vec<_>>(), [13_000, 15_000, 900, -1]);
+    }
+
+    #[test]
+    fn a_head_to_head_board_names_a_finished_rival_finished() {
+        let mut v = UiValues::new();
+        let mut loc = Localization::empty(Language::English);
+        let r = |name: &str, active: bool, finish_ms: Option<u32>, y: f32| RaceEntrant {
+            name: name.into(),
+            active,
+            finish_ms,
+            y: Some(y),
+            ..Default::default()
+        };
+        let player = r("me", true, Some(70_000), -10.0);
+        let racers = [r("rival", true, Some(64_500), -10.0), r("gone", false, Some(60_000), -10.0)];
+        race_update(&mut v, &mut loc, EventType::RaceGhosts, &player, &racers, (1_000.0, 0.0), true);
+        let rows = v.rows(id::LEADERBOARD).to_vec();
+        let names: Vec<_> = rows.iter().map(|x| (x.name.as_str(), x.value)).collect();
+        assert_eq!(names, [("TXT_HUDMESSAGE_F", 64_500), ("me", 70_000), ("gone", -1)]);
+        assert!(v.bool(id::EXPLORE_LEADERBOARD_IS_ACTIVE));
+        let mut w = UiValues::new();
+        race_update(&mut w, &mut loc, EventType::RaceGhosts, &player, &[], (1_000.0, 0.0), true);
+        assert!(!w.bool(id::EXPLORE_LEADERBOARD_IS_ACTIVE));
     }
 
     #[test]
@@ -493,6 +529,7 @@ mod tests {
             picture: pic,
             value,
             own_best: Some(500),
+            friend: None,
         };
         b.update(&mut v, &mut loc, frame(100.0));
         let rows = v.rows(id::LEADERBOARD);
@@ -517,7 +554,7 @@ mod tests {
             other => panic!("{other:?}"),
         }
         let mut b = ExploreLeaderboard { rivals: vec![("gold".into(), 900)], ..Default::default() };
-        b.update(&mut v, &mut loc, ExploreFrame { player: "me", own_best: None, ..frame(100.0) });
+        b.update(&mut v, &mut loc, ExploreFrame { player: "me", own_best: None, friend: None, ..frame(100.0) });
         assert_eq!(v.rows(id::LEADERBOARD).len(), 2);
     }
 
@@ -560,6 +597,7 @@ mod tests {
             picture: "",
             value,
             own_best: None,
+            friend: None,
         };
         b.update(&mut v, &mut loc, frame(400.0));
         assert!(v.bool(id::SPLITS_CALLOUT_ENABLED), "third of four: bronze");

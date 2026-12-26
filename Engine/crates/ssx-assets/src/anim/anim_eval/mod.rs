@@ -189,6 +189,7 @@ pub fn curve_weight(t: f32, curve: i64) -> f32 {
 }
 
 pub trait Controller: Send + Sync {
+    fn clone_box(&self) -> Box<dyn Controller>;
     fn update(&mut self, env: &Env, gs: &mut GameState, dt: f32);
     fn pose(&self, env: &Env, gs: &GameState, out: &mut AnimPose);
     fn time(&self) -> f32;
@@ -210,6 +211,12 @@ pub trait Controller: Send + Sync {
     fn exit(&mut self, _env: &Env, _gs: &GameState) {}
     fn delta(&self, _env: &Env, _gs: &GameState) -> Delta {
         Delta::Untraced
+    }
+}
+
+impl Clone for Box<dyn Controller> {
+    fn clone(&self) -> Self {
+        self.clone_box()
     }
 }
 
@@ -238,6 +245,7 @@ pub fn blend_on_rig(rig: &crate::anim_pose::PoseRig, blend: &Blend, elapsed: f32
     }
 }
 
+#[derive(Clone)]
 pub struct BlendInst {
     pub blend: Blend,
     pub elapsed: f32,
@@ -286,11 +294,15 @@ impl BlendInst {
     }
 }
 
+#[derive(Clone)]
 pub struct ModularInst {
     items: Vec<Box<dyn Controller>>,
 }
 
 impl Controller for ModularInst {
+    fn clone_box(&self) -> Box<dyn Controller> {
+        Box::new(self.clone())
+    }
     fn update(&mut self, env: &Env, gs: &mut GameState, dt: f32) {
         self.items.iter_mut().for_each(|i| i.update(env, gs, dt));
     }
@@ -311,9 +323,13 @@ impl Controller for ModularInst {
     }
 }
 
+#[derive(Clone)]
 pub struct EmptyInst;
 
 impl Controller for EmptyInst {
+    fn clone_box(&self) -> Box<dyn Controller> {
+        Box::new(self.clone())
+    }
     fn update(&mut self, _env: &Env, _gs: &mut GameState, _dt: f32) {}
     fn delta(&self, _env: &Env, _gs: &GameState) -> Delta {
         Delta::None

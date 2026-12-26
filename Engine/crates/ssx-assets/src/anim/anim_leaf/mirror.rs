@@ -10,12 +10,16 @@ pub fn mirrored_state(gs: &GameState, list: &[SigId], env: &Env) -> GameState {
     m
 }
 
+#[derive(Clone)]
 pub struct MirroredInst {
     sub: Box<dyn Controller>,
     list: Vec<SigId>,
 }
 
 impl Controller for MirroredInst {
+    fn clone_box(&self) -> Box<dyn Controller> {
+        Box::new(self.clone())
+    }
     fn update(&mut self, env: &Env, gs: &mut GameState, dt: f32) {
         let mut m = mirrored_state(gs, &self.list, env);
         self.sub.update(env, &mut m, dt);
@@ -66,6 +70,7 @@ impl Controller for MirroredInst {
     }
 }
 
+#[derive(Clone)]
 pub struct AutoMirrorInst {
     ctrl: CtrlId,
     chain: Vec<CtrlId>,
@@ -122,6 +127,9 @@ impl AutoMirrorInst {
 }
 
 impl Controller for AutoMirrorInst {
+    fn clone_box(&self) -> Box<dyn Controller> {
+        Box::new(self.clone())
+    }
     fn update(&mut self, env: &Env, gs: &mut GameState, dt: f32) {
         let Some(d) = mirror_data(env, self.ctrl) else { return };
         let want = d.signal.is_some_and(|s| gs.bool(s));
@@ -221,6 +229,7 @@ fn blended(env: &Env, gs: &GameState, old: &dyn Controller, new: AnimPose, elaps
     o
 }
 
+#[derive(Clone)]
 struct MirrorBlend {
     new: Box<dyn Controller>,
     old: Box<dyn Controller>,
@@ -229,6 +238,9 @@ struct MirrorBlend {
 }
 
 impl Controller for MirrorBlend {
+    fn clone_box(&self) -> Box<dyn Controller> {
+        Box::new(self.clone())
+    }
     fn update(&mut self, env: &Env, gs: &mut GameState, dt: f32) {
         self.elapsed += dt;
         self.new.update(env, gs, dt);

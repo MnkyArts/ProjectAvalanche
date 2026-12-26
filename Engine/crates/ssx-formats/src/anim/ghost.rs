@@ -5,10 +5,12 @@ use crate::{Error, Result};
 
 mod pack;
 mod pose;
+mod values;
 mod write;
 
 pub use pack::*;
 pub use pose::*;
+pub use values::*;
 pub use write::*;
 
 pub const CONTAINER_MAGIC: &[u8; 4] = b"GCMP";

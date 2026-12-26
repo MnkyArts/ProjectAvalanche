@@ -294,6 +294,11 @@ impl Shell {
             fe.profile = profile;
             info!("shell: the career profile is as the network session found it (no progress from multiplayer)");
         }
+        if let Some(watch) = self.live_playtime.take()
+            && let Some(fe) = ui.fe.as_mut()
+        {
+            fe.playtime.watch = watch;
+        }
         if let Some(fe) = ui.fe.as_mut() {
             fe.network_session = false;
         }

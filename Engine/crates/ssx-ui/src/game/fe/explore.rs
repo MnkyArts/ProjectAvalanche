@@ -2,20 +2,25 @@ use ssx_assets::career::{DropType, Profile};
 
 use super::FrontEnd;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ExploreList {
     pub drop: u32,
     pub own_best: Option<u32>,
+    pub friend: Option<crate::game::records::rows::Row>,
 }
 
 impl ExploreList {
     pub fn build(profile: &Profile, drop: u32) -> Self {
         let own_best = profile.explore_scores.get(&drop).map(|s| s.score).filter(|&s| s != u32::MAX);
-        ExploreList { drop, own_best }
+        ExploreList { drop, own_best, friend: None }
     }
 
     pub fn own_best(&self, drop: u32) -> Option<u32> {
         if self.drop == drop { self.own_best } else { None }
+    }
+
+    pub fn friend(&self, drop: u32) -> Option<&crate::game::records::rows::Row> {
+        self.friend.as_ref().filter(|_| self.drop == drop)
     }
 }
 
@@ -101,7 +106,7 @@ mod tests {
     #[test]
     fn the_list_holds_the_profile_s_best_of_its_drop() {
         let mut p = Profile::new();
-        assert_eq!(ExploreList::build(&p, DROP), ExploreList { drop: DROP, own_best: None }, "no row");
+        assert_eq!(ExploreList::build(&p, DROP), ExploreList { drop: DROP, own_best: None, friend: None }, "no row");
         p.explore_scores.insert(DROP, ExploreScore { score: u32::MAX, attempts: 1, ..Default::default() });
         assert_eq!(ExploreList::build(&p, DROP).own_best, None, "a row whose SCORE is −1");
         p.explore_scores.insert(DROP, ExploreScore { score: 56_000_000, attempts: 2, ..Default::default() });
@@ -140,6 +145,7 @@ mod tests {
             points: value,
             time_ms: 400_000,
             descent_mm: 0,
+            heat_ms: 0,
             rewinds: 0,
             loops: 0,
             failed: false,
@@ -170,6 +176,7 @@ mod tests {
             picture: "",
             value: 0.0,
             own_best: list.own_best(DROP),
+            friend: None,
         };
         board.update(&mut v, &mut loc, frame);
         let own: Vec<_> =

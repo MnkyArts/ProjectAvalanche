@@ -2,6 +2,8 @@ use ssx_assets::career::save::PROFILE_GROUP;
 use ssx_formats::t3db::{Database, MetaSchema};
 
 use super::*;
+use ssx_assets::career::save::credits::Entry;
+use ssx_content::hash::ContentHash;
 
 fn schema() -> SaveSchema {
     let tables: [(&str, &[&str]); 6] = [
@@ -161,6 +163,7 @@ fn a_profile_that_would_not_read_back_is_not_written() {
     std::fs::write(&path, &good).unwrap();
     let asides = writer::Asides::default();
     let job = |bytes: Vec<u8>, ticket: u64| writer::Job {
+        credits: Entry { save: ContentHash::of(&bytes), credits: 4500, earned: 0 },
         why: "the test's save".into(),
         path: path.clone(),
         bytes,
@@ -186,4 +189,67 @@ fn a_profile_that_would_not_read_back_is_not_written() {
     writer::write_job(job(bare.clone(), 3), &asides);
     assert_eq!(finished(), (3, true));
     assert_eq!(std::fs::read(&path).unwrap(), bare);
+}
+
+#[test]
+fn the_achievements_are_read_with_the_profile_and_written_beside_it() {
+    use ssx_assets::career::save::achievements::{Unlocked, record_path};
+    let dir = Scratch::new("achievements");
+    let path = dir.0.join("ssxvprofile");
+    std::fs::write(record_path(&path), "format = 1\n\n[unlocked]\n7 = 100\n").unwrap();
+    let (mut slot, _, note) = SaveSlot::load(path.clone(), schema()).unwrap();
+    assert!(note.contains("achievements: 1 unlocked"), "{note}");
+    let mut record = slot.achievements.take_loaded().unwrap();
+    assert_eq!(record.iter().collect::<Vec<_>>(), [(7, 100)]);
+    assert!(slot.achievements.take_loaded().is_none(), "handed over once");
+    assert!(record.unlock(0x30, 200));
+    slot.achievements.write(&path, &record);
+    slot.settle();
+    assert!(!slot.achievements_writing());
+    assert_eq!(Unlocked::read_file(&path, |_| true).unwrap(), Some(record));
+    drop(slot);
+    let refused = "format = 1\n\n[unlocked]\n43 = 100\n";
+    std::fs::write(record_path(&path), refused).unwrap();
+    let (mut slot, _, note) = SaveSlot::load(path.clone(), schema()).unwrap();
+    assert!(note.contains("ERROR: the achievements are not read"), "{note}");
+    assert!(slot.achievements.take_loaded().unwrap().is_empty());
+    let mut fresh = Unlocked::default();
+    assert!(fresh.unlock(8, 5));
+    slot.achievements.write(&path, &fresh);
+    slot.settle();
+    let aside = dir.0.join("ssxvprofile.achievements.unread1");
+    assert_eq!(std::fs::read_to_string(aside).unwrap(), refused);
+    let back = Unlocked::read_file(&path, ssx_ui::game::achievements::is_registered).unwrap();
+    assert_eq!(back, Some(fresh));
+}
+
+#[test]
+fn a_balance_past_the_field_goes_through_a_save_and_a_load() {
+    use ssx_assets::career::save::credits::record_path;
+    let dir = Scratch::new("credits");
+    let path = dir.0.join("ssxvprofile");
+    let (mut slot, mut profile, _) = SaveSlot::load(path.clone(), schema()).unwrap();
+    profile.add_credits(12_345, true);
+    let ticket = slot.write(&profile, "the test's save").unwrap();
+    slot.describe(false);
+    assert_eq!(slot.outcome(ticket), Some(true));
+    assert!(!record_path(&path).exists(), "no record for a balance the fields hold");
+    drop(slot);
+    let (mut slot, mut loaded, note) = SaveSlot::load(path.clone(), schema()).unwrap();
+    assert_eq!(loaded.credits(), 4500 + 12_345, "{note}");
+    for credits in [i64::from(i32::MAX) + 1, i64::from(u32::MAX) + 5, i64::MAX] {
+        loaded.add_credits(credits - loaded.credits(), true);
+        let ticket = slot.write(&loaded, "the test's save").unwrap();
+        assert!(slot.describe(false).contains(&format!("reads back: credits {credits}, ")));
+        assert_eq!(slot.outcome(ticket), Some(true));
+        drop(slot);
+        let (s, back, note) = SaveSlot::load(path.clone(), schema()).unwrap();
+        assert_eq!((back.credits(), back.earned()), (loaded.credits(), loaded.earned()), "{note}");
+        assert!(note.contains("from their record beside the save"), "{note}");
+        slot = s;
+    }
+    drop(slot);
+    std::fs::remove_file(record_path(&path)).unwrap();
+    let (_, back, _) = SaveSlot::load(path.clone(), schema()).unwrap();
+    assert_eq!(back.credits(), i64::from(i32::MAX));
 }

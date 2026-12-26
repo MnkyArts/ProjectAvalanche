@@ -145,6 +145,51 @@ fn live_spray_records(
     out
 }
 
+fn streamed_spray_records(
+    w: &mut ParticleState,
+    race: Option<&ssx_physics::session::bots::BotRace>,
+    bots: Option<&crate::ride::bots::Bots>,
+    clock: f32,
+    precipitation: f32,
+) -> Vec<Vec<RecordView>> {
+    let sp = race.and_then(|r| r.spawner.as_ref());
+    let ParticleState { streamed_sprays, arena, .. } = w;
+    let mut out = Vec::with_capacity(streamed_sprays.len());
+    for (k, s) in streamed_sprays.iter_mut().enumerate() {
+        let entity = spray_entity(sp, k);
+        if s.entity.is_some() && s.entity != entity {
+            super::live_spray::reset(&mut s.spray, arena);
+        }
+        s.entity = entity;
+        let Some((board, pose)) = bots.and_then(|b| entry_spray_source(sp, k, b.streamed.sprays())) else {
+            out.push(Vec::new());
+            continue;
+        };
+        let records = driver_records(&mut s.spray, &bot_spray_inputs(pose), clock, &board, precipitation);
+        out.push(spray_views(&s.spray, records));
+    }
+    out
+}
+
+fn spray_entity(sp: Option<&ssx_physics::session::bots::spawner::Spawner>, k: usize) -> Option<u32> {
+    use ssx_physics::session::bots::spawner::Template;
+    let e = sp?.entries.get(k)?;
+    matches!(e.entity, Some(Template::Bot { .. })).then_some(e.entity_serial)
+}
+
+fn entry_spray_source<'a>(
+    sp: Option<&ssx_physics::session::bots::spawner::Spawner>,
+    k: usize,
+    mut drawn: impl Iterator<Item = (u16, JointRecord, &'a ssx_assets::ghosts::GhostPose)>,
+) -> Option<(JointRecord, &'a ssx_assets::ghosts::GhostPose)> {
+    use ssx_physics::session::bots::spawner::Template;
+    let entity = sp.and_then(|sp| sp.entries.get(k)).and_then(|e| e.entity);
+    if !matches!(entity, Some(Template::Bot { .. })) {
+        return None;
+    }
+    drawn.find(|r| usize::from(r.0) == k).map(|(_, board, pose)| (board, pose))
+}
+
 // PORT(choice): with a ride the manager update runs once per frame after the frame's steps, over their summed length,
 // and its snapshot is stamped with the newest step; the console runs it after every step (0x823D18B8), a snapshot each.
 // The records read what the port steps and draws in the frame (the avalanche's chunks, the racers, the helicopter), so
@@ -218,6 +263,7 @@ fn bound_records(w: &ParticleState) -> usize {
     w.spray.as_ref().map_or(0, |s| s.effects.len())
         + w.bot_sprays.iter().map(|s| s.effects.len()).sum::<usize>()
         + w.live_sprays.pool.iter().map(|s| s.spray.effects.len()).sum::<usize>()
+        + w.streamed_sprays.iter().filter(|s| s.entity.is_some()).map(|s| s.spray.effects.len()).sum::<usize>()
         + w.rider.as_ref().map_or(0, |r| r.slots.len())
         + w.heli.as_ref().map_or(0, |r| r.slots.len())
         + w.track.slots.len()
@@ -288,10 +334,9 @@ fn manager_update(
                 bot_recs.push(Vec::new());
                 continue;
             };
-            let inputs = if race.running {
-                bot_spray_inputs(&b.replay.pose(b.ended.unwrap_or(b.clock.seconds)))
-            } else {
-                SprayInputs { ao: 1.0, ..SprayInputs::default() }
+            let inputs = match b.pose.as_ref().filter(|_| race.running) {
+                Some(pose) => bot_spray_inputs(pose),
+                None => SprayInputs { ao: 1.0, ..SprayInputs::default() },
             };
             let records = driver_records(spray, &inputs, clock, board, weather.precipitation);
             bot_recs.push(
@@ -314,6 +359,8 @@ fn manager_update(
         }
     }
     let live_recs = live_spray_records(w, bot_boards, big_root, clock, weather.precipitation);
+    let race = ride.and_then(|r| r.session.bots.as_ref());
+    let streamed_recs = streamed_spray_records(w, race, bot_boards, clock, weather.precipitation);
     let mut rider_recs: Vec<Option<RecordView>> = Vec::new();
     if let (Some(ride), Some(rider), Some(inputs), Some(joints)) =
         (ride, w.rider.as_mut(), spray_inputs.as_ref(), joints.as_ref())
@@ -443,6 +490,7 @@ fn manager_update(
         spray: spray_recs,
         bots: bot_recs,
         live: live_recs,
+        streamed: streamed_recs,
         rider: rider_recs,
         heli: heli_recs,
         track: track_recs,
@@ -456,11 +504,6 @@ fn manager_update(
 
 fn frame_locators(w: &ParticleState, records: &mut Records, src: Sources) {
     if let Some(drawn) = src.bots {
-        for ((spray, recs), board) in w.bot_sprays.iter().zip(&mut records.bots).zip(&drawn.boards) {
-            if let Some(board) = board {
-                relocate(spray, recs, board);
-            }
-        }
         for (s, recs) in w.live_sprays.pool.iter().zip(&mut records.live) {
             if let Some((_, board, _)) = s.rider.and_then(|id| drawn.live.sprays().find(|r| r.0 == id)) {
                 relocate(&s.spray, recs, &board);
@@ -649,6 +692,12 @@ fn step(
             e.instance.apply_record(rec, clock, frame_dt, v, arena);
         }
     }
+    for (s, recs) in w.streamed_sprays.iter_mut().zip(&rec.streamed) {
+        for (e, rec) in s.spray.effects.iter_mut().zip(recs) {
+            let v = view.visibility(rec, &e.instance);
+            e.instance.apply_record(rec, clock, frame_dt, v, arena);
+        }
+    }
     if let Some(rider) = w.rider.as_mut() {
         for (e, rec) in rider.slots.iter_mut().zip(&rec.rider) {
             if let Some(rec) = rec {
@@ -708,6 +757,9 @@ fn step(
         instances.extend(spray.effects.iter_mut().map(|e| &mut e.instance));
     }
     for s in &mut w.live_sprays.pool {
+        instances.extend(s.spray.effects.iter_mut().map(|e| &mut e.instance));
+    }
+    for s in &mut w.streamed_sprays {
         instances.extend(s.spray.effects.iter_mut().map(|e| &mut e.instance));
     }
     if let Some(rider) = w.rider.as_mut() {
@@ -826,4 +878,69 @@ fn sort_draws(draws: &mut Vec<Draw>, view_from_world: &Mat4) {
     }
     keyed.sort_by_key(|(k, _)| *k);
     draws.extend(keyed.into_iter().map(|(_, d)| d));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ssx_physics::session::bots::spawner::{Row, Spawner};
+
+    fn pose(x: f32) -> ssx_assets::ghosts::GhostPose {
+        ssx_assets::ghosts::GhostPose {
+            trajectory_rotation: [0.0, 0.0, 0.0, 1.0],
+            trajectory_position: [x, 0.0, 0.0],
+            rotations: [[0.0, 0.0, 0.0, 1.0]; 29],
+            translations: [[0.0; 3]; 12],
+            flags: 0,
+            classic_rig: false,
+            velocity: [0.0; 3],
+            snow_spray_carving: [0.0; 3],
+            snow_spray_speed: 0.0,
+            landing_impact: 0.0,
+            snow_coverage: 0.0,
+            snow_coverage_code: 0,
+            velocity_code: 0,
+            ground_normal: [0.0; 3],
+        }
+    }
+
+    #[test]
+    fn a_racers_pool_entry_sprays_on_its_drawn_player_when_its_entity_is_a_bot() {
+        let mut sp = Spawner::new();
+        let row = |c: u32| Row { style: 0x1000_0000 | c, style_flag: 1, unk_08: 0, character: c };
+        sp.install_rows(&[Row::ghost(), row(0xA1), row(0xB2), row(0xC3)]);
+        sp.copy_rows();
+        sp.spawn_entities();
+        let board = |x: f32| JointRecord { s: Vec3::ONE, q: Quat::IDENTITY, p: Vec3::new(x, 1.0, 0.0) };
+        let (p0, p2, p3) = (pose(0.0), pose(2.0), pose(3.0));
+        let drawn = || [(0u16, board(0.0), &p0), (2, board(2.0), &p2), (3, board(3.0), &p3)].into_iter();
+        let source =
+            |k: usize| entry_spray_source(Some(&sp), k, drawn()).map(|(b, p)| (b.p.x, p.trajectory_position[0]));
+        assert_eq!(source(0), None, "the hologram's entry: a ghost entity");
+        assert_eq!(source(1), None, "no player drawn");
+        assert_eq!(source(2), Some((2.0, 2.0)));
+        assert_eq!(source(3), Some((3.0, 3.0)));
+        assert_eq!(entry_spray_source(None, 2, drawn()).map(|r| r.0.p), None, "no spawner");
+        let unmade = Spawner::new();
+        assert!(entry_spray_source(Some(&unmade), 2, drawn()).is_none(), "no entity made");
+    }
+
+    #[test]
+    fn an_entrys_spray_belongs_to_its_bot_entity_and_a_destroyed_one_is_gone() {
+        let mut sp = Spawner::new();
+        let row = |c: u32| Row { style: 0x1000_0000 | c, style_flag: 1, unk_08: 0, character: c };
+        sp.install_rows(&[Row::ghost(), row(0xA1), row(0xB2), row(0xC3)]);
+        sp.copy_rows();
+        assert_eq!(spray_entity(Some(&sp), 2), None, "no entity made");
+        sp.spawn_entities();
+        let first: Vec<Option<u32>> = (0..4).map(|k| spray_entity(Some(&sp), k)).collect();
+        assert_eq!(first, [None, Some(1), Some(1), Some(1)], "the hologram's entry has no spray");
+        sp.teardown();
+        assert!((0..4).all(|k| spray_entity(Some(&sp), k).is_none()), "the entities destroyed");
+        sp.spawn_entities();
+        let again: Vec<Option<u32>> = (0..4).map(|k| spray_entity(Some(&sp), k)).collect();
+        assert_eq!(again, [None, Some(2), Some(2), Some(2)], "new entities, new sprays");
+        assert_eq!(spray_entity(None, 1), None, "no spawner");
+        assert_eq!(spray_entity(Some(&sp), 4), None, "no entry");
+    }
 }

@@ -5,7 +5,7 @@ use super::super::super::setup::ARCHIVES;
 use super::*;
 use crate::folder::tests::{Setup, Temp, folder as set_up};
 
-const FILES: usize = ARCHIVES.len() + 2;
+const FILES: usize = ARCHIVES.len() + 3;
 
 fn member(n: usize) -> String {
     format!("big/{0}/data/m_{0}.bin", ARCHIVES[n])

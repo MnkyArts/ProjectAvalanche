@@ -72,12 +72,17 @@ pub struct EventDef {
     pub places: Option<i64>,
     pub goal: Option<i64>,
     pub quick_select: bool,
+    pub generated: Option<ssx_rules::generated::SetupFields>,
 }
 
 impl EventDef {
     pub fn drop_ref(&self) -> ssx_assets::helicopter::DropRef {
         use ssx_assets::helicopter::DropRef;
-        if self.quick_select { DropRef::QuickSelect { ge_drop: self.drop_key } } else { DropRef::named(&self.name) }
+        match self.generated {
+            Some(setup) => DropRef::Generated { setup, ge_drop: self.drop_key },
+            None if self.quick_select => DropRef::QuickSelect { ge_drop: self.drop_key },
+            None => DropRef::named(&self.name),
+        }
     }
 
     pub fn helicopter(&self, big_root: &Path) -> Result<ssx_assets::helicopter::HeliChoice> {
@@ -163,6 +168,13 @@ pub fn quick_select_def(big_root: &Path, qs: &ssx_rules::quick_select::QuickSele
     Ok(EventDef { quick_select: true, ..event_def(qs.record(&template), &gear, &ghosts) })
 }
 
+pub fn generated_def(big_root: &Path, g: &ssx_rules::generated::GeneratedDrop) -> Result<EventDef> {
+    let gear = load_gear_db(big_root)?;
+    let ghosts =
+        ssx_assets::content::data::events::ghost_db_text(big_root).map(|t| parse_ghost_db(&t)).unwrap_or_default();
+    Ok(EventDef { generated: Some(g.setup), ..event_def(g.record.clone(), &gear, &ghosts) })
+}
+
 fn event_def(r: ssx_rules::events::UiDropRecord, gear: &GearDb, ghosts: &[(u32, Rival)]) -> EventDef {
     let rivals = ghosts.iter().filter(|(id, _)| *id == r.key).map(|(_, rival)| *rival).collect();
     let forced_rider = r.forced[5];
@@ -191,6 +203,7 @@ fn event_def(r: ssx_rules::events::UiDropRecord, gear: &GearDb, ghosts: &[(u32, 
         places: r.places,
         goal: r.goal,
         quick_select: false,
+        generated: None,
     }
 }
 

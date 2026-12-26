@@ -1,0 +1,162 @@
+use super::loc::Language;
+
+impl Language {
+    pub fn word(self) -> u32 {
+        match self {
+            Language::English => 0,
+            Language::Japanese => 1,
+            Language::German => 2,
+            Language::French => 3,
+            Language::Spanish => 4,
+            Language::Italian => 5,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Indices {
+    a: usize,
+    b: usize,
+}
+
+impl Indices {
+    // PORT(choice): every language takes its own column b of the table 0x8204ED50, in the row a = 0 (the three rows a
+    // hold the same words, 0x8204ED50 / 0x8204EEA0 / 0x8204EFF0), by the user's decision of 2026-12-23 ("we dont need
+    // the region thingy then use a format that makes most sense"): the PC has no game region. The console had
+    // `XGetGameRegion`, whose word 0x82569608 reads through 0x825631A0: a = 2 for the region 0x0101 (word 0), 0 for the
+    // word 2, else 1 (stored at 0x82569648); with a = 2 every b but 0 and 5 became 5 (0x825696B0…0x825696C8), with
+    // another a a b of 5 became 0 (0x825696D0…0x825696DC), so the European four used Japanese's column in Japan and
+    // Japanese used English's elsewhere. The same row a = 0 gives title update 3.02's command 18 its region "us"
+    // ([`online_locale`]: TU2 0x825342D8 indexes the table TU2 0x837DD9C4 by TU2 0x82534060's a, where the console gave
+    // "fr" for the region words 3 and 4 and "de" for Japan's word 0).
+    pub fn of(language: Language) -> Indices {
+        let b = match language.word() {
+            1 => 5,
+            2 => 2,
+            3 => 1,
+            4 => 3,
+            5 => 4,
+            _ => 0,
+        };
+        Indices { a: 0, b }
+    }
+
+    pub fn b(self) -> usize {
+        self.b
+    }
+
+    pub fn a(self) -> usize {
+        self.a
+    }
+
+    pub fn settings(self) -> [u32; 14] {
+        std::array::from_fn(|k| TABLE[(14 * self.a + k) * 6 + self.b])
+    }
+}
+
+pub fn settings(language: Language) -> [u32; 14] {
+    Indices::of(language).settings()
+}
+
+const ONLINE_LANGUAGES: [&[u8; 2]; 6] = [b"en", b"fr", b"de", b"es", b"it", b"ja"];
+const ONLINE_REGIONS: [&[u8; 2]; 6] = [b"us", b"fr", b"de", b"es", b"it", b"jp"];
+
+pub fn online_locale(language: Language) -> u32 {
+    let at = Indices::of(language);
+    let [l0, l1] = *ONLINE_LANGUAGES[at.b()];
+    let [r0, r1] = *ONLINE_REGIONS[at.a()];
+    u32::from_be_bytes([
+        l0.to_ascii_lowercase(),
+        l1.to_ascii_lowercase(),
+        r0.to_ascii_uppercase(),
+        r1.to_ascii_uppercase(),
+    ])
+}
+
+#[rustfmt::skip]
+const TABLE: [u32; 252] = [
+    0x00, 0x02, 0x01, 0x02, 0x01, 0x00,
+    0x04, 0x06, 0x05, 0x06, 0x05, 0x04,
+    0x0A, 0x0A, 0x0E, 0x0B, 0x0B, 0x0B,
+    0x16, 0x15, 0x19, 0x17, 0x15, 0x15,
+    0x1D, 0x1D, 0x20, 0x20, 0x20, 0x20,
+    0x1D, 0x1D, 0x20, 0x20, 0x20, 0x20,
+    0x25, 0x25, 0x25, 0x25, 0x25, 0x25,
+    0x25, 0x25, 0x25, 0x25, 0x25, 0x25,
+    0x26, 0x27, 0x27, 0x26, 0x26, 0x26,
+    0x28, 0x28, 0x2B, 0x2C, 0x2D, 0x2D,
+    0x2E, 0x2E, 0x2E, 0x2E, 0x2E, 0x2E,
+    0x32, 0x33, 0x33, 0x33, 0x31, 0x31,
+    0x32, 0x33, 0x33, 0x33, 0x31, 0x31,
+    0x32, 0x33, 0x33, 0x33, 0x31, 0x31,
+    0x00, 0x02, 0x01, 0x02, 0x01, 0x00,
+    0x04, 0x06, 0x05, 0x06, 0x05, 0x04,
+    0x0A, 0x0A, 0x0E, 0x0B, 0x0B, 0x0B,
+    0x16, 0x15, 0x19, 0x17, 0x15, 0x15,
+    0x1D, 0x1D, 0x20, 0x20, 0x20, 0x20,
+    0x1D, 0x1D, 0x20, 0x20, 0x20, 0x20,
+    0x25, 0x25, 0x25, 0x25, 0x25, 0x25,
+    0x25, 0x25, 0x25, 0x25, 0x25, 0x25,
+    0x26, 0x27, 0x27, 0x26, 0x26, 0x26,
+    0x28, 0x28, 0x2B, 0x2C, 0x2D, 0x2D,
+    0x2E, 0x2E, 0x2E, 0x2E, 0x2E, 0x2E,
+    0x32, 0x33, 0x33, 0x33, 0x31, 0x31,
+    0x32, 0x33, 0x33, 0x33, 0x31, 0x31,
+    0x32, 0x33, 0x33, 0x33, 0x31, 0x31,
+    0x00, 0x02, 0x01, 0x02, 0x01, 0x00,
+    0x04, 0x06, 0x05, 0x06, 0x05, 0x04,
+    0x0A, 0x0A, 0x0E, 0x0B, 0x0B, 0x0B,
+    0x16, 0x15, 0x19, 0x17, 0x15, 0x15,
+    0x1D, 0x1D, 0x20, 0x20, 0x20, 0x20,
+    0x1D, 0x1D, 0x20, 0x20, 0x20, 0x20,
+    0x25, 0x25, 0x25, 0x25, 0x25, 0x25,
+    0x25, 0x25, 0x25, 0x25, 0x25, 0x25,
+    0x26, 0x27, 0x27, 0x26, 0x26, 0x26,
+    0x28, 0x28, 0x2B, 0x2C, 0x2D, 0x2D,
+    0x2E, 0x2E, 0x2E, 0x2E, 0x2E, 0x2E,
+    0x32, 0x33, 0x33, 0x33, 0x31, 0x31,
+    0x32, 0x33, 0x33, 0x33, 0x31, 0x31,
+    0x32, 0x33, 0x33, 0x33, 0x31, 0x31,
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn columns_as_0x82569608_chains_them() {
+        let b = |language| Indices::of(language).b();
+        assert_eq!(Language::ALL.map(b), [0, 1, 2, 3, 4, 5]);
+        assert_eq!(Language::ALL.map(Language::word), [0, 3, 2, 4, 5, 1]);
+        assert!(Language::ALL.iter().all(|&l| Indices::of(l).a == 0));
+    }
+
+    #[test]
+    fn online_locales_pack_the_language_over_the_region() {
+        let codes = Language::ALL.map(online_locale);
+        assert_eq!(codes[0], 0x656E_5553, "enUS");
+        let text: Vec<String> = codes.iter().map(|c| String::from_utf8(c.to_be_bytes().to_vec()).unwrap()).collect();
+        assert_eq!(text, ["enUS", "frUS", "deUS", "esUS", "itUS", "jaUS"]);
+        assert!(codes.iter().all(|&c| ssx_ridernet_proto::activityfeed::GameUpdateDescsRequest::lang_is_packed(c)));
+    }
+
+    #[test]
+    fn settings_are_the_tables_words() {
+        for b in 0..6 {
+            let rows: Vec<[u32; 14]> = (0..3).map(|a| Indices { a, b }.settings()).collect();
+            assert!(rows.iter().all(|r| *r == rows[0]), "b {b}");
+        }
+        let word = |k: usize| Language::ALL.map(|l| settings(l)[k]);
+        assert_eq!(word(0), [0, 2, 1, 2, 1, 0]);
+        assert_eq!(word(1), [4, 6, 5, 6, 5, 4]);
+        assert_eq!(word(0xB), [0x32, 0x33, 0x33, 0x33, 0x31, 0x31]);
+        assert_eq!(
+            settings(Language::English),
+            [0x0, 0x4, 0xA, 0x16, 0x1D, 0x1D, 0x25, 0x25, 0x26, 0x28, 0x2E, 0x32, 0x32, 0x32]
+        );
+        assert_eq!(
+            settings(Language::Japanese),
+            [0x0, 0x4, 0xB, 0x15, 0x20, 0x20, 0x25, 0x25, 0x26, 0x2D, 0x2E, 0x31, 0x31, 0x31]
+        );
+    }
+}

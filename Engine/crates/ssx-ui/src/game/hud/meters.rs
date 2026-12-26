@@ -692,6 +692,7 @@ mod tests {
             nav_events: &mut nav_events,
             gear: slots,
             icons: Default::default(),
+            posts: &mut crate::game::hud::NoHandlers,
         };
         let mut m = HudMeters::default();
         m.assign(&mut env);

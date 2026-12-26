@@ -118,3 +118,22 @@ fn a_link_out_of_the_package_is_refused() {
     assert_eq!(std::fs::read_to_string(f.dir.join("pkg/records/e.toml")).unwrap(), f.record);
     std::fs::remove_dir_all(&f.dir).unwrap();
 }
+
+#[test]
+fn an_own_ghost_with_hostile_values_is_refused() {
+    let f = fixture("hostile");
+    let header = UserHeader { gamertag: "Tester".into(), gear_flags: 0, score: 41_250, build: RECORDER_BUILD };
+    let mut g = GhostFile::empty(header, &RECORDER_STREAMS).unwrap();
+    let p: Vec<u8> = [f32::NAN, 0.0, 0.0].iter().flat_map(|v| v.to_be_bytes()).collect();
+    assert!(g.streams[0].push(0.0, &p));
+    let mut ghosts = AddedGhosts::default();
+    assert_eq!(ghosts.keep(&f.event, 41_250, compress(&g.write().unwrap()).unwrap()).unwrap(), Some(0));
+    std::fs::write(ghosts_path(&f.save), ghosts.write()).unwrap();
+    let mut before = Vec::new();
+    let e = format!("{:#}", write(&export_of(&f, false, None), &mut before).unwrap_err());
+    assert!(e.contains("the own ghost: a sample position is"), "{e}");
+    put_back(before).unwrap();
+    assert_eq!(std::fs::read_to_string(f.dir.join("pkg/records/e.toml")).unwrap(), f.record);
+    assert!(!f.pkg.join(GHOSTS_DIR).join("run1.bin").exists(), "no replay written");
+    std::fs::remove_dir_all(&f.dir).unwrap();
+}

@@ -97,6 +97,7 @@ impl Launcher {
             && !self.tuner.busy()
             && !self.tu.busy()
             && !self.profiles.busy()
+            && !self.account.settling()
             && !self.updates.as_ref().is_some_and(Updates::busy)
             && !self.install_offer.busy()
             && !self.removal.busy()
@@ -262,6 +263,13 @@ impl eframe::App for Launcher {
         if closed || profiles_opened {
             self.profiles.refresh(&ctx, &self.app_dir);
         }
+        let account_opened = self.page == Page::Settings
+            && self.settings_tab == crate::ui::SettingsTab::Account
+            && (self.last_page != Page::Settings || self.last_settings_tab != crate::ui::SettingsTab::Account);
+        if account_opened {
+            self.account.refresh(&ctx, &self.app_dir);
+        }
+        self.account.poll(&ctx, &self.app_dir);
         self.last_settings_tab = self.settings_tab;
         if self.profiles.poll(&ctx, &self.app_dir) {
             self.profiles_read();

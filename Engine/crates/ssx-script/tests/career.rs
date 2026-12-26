@@ -95,7 +95,7 @@ fn a_write_is_ordered_in_the_menus_and_its_outcome_raised_to_its_package() {
 fn hostile_writes_are_refused() {
     let h = host();
     let src = "addEventHandler('onClientStateChange', root, function() \
-                 print(pcall(career.setCredits, -1)) print(pcall(career.setCredits, 2^31)) \
+                 print(pcall(career.setCredits, -1)) print(pcall(career.setCredits, 2^54)) \
                  print(pcall(career.setRiderLevel, nil, 16)) print(pcall(career.grantItem, 'not an id')) \
                  print(career.grantItem('ssx:track/alps0101')) print(pcall(career.equip, 'ssx:gear/x', 99)) \
                  for i = 1, 30 do local id, why = career.addCredits(1) if id == nil then print(i, why) break end end \

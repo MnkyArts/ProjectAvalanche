@@ -157,3 +157,16 @@ fn the_profile_name_is_written_where_the_dock_sees_it() {
     let named = crate::game::value_names::UI_VALUE_NAMES.iter().find(|(id, _)| *id == USER_GAMERTAG);
     assert_eq!(named.map(|n| n.1), Some("USER_gamertag"));
 }
+
+#[test]
+fn a_confirmed_name_is_the_gamertag_of_the_local_picture() {
+    let mut ui = crate::game::GameUi::for_tests(crate::game::nav::Nav::default());
+    let mut fe = FrontEnd::without_data(ssx_assets::career::CareerDb::default());
+    fe.ava.confirmed_name = Some("Zoe Payne".into());
+    fe.ava.profile_name_due = true;
+    ui.fe = Some(fe);
+    ui.values.set_int(crate::game::fe::pads::USER_CONTROLLER_ID, 1);
+    ui.name_prompt_step(false);
+    assert_eq!(ui.values.str(USER_GAMERTAG), "Zoe Payne");
+    assert_eq!(ui.values.str(crate::game::gamerpic::USER_IMAGEURL), "img://gamerpic://1_Zoe Payne_1@local.dds");
+}

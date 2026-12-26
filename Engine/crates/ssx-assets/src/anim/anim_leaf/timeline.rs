@@ -1,5 +1,6 @@
 use super::*;
 
+#[derive(Clone)]
 pub struct ClipInst {
     clip: Option<usize>,
     time: f32,
@@ -46,6 +47,9 @@ impl ClipInst {
 }
 
 impl Controller for ClipInst {
+    fn clone_box(&self) -> Box<dyn Controller> {
+        Box::new(self.clone())
+    }
     fn update(&mut self, _env: &Env, _gs: &mut GameState, dt: f32) {
         self.prev = self.time;
         self.time += dt.max(0.0).min((self.num_ticks - self.time).max(0.0));
@@ -96,6 +100,7 @@ fn sub_len(s: &Sub) -> f32 {
     s.as_ref().map_or(0.0, |c| c.length())
 }
 
+#[derive(Clone)]
 pub struct LoopingInst {
     sub: Sub,
     first: bool,
@@ -107,6 +112,9 @@ pub struct LoopingInst {
 }
 
 impl Controller for LoopingInst {
+    fn clone_box(&self) -> Box<dyn Controller> {
+        Box::new(self.clone())
+    }
     fn update(&mut self, env: &Env, gs: &mut GameState, dt: f32) {
         let Some(s) = &mut self.sub else { return };
         if std::mem::replace(&mut self.first, false) && self.start > 0.0 {
@@ -170,6 +178,7 @@ impl Controller for LoopingInst {
     }
 }
 
+#[derive(Clone)]
 pub struct RateInst {
     sub: Sub,
     signal: Option<SigId>,
@@ -177,12 +186,14 @@ pub struct RateInst {
     range: [f32; 2],
 }
 
+#[derive(Clone)]
 pub struct PhaseInst {
     sub: Sub,
     signal: Option<SigId>,
     range: [f32; 2],
 }
 
+#[derive(Clone)]
 pub struct RefPoseInst {
     sub: Sub,
     reference: Sub,
@@ -234,6 +245,9 @@ macro_rules! forward_timeline {
 }
 
 impl Controller for RateInst {
+    fn clone_box(&self) -> Box<dyn Controller> {
+        Box::new(self.clone())
+    }
     fn update(&mut self, env: &Env, gs: &mut GameState, dt: f32) {
         let rate = self.signal.map_or(self.scale, |s| gs.get(s)).max(self.range[0]).min(self.range[1]);
         if let Some(s) = &mut self.sub {
@@ -249,6 +263,9 @@ impl Controller for RateInst {
 }
 
 impl Controller for PhaseInst {
+    fn clone_box(&self) -> Box<dyn Controller> {
+        Box::new(self.clone())
+    }
     fn update(&mut self, env: &Env, gs: &mut GameState, _dt: f32) {
         let v = self.signal.map_or(0.0, |s| gs.get(s));
         let span = self.range[1] - self.range[0];
@@ -267,6 +284,9 @@ impl Controller for PhaseInst {
 }
 
 impl Controller for RefPoseInst {
+    fn clone_box(&self) -> Box<dyn Controller> {
+        Box::new(self.clone())
+    }
     fn update(&mut self, env: &Env, gs: &mut GameState, dt: f32) {
         if let Some(s) = &mut self.sub {
             s.update(env, gs, dt);
@@ -300,6 +320,7 @@ impl Controller for RefPoseInst {
     }
 }
 
+#[derive(Clone)]
 pub struct PassInst {
     pub sub: Sub,
     pub class: Option<String>,
@@ -330,6 +351,9 @@ impl PassInst {
 }
 
 impl Controller for PassInst {
+    fn clone_box(&self) -> Box<dyn Controller> {
+        Box::new(self.clone())
+    }
     fn update(&mut self, env: &Env, gs: &mut GameState, dt: f32) {
         let dt = if self.frozen_carving() { 0.0 } else { dt };
         self.ground = match (self.class.as_deref(), env.physics) {

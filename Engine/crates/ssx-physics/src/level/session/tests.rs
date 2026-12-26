@@ -854,6 +854,17 @@ fn a_restart_readies_the_hud_message() {
 }
 
 #[test]
+fn the_loop_step_takes_the_factor_unless_paused_without_reason_2() {
+    assert_eq!(loop_step(true), LOOP_STEP_S);
+    assert_eq!(loop_step(false), LOOP_STEP_S * LOOP_TIME_SCALE);
+    assert_eq!(loop_step(false).to_bits(), loop_step(true).to_bits(), "the factor 1.0 moves nothing");
+    let mut x = Session::default();
+    assert_eq!(x.loop_step_s, LOOP_STEP_S);
+    x.set_loop_step(false);
+    assert_eq!(x.loop_step_s, loop_step(false));
+}
+
+#[test]
 fn a_paused_frame_runs_the_hud_messages_seconds() {
     use tutorial::{HudMessage, Tutorial};
     let w = world(plane(400.0, 0.3));
@@ -1429,4 +1440,97 @@ fn a_restart_drops_the_runs_results_job() {
     assert!(x.results_job.pending());
     x.reset(&mut s, &w);
     assert!(!x.results_job.pending() && !x.results_job.done());
+}
+
+#[test]
+fn a_global_event_ride_never_queues_the_results_job() {
+    let mut w = world(plane(400.0, 0.3));
+    w.triggers.volumes.push(TriggerVolume {
+        name: "end".into(),
+        type_text: "gameflow".into(),
+        groups: crate::triggers::IG_GAMEFLOW,
+        interacts: crate::triggers::interaction_mask(crate::triggers::IG_GAMEFLOW),
+        shape: VolumeShape::Box { half_extents: Vec3::new(50.0, 40.0, 5.0) },
+        centre: Vec3::new(0.0, 0.0, 120.0),
+        rotation: glam::Quat::IDENTITY,
+        object: 0,
+        instance: 0,
+        placement: 0,
+        scope: TriggerScope::Track,
+    });
+    let spawn = || {
+        let mut s = RiderState::spawn(&w, Vec3::new(0.0, 50.0, 0.0), Vec3::Z).expect("ground");
+        s.velocity = Vec3::Z * 0.4;
+        s
+    };
+    let mut x = Session { results_object: false, ..Session::default() };
+    let input = Input { tuck: 1.0, ..Input::default() };
+    let mut s = spawn();
+    for run in 0..2 {
+        x.event.on_trigger_race_start(&mut x.timer);
+        let mut results = None;
+        for frame in 0..900 {
+            let e = x.execute(&mut s, &w, &input, &TrickInput::default(), 0.0, &RewindPad::default(), None);
+            if e.event.results {
+                results = Some(frame);
+                break;
+            }
+        }
+        assert!(results.is_some(), "run {run} reaches its results");
+        for _ in 0..4 {
+            x.execute(&mut s, &w, &input, &TrickInput::default(), 0.0, &RewindPad::default(), None);
+            assert!(!x.results_job.pending() && !x.results_job.done(), "run {run}: no results object");
+        }
+        assert!(x.results_job.take_processed().is_none(), "run {run}: nothing processed");
+        x.reset(&mut s, &w);
+        assert!(!x.results_object, "a restart is the same level");
+        s = spawn();
+    }
+}
+
+#[test]
+fn the_race_interface_keeps_the_loop_count_of_the_last_loop_restart() {
+    let w = world(plane(400.0, 0.3));
+    let mut s = RiderState::spawn(&w, Vec3::new(0.0, 50.0, 0.0), Vec3::Z).expect("ground");
+    let mut x = Session::default();
+    x.event.setup.event_type = Some(crate::event::EventType::SurviveToDeath);
+    x.score_manager_race_start();
+    assert_eq!((x.event.loops, x.racer_loops), (0, 0), "the level's start is no loop restart");
+    x.event.state = crate::event::EventState::LoopRestart;
+    x.event.loops = 1;
+    assert_eq!((x.event.loops, x.racer_loops), (1, 0), "one behind until the restart");
+    x.score_manager_race_start();
+    assert_eq!(x.event.state, crate::event::EventState::Running);
+    assert_eq!((x.event.loops, x.racer_loops), (1, 1), "the restart hands the count over");
+    x.event.state = crate::event::EventState::LoopRestart;
+    x.event.loops = 2;
+    x.score_manager_race_start();
+    assert_eq!(x.racer_loops, 2);
+    x.event.loops = 5;
+    x.score_manager_race_start();
+    assert_eq!(x.racer_loops, 2);
+    x.reset(&mut s, &w);
+    assert_eq!(x.racer_loops, 0, "a restart's new player actor: a new interface");
+}
+
+#[test]
+fn the_heat_s_hold_zeroes_the_pads_and_its_release_pushes_the_stick_forward() {
+    let w = world(plane(400.0, 0.3));
+    let mut x = Session::default();
+    let pads = Pads { input: Input { steer: 0.5, brake: 0.25, ..Input::default() }, r2: 0.75, ..Pads::default() };
+    let taken = x.stepped_pads(pads);
+    assert_eq!((taken.input.steer, taken.input.brake, taken.r2), (0.5, 0.25, 0.75));
+    assert!(!x.pads_replaced());
+    x.hold_for_heat();
+    let held = x.stepped_pads(pads);
+    assert_eq!((held.input.steer, held.input.brake, held.input.tuck, held.r2), (0.0, 0.0, 0.0, 0.0));
+    assert!(x.pads_replaced());
+    x.release_heat_hold();
+    let go = x.stepped_pads(pads);
+    assert_eq!((go.input.steer, go.input.tuck, go.r2), (0.0, 1.0, 0.0));
+    assert!(x.pads_replaced());
+    let mut s = RiderState::spawn(&w, Vec3::new(0.0, 50.0, 0.0), Vec3::Z).expect("ground");
+    x.reset(&mut s, &w);
+    assert!(!x.pads_replaced());
+    assert_eq!(x.stepped_pads(pads).input.steer, 0.5);
 }

@@ -283,10 +283,10 @@ impl TrickIndicator {
                 if let Some(c) = self.count.as_mut() {
                     c.goto_label(cx, prefix, false);
                 }
-                let count = env.loc.int(i64::from(n));
+                let count = env.loc.abbreviated_int(n);
                 self.count_txt.set(cx, &count, true);
                 if e.success {
-                    let level = env.loc.int(i64::from(self.level));
+                    let level = env.loc.abbreviated_int(self.level);
                     let title = env.loc.format("TXT_HUD_TRICK_COMBO_DEPOSIT", &[&level]);
                     self.deposit_title.set(cx, &title, false);
                     self.deposits.push(title);
@@ -451,7 +451,7 @@ impl TrickIndicator {
         }
         env.sounds.push(sound);
         self.fill_names(cx, list, true);
-        let count = env.loc.int(i64::from(self.level));
+        let count = env.loc.abbreviated_int(self.level);
         self.count_txt.set(cx, &count, true);
         let title = env.loc.text(if self.level == 1 {
             "TXT_HUD_TRICK_COMBO_TITLE_SINGLE"
@@ -588,6 +588,7 @@ mod tests {
             nav_events: &mut nav_events,
             gear: [false; 15],
             icons: Default::default(),
+            posts: &mut crate::game::hud::NoHandlers,
         };
         let grab = Clip::resolve(&mut cx, "_level0.mcGrab").expect("the placed instance");
         for (duplicate, table, tier) in [(true, false, 1), (false, true, 3)] {

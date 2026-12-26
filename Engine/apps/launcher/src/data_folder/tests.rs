@@ -70,12 +70,13 @@ pub(crate) fn link(to: &Path, at: &Path) {
     }
 }
 
-pub(crate) const UNPACKED: [&str; 5] = [
+pub(crate) const UNPACKED: [&str; 6] = [
     "big/data0/data/xenon/a.bin",
     "big/data0/data/xenon/b.bin",
     "big/cache1/data/xenon/attribdb/ge_attribdb.vlt",
     "big/cache1/c.bin",
     "disc/data/common/fmv/alps.vp6",
+    "disc/default.xex",
 ];
 
 pub(crate) fn unpack(s: &Scratch, at: &str) {
@@ -91,7 +92,8 @@ pub(crate) fn unpack(s: &Scratch, at: &str) {
     let recorded =
         json!({ "files": UNPACKED.len(), "bytes": bytes, "blake3": ContentHash::of(text.as_bytes()).to_string() });
     let marker = json!({
-        "format": 2, "complete": true, "finished": archives, "movies": { "files": 1 }, "content_index": recorded
+        "format": 2, "complete": true, "finished": archives, "movies": { "files": 1 }, "executable": { "files": 1 },
+        "content_index": recorded
     });
     s.put(&format!("{at}/{INDEX_FILE}"), &text);
     s.put(&format!("{at}/{}", setup::MARKER), &marker.to_string());

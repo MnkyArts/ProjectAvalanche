@@ -174,6 +174,8 @@ struct Fixture {
     files: BTreeMap<String, Vec<u8>>,
 }
 
+const LOOSE: usize = 3;
+
 fn pattern(len: usize, seed: usize) -> Vec<u8> {
     (0..len).map(|k| (k.wrapping_mul(31) ^ seed.wrapping_mul(97) ^ (k >> 9)) as u8).collect()
 }
@@ -182,7 +184,7 @@ impl Fixture {
     fn new(name: &str) -> Self {
         let dir = folder::tests::Temp::new(&format!("setup-{name}"));
         let mut disc = vec![("default.xex".to_string(), xex())];
-        let mut files = BTreeMap::new();
+        let mut files = BTreeMap::from([("disc/default.xex".to_string(), xex())]);
         for (i, a) in ARCHIVES.iter().enumerate() {
             let plain = pattern(100 + i * 7, i);
             let decoded = format!("{a}: decoded member").into_bytes();
@@ -262,8 +264,10 @@ impl Fixture {
             m["finished"][a].as_object_mut().unwrap().remove("replaced");
         }
         m["movies"].as_object_mut().unwrap().remove("rows");
+        m.as_object_mut().unwrap().remove("executable");
         self.set_marker(&m);
         fs::remove_file(self.out().join(INDEX_FILE)).unwrap();
+        fs::remove_file(self.out().join("disc/default.xex")).unwrap();
         assert_eq!(folder::state(&self.out()), State::NoIndex);
     }
 }
@@ -277,14 +281,16 @@ fn a_setup_writes_every_file_and_the_index_of_the_images_bytes() {
     let f = Fixture::new("fresh");
     let s = f.run();
     assert_eq!(s.extracted.len(), ARCHIVES.len());
-    assert_eq!((s.members_written, s.members_kept, s.members_replaced), (f.files.len() - 2, 0, 0));
+    assert_eq!((s.members_written, s.members_kept, s.members_replaced), (f.files.len() - LOOSE, 0, 0));
     assert_eq!((s.movies_written, s.movies_kept), (2, 0));
+    assert_eq!((s.executable_written, s.executable_kept, s.executable_replaced), (1, 0, 0));
     assert_eq!(s.failures.len(), 1, "{:?}", s.failures);
     assert_eq!(s.content_files, f.files.len());
     f.assert_complete();
     let again = f.run();
     assert_eq!(again.already_done.len(), ARCHIVES.len());
     assert_eq!(again.members_written + again.members_kept + again.movies_written + again.movies_kept, 0);
+    assert_eq!(again.executable_written + again.executable_kept, 0, "the executable's rows taken");
     f.assert_complete();
 }
 
@@ -318,8 +324,9 @@ fn a_v020_folder_is_repaired() {
     let replaced = if cfg!(unix) { 5 } else { 4 };
     assert_eq!(s.members_replaced, replaced, "zeroed, truncated, one bit, other decoded bytes, a link");
     assert_eq!(s.members_written, 1, "the removed one");
-    assert_eq!(s.members_kept, f.files.len() - 2 - replaced - 1);
+    assert_eq!(s.members_kept, f.files.len() - LOOSE - replaced - 1);
     assert_eq!((s.movies_kept, s.movies_written, s.movies_replaced), (2, 0, 0));
+    assert_eq!(s.executable_written, 1, "v0.2.0 copied no executable");
     f.assert_complete();
     assert_eq!(index_text(&out), fresh, "the repaired index is the fresh setup's");
     #[cfg(unix)]
@@ -335,6 +342,7 @@ fn a_format_1_folder_gets_its_movies_and_index() {
     let o = m.as_object_mut().unwrap();
     o.remove("content_index");
     o.remove("movies");
+    o.remove("executable");
     o.insert("format".into(), 1.into());
     for a in ARCHIVES {
         m["finished"][a].as_object_mut().unwrap().remove("rows");
@@ -344,7 +352,7 @@ fn a_format_1_folder_gets_its_movies_and_index() {
     fs::remove_dir_all(f.out().join("disc")).unwrap();
     assert_eq!(folder::state(&f.out()), State::NoMovies);
     let s = f.run();
-    assert_eq!((s.movies_written, s.members_kept), (2, f.files.len() - 2));
+    assert_eq!((s.movies_written, s.members_kept, s.executable_written), (2, f.files.len() - LOOSE, 1));
     f.assert_complete();
     assert_eq!(index_text(&f.out()), fresh);
 }
@@ -379,12 +387,14 @@ fn a_damaged_index_reads_only_the_parts_it_lost() {
     assert_eq!(s.extracted, ["cache6"]);
     assert_eq!(s.already_done.len(), ARCHIVES.len() - 1);
     assert_eq!((s.members_kept, s.members_written, s.movies_kept), (2, 0, 0), "cache6 compared, the movies taken");
+    assert_eq!(s.executable_written + s.executable_kept, 0, "the executable taken");
     f.assert_complete();
     assert_eq!(index_text(&f.out()), fresh);
     fs::write(f.out().join(INDEX_FILE), &fresh[..fresh.len() / 2]).unwrap();
     let s = f.run();
     assert!(s.already_done.is_empty());
-    assert_eq!((s.members_kept, s.members_written, s.members_replaced), (f.files.len() - 2, 0, 0));
+    assert_eq!((s.members_kept, s.members_written, s.members_replaced), (f.files.len() - LOOSE, 0, 0));
+    assert_eq!(s.executable_kept, 1);
     assert_eq!(index_text(&f.out()), fresh);
 }
 
@@ -492,5 +502,36 @@ fn the_index_is_pinned_by_the_marker() {
         assert!(m["finished"][a]["rows"].is_string(), "{a}");
     }
     assert!(m["movies"]["rows"].is_string());
+    assert!(m["executable"]["rows"].is_string());
     let _: &Path = &f.out();
+}
+
+#[test]
+fn a_folder_without_the_executable_gets_it_alone() {
+    let f = Fixture::new("no-executable");
+    f.run();
+    let fresh = index_text(&f.out());
+    let mut m = f.marker();
+    m.as_object_mut().unwrap().remove("executable");
+    let rows: String =
+        fresh.lines().filter(|l| !l.starts_with("disc/default.xex\t")).map(|l| format!("{l}\n")).collect();
+    m["content_index"] = serde_json::json!({
+        "files": f.files.len() - 1,
+        "bytes": f.files.iter().filter(|(p, _)| *p != "disc/default.xex").map(|(_, b)| b.len()).sum::<usize>(),
+        "blake3": ContentHash::of(rows.as_bytes()).to_string(),
+    });
+    f.set_marker(&m);
+    fs::write(f.out().join(INDEX_FILE), &rows).unwrap();
+    fs::remove_file(f.out().join("disc/default.xex")).unwrap();
+    assert_eq!(folder::state(&f.out()), State::NoExecutable { files: f.files.len() - 1 });
+    f.run_cancelled_at(0);
+    let stopped = folder::state(&f.out());
+    assert_eq!(stopped, State::NoIndex);
+    assert!(stopped.playable() && stopped.needs_repair());
+    let s = f.run();
+    assert_eq!(s.already_done.len(), ARCHIVES.len());
+    assert_eq!((s.members_written + s.members_kept, s.movies_written + s.movies_kept), (0, 0));
+    assert_eq!((s.executable_written, s.executable_kept, s.executable_replaced), (1, 0, 0));
+    f.assert_complete();
+    assert_eq!(index_text(&f.out()), fresh, "the repaired index is the fresh setup's");
 }

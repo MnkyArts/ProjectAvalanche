@@ -16,9 +16,14 @@ impl Session {
         g.update(dt_s, s.traj, hidden);
         if let Some(o) = self.objectives.as_mut() {
             for e in &g.events {
-                if let geotags::GeotagEvent::Collected { .. } | geotags::GeotagEvent::CollectedAgain { .. } = e {
-                    o.runner.events.post(crate::objectives::Name::new("OfflineGeoCacheCollected"), None);
-                }
+                let posted = match e {
+                    geotags::GeotagEvent::Collected { .. } | geotags::GeotagEvent::CollectedAgain { .. } => {
+                        "OfflineGeoCacheCollected"
+                    }
+                    geotags::GeotagEvent::CollectedOnline { kind: 0, .. } => "OnlineGeoCacheCollected",
+                    _ => continue,
+                };
+                o.runner.events.post(crate::objectives::Name::new(posted), None);
             }
         }
     }
@@ -111,6 +116,7 @@ impl Session {
             }
             self.objectives = Some(objectives);
             if let Some((scripts, c)) = scripts {
+                self.stats.badge_definitions = scripts.badge_definitions.clone();
                 self.controllers = Some(c);
                 self.scripts = Some(scripts);
             }
@@ -137,7 +143,7 @@ impl Session {
         tricks: &TrickInput,
     ) {
         use crate::helicopter::interaction::InteractionInputs;
-        let stick = if self.pads_released { glam::Vec2::ZERO } else { tricks.right_stick };
+        let stick = if self.pads_replaced() { glam::Vec2::ZERO } else { tricks.right_stick };
         let angle = stick.y.atan2(stick.x).rem_euclid(std::f32::consts::TAU);
         let mag = stick.length().min(1.0);
         let rstick_down = (3.926_991..=5.497_787).contains(&angle) && (0.49..=1.0).contains(&mag);

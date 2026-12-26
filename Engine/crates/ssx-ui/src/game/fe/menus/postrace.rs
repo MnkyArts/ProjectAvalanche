@@ -15,7 +15,7 @@ pub struct PostRaceMenu {
     pub drop: u32,
     pub panel: i32,
     pub index: usize,
-    pub selected: Option<recommend::Candidate>,
+    pub selected: Option<u32>,
     pub chosen: bool,
 }
 
@@ -23,7 +23,7 @@ pub fn activate(fe: &mut FrontEnd, env: &mut FeEnv) {
     fe.post_race =
         PostRaceMenu { active: true, mode: fe.game_mode, drop: fe.current_drop, panel: -1, ..Default::default() };
     fe.recommend.flow_drop = 0;
-    recommend::build(fe, env, recommend::COUNT, fe.game_mode);
+    recommend::build(fe, env, recommend::COUNT, fe.game_mode, 1);
     for dp in ["dp_debug_menu", "dp_debug_menu_index", "dp_post_race_menu_status", "dp_post_race_quit"] {
         fe.publish.push(dp.into());
     }
@@ -102,7 +102,7 @@ fn suggestion(fe: &mut FrontEnd, env: &mut FeEnv) {
     // TODO(guess): an empty list shows the panel with no suggestion (no 0x82549A5E); the console reads the id
     // +0x4CC of entry 0 past the vector's end (0x825D03C8 and 0x825D0468 check no length); settle: a console run with
     // every open Explore drop played, the Recommendation item highlighted.
-    fe.post_race.selected = fe.recommend.list.get(index).map(|e| e.candidate);
+    fe.post_race.selected = fe.recommend.list.get(index).map(|e| e.id);
     recommend::highlight(fe, env, index);
     show_panel(fe, 1);
 }
@@ -119,7 +119,7 @@ pub(crate) fn select_drop(fe: &mut FrontEnd, env: &mut FeEnv, mode: i64, drop: u
     fe.note(format!(
         "post-race menu: message 0x945FF5CC {{{mode}, {drop:#010x}}} → SelectedGlobeNodeMessage {{3, drop}}"
     ));
-    fe.game_mode = mode;
+    fe.set_game_mode(env, mode);
     fe.fe_mode = mode as i32;
     crate::game::fe::globe::drop_node_selected(fe, env, drop);
 }

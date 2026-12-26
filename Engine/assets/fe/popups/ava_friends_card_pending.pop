@@ -1,0 +1,11 @@
+{
+	"title": "TXT_AVA_FRIENDS_TITLE",
+	"body": "",
+	"useoverride": true,
+	"defaultButton": 0,
+	"buttons":	[
+					{"label": "TXT_AVA_FRIENDS_ACCEPT", "event": "ava_friends_card_pending_accept"},
+					{"label": "TXT_AVA_FRIENDS_DECLINE", "event": "ava_friends_card_pending_decline"},
+					{"label": "TXT_BACK", "event": "ava_friends_card_pending_back"}
+				]
+}

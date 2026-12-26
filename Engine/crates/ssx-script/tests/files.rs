@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use ssx_content::ContentId;
 use ssx_content::manifest::{Files, Scripts};
@@ -498,6 +498,15 @@ fn id3_song(frames: &[(&[u8; 4], &[u8])]) -> Vec<u8> {
     out
 }
 
+fn written(path: &Path, bytes: &[u8], modified: SystemTime) {
+    std::fs::write(path, bytes).unwrap();
+    std::fs::File::options().write(true).open(path).unwrap().set_modified(modified).unwrap();
+}
+
+fn hour_ago() -> SystemTime {
+    SystemTime::now() - Duration::from_secs(3600)
+}
+
 fn flac_song(comments: &[&[u8]]) -> Vec<u8> {
     let mut c = 6u32.to_le_bytes().to_vec();
     c.extend(b"tester");
@@ -527,10 +536,11 @@ fn songs_are_listed_with_their_tags_titles() {
         ("d.wav", b"RIFF\x04\x00\x00\x00WAVE".to_vec()),
         ("e.m4a", b"not an MP4 file at all".to_vec()),
     ];
+    let then = hour_ago();
     for (file, bytes) in &songs {
-        std::fs::write(audio.join(file), bytes).unwrap();
+        written(&audio.join(file), bytes, then);
     }
-    std::fs::write(audio.join("f.flac"), flac_song(&[b"TITLE=Cut\xE2\x82"])).unwrap();
+    written(&audio.join("f.flac"), &flac_song(&[b"TITLE=Cut\xE2\x82"]), then);
     let h = host(&d.0);
     let src = "local function songs() local t = {} for _, f in ipairs(files.list('audio')) do \
                table.insert(t, f.name .. '|' .. tostring(f.title) .. '|' .. tostring(f.artist)) end \
@@ -551,7 +561,8 @@ fn songs_are_listed_with_their_tags_titles() {
     );
     assert_eq!(lines[4], "nil");
     assert_eq!(lines.len(), 5, "{lines:?}");
-    std::fs::write(audio.join("a.mp3"), id3_song(&[(b"TIT2", b"Second Run")])).unwrap();
+    h.frame(at(16)).unwrap();
+    written(&audio.join("a.mp3"), &id3_song(&[(b"TIT2", b"Second Run")]), then + Duration::from_secs(60));
     h.frame(at(1200)).unwrap();
     assert_eq!(out(&h, "dj"), ["a|Second Run|nil b|Glacier|Nordwand c|c|Kept d|d|nil e|e|nil f|f|nil"]);
 }
@@ -561,9 +572,9 @@ fn a_listing_reads_the_tags_of_128_new_songs_at_most() {
     let d = Dir::new("many-tags");
     let audio = d.0.join("ModFiles/dj/audio");
     std::fs::create_dir_all(&audio).unwrap();
+    let then = hour_ago();
     for i in 0..130 {
-        std::fs::write(audio.join(format!("s{i:03}.mp3")), id3_song(&[(b"TIT2", format!("Song {i}").as_bytes())]))
-            .unwrap();
+        written(&audio.join(format!("s{i:03}.mp3")), &id3_song(&[(b"TIT2", format!("Song {i}").as_bytes())]), then);
     }
     let h = host(&d.0);
     let src = "local function titled() local n, last = 0, '' for _, f in ipairs(files.list('audio')) do \
@@ -572,13 +583,28 @@ fn a_listing_reads_the_tags_of_128_new_songs_at_most() {
                print(titled()) setTimer(function() print(titled()) end, 1100, 1)";
     h.start(package("dj", &[FileKind::Audio], src)).unwrap();
     assert_eq!(out(&h, "dj"), ["128 s129|s129"]);
-    let mut next = Vec::new();
-    for ms in (1200..=2000).step_by(100) {
-        h.frame(at(ms)).unwrap();
-        next = out(&h, "dj");
-        if !next.is_empty() {
-            break;
-        }
-    }
-    assert_eq!(next, ["130 s129|Song 129"]);
+    h.frame(at(16)).unwrap();
+    h.frame(at(1200)).unwrap();
+    assert_eq!(out(&h, "dj"), ["130 s129|Song 129"]);
+}
+
+#[test]
+fn a_song_read_too_soon_after_its_time_is_read_again() {
+    let d = Dir::new("grain");
+    let audio = d.0.join("ModFiles/dj/audio");
+    std::fs::create_dir_all(&audio).unwrap();
+    let (ahead, then) = (SystemTime::now() + Duration::from_secs(3600), hour_ago());
+    written(&audio.join("near.mp3"), &id3_song(&[(b"TIT2", b"Near One")]), ahead);
+    written(&audio.join("past.mp3"), &id3_song(&[(b"TIT2", b"Past One")]), then);
+    let h = host(&d.0);
+    let src = "local function titles() local t = {} for _, f in ipairs(files.list('audio')) do \
+               table.insert(t, f.name .. '|' .. f.title) end return table.concat(t, ' ') end \
+               print(titles()) setTimer(function() print(titles()) end, 1100, 1)";
+    h.start(package("dj", &[FileKind::Audio], src)).unwrap();
+    assert_eq!(out(&h, "dj"), ["near|Near One past|Past One"]);
+    written(&audio.join("near.mp3"), &id3_song(&[(b"TIT2", b"Near Two")]), ahead);
+    written(&audio.join("past.mp3"), &id3_song(&[(b"TIT2", b"Past Two")]), then);
+    h.frame(at(16)).unwrap();
+    h.frame(at(1200)).unwrap();
+    assert_eq!(out(&h, "dj"), ["near|Near Two past|Past One"]);
 }

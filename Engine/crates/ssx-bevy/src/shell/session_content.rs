@@ -120,7 +120,7 @@ pub fn incomplete_text(state: &State, text: &mut dyn FnMut(&str, &[&str]) -> Str
     const REPAIR: &str = "TXT_AVA_DATA_TODO_REPAIR";
     const SETUP: &str = "TXT_AVA_DATA_TODO_SETUP";
     let (what, todo) = match state {
-        State::Complete { .. } | State::Missing => ("TXT_AVA_DATA_MISSING", SETUP),
+        State::Complete { .. } | State::NoExecutable { .. } | State::Missing => ("TXT_AVA_DATA_MISSING", SETUP),
         State::Unfinished => ("TXT_AVA_DATA_UNFINISHED", SETUP),
         State::NoMovies => ("TXT_AVA_DATA_NO_MOVIES", REPAIR),
         State::NoIndex => ("TXT_AVA_DATA_NO_INDEX", REPAIR),

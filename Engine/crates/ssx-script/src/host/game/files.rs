@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime};
 use ssx_content::ContentId;
 use ssx_content::runtime::OverrideFrom;
 use ssx_content::user::tags::{self, Tags};
-use ssx_content::user::{FileKind, Listing, UserFolder};
+use ssx_content::user::{FileKind, Listing, UserFile, UserFolder};
 
 use crate::host::events::Callback;
 use crate::host::limits::StorageCaps;
@@ -58,22 +58,40 @@ pub const OPEN_EVERY: Duration = Duration::from_secs(2);
 pub const LIST_EVERY: Duration = Duration::from_secs(1);
 pub const MAX_TITLE: usize = 128;
 // PORT(choice): a listing of a package's songs reads the tags of at most 128 songs not read before (or changed in size
-// or time since), and at most 16 MiB of them, stopping before a song that could pass it (a song may need its whole
-// 1 MiB); the others are read at the next listings (a listing is read again once a second at the most), their names
-// standing for their titles until then. The reads run on the scripts' thread inside the calling script's call (the
-// game never waits on that thread). Measured (round modfiles2, songs made by ffmpeg 9.0.2 in the four formats, with and
-// without a 594 KB cover picture): 55 to 445 bytes read a song (the pictures passed by seeking), 1 024 songs 161 KiB
-// in 474 ms the first time after they were written and 13 to 14 ms again (an NVMe disk); 128 songs a listing keep a
-// first listing near 60 ms there, a folder of damaged or padded files that need their 1 MiB each is read 16 songs a
-// listing. The console played no player's files.
+// or time since, or read too soon after their time, TIME_GRAIN), and at most 16 MiB of them, stopping before a song
+// that could pass it (a song may need its whole 1 MiB); the others are read at the next listings (a listing is read
+// again once a second at the most), their names standing for their titles until then. The reads run on the scripts'
+// thread inside the calling script's call (the game never waits on that thread). Measured (round modfiles2, songs
+// made by ffmpeg 9.0.2 in the four formats, with and without a 594 KB cover picture): 55 to 445 bytes read a song (the
+// pictures passed by seeking), 1 024 songs 161 KiB in 474 ms the first time after they were written and 13 to 14 ms
+// again (an NVMe disk); 128 songs a listing keep a first listing near 60 ms there, a folder of damaged or padded files
+// that need their 1 MiB each is read 16 songs a listing. The console played no player's files.
 pub const TAG_SONGS_PER_LISTING: usize = 128;
 pub const TAGS_PER_LISTING: u64 = 16 << 20;
+// PORT(choice): 2 s, FAT32's grain (exFAT keeps 10 ms; on Linux 7.3, btrfs and tmpfs, 0 of 2 000 same-size writes right
+// after a stat kept the file's time, measured by round rnflake1). A song read sooner after its time is read again at
+// the next listings, after the songs not read yet, until a read begins 2 s after its time; one whose time lies after
+// its read (a clock set back, a file from another machine) or that has no time (a file system that keeps none) is
+// read again at every listing, within the listing's caps. A rewrite that keeps both the size and the time (a tool told
+// to keep the time) is not seen. The console played no player's files.
+pub const TIME_GRAIN: Duration = Duration::from_secs(2);
 const MAX_TAG_NOTES: usize = 64;
 
 struct SongTags {
     size: u64,
     modified: Option<SystemTime>,
+    read_at: SystemTime,
     tags: Result<Tags, String>,
+}
+
+impl SongTags {
+    fn same(&self, f: &UserFile) -> bool {
+        self.size == f.size && self.modified == f.modified
+    }
+
+    fn settled(&self) -> bool {
+        self.modified.is_some_and(|m| self.read_at.duration_since(m).is_ok_and(|age| age >= TIME_GRAIN))
+    }
 }
 
 #[derive(Default)]
@@ -133,19 +151,22 @@ impl FilesState {
         let (Some(folder), Some((_, listing))) = (self.folders.get(package), self.listings.get(&key)) else { return };
         let listed: BTreeSet<&str> = listing.files.iter().map(|f| f.file.as_str()).collect();
         self.tags.retain(|(p, file), _| p != package || listed.contains(file.as_str()));
+        let read = |f: &UserFile| self.tags.get(&(package.to_string(), f.file.clone()));
+        let due = listing.files.iter().filter(|f| read(f).is_none_or(|t| !t.same(f)));
+        let unsettled = listing.files.iter().filter(|f| read(f).is_some_and(|t| t.same(f) && !t.settled()));
+        let order: Vec<&UserFile> = due.chain(unsettled).collect();
         let notes = self.tag_notes.entry(package.to_string()).or_default();
         let (mut left, mut songs) = (TAGS_PER_LISTING, 0);
-        for f in &listing.files {
-            let at = (package.to_string(), f.file.clone());
-            if self.tags.get(&at).is_some_and(|t| t.size == f.size && t.modified == f.modified) {
-                continue;
-            }
+        for f in order {
             if left < tags::MAX_READ || songs == TAG_SONGS_PER_LISTING {
                 break;
             }
             songs += 1;
+            let read_at = SystemTime::now();
             let reading = folder.tags(&f.file);
             left = left.saturating_sub(reading.bytes);
+            let at = (package.to_string(), f.file.clone());
+            let noted = self.tags.get(&at).is_some_and(|t| t.same(f) && t.tags == reading.tags);
             let mut note = |line: String| {
                 if notes.len() < MAX_TAG_NOTES {
                     notes.push(line);
@@ -154,6 +175,7 @@ impl FilesState {
                 }
             };
             match &reading.tags {
+                _ if noted => {}
                 Err(why) => note(format!("files: {}: its tags are not read ({why})", f.file)),
                 Ok(t) => {
                     for (field, text) in [("title", &t.title), ("artist", &t.artist)] {
@@ -163,7 +185,7 @@ impl FilesState {
                     }
                 }
             }
-            self.tags.insert(at, SongTags { size: f.size, modified: f.modified, tags: reading.tags });
+            self.tags.insert(at, SongTags { size: f.size, modified: f.modified, read_at, tags: reading.tags });
         }
     }
 
@@ -335,5 +357,27 @@ impl crate::host::ScriptHost {
                 store.last_flush = now;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, SystemTime};
+
+    use super::{SongTags, TIME_GRAIN};
+
+    fn read(modified: Option<SystemTime>, read_at: SystemTime) -> SongTags {
+        SongTags { size: 1, modified, read_at, tags: Err("not read".into()) }
+    }
+
+    #[test]
+    fn a_read_stands_a_grain_after_the_files_time() {
+        let t = SystemTime::UNIX_EPOCH + Duration::from_secs(1_800_000_000);
+        assert!(read(Some(t), t + TIME_GRAIN).settled());
+        assert!(read(Some(t), t + Duration::from_secs(3600)).settled());
+        assert!(!read(Some(t), t + TIME_GRAIN - Duration::from_millis(1)).settled());
+        assert!(!read(Some(t), t).settled());
+        assert!(!read(Some(t + Duration::from_secs(1)), t).settled());
+        assert!(!read(None, t + Duration::from_secs(3600)).settled());
     }
 }

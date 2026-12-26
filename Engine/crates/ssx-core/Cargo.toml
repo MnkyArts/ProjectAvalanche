@@ -9,6 +9,7 @@ publish.workspace = true
 [features]
 log = ["dep:tracing", "dep:tracing-subscriber"]
 dev-master = []
+dev-ridernet = []
 
 [dependencies]
 tracing = { workspace = true, optional = true }

@@ -279,6 +279,7 @@ impl Plan {
                 }
                 let vm = files::view_model(&read_json(Flow::ViewModel, &o.bytes)?)?;
                 known.view_model(&vm, &owners(id, &o.source), is_base(id))?;
+                super::signin::view_model(&name, &vm)?;
                 Ok((name, vm))
             });
             if let Some(((name, vm), o)) = found {

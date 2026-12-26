@@ -54,6 +54,13 @@ pub use sim_id::ResultSimId;
 const TRIGGER_THRESHOLD: f32 = 0.5;
 const L2_HOLD_MIN: f32 = 0.2;
 
+#[derive(Clone, Debug)]
+pub struct FriendGhost {
+    pub id: i32,
+    pub name: String,
+    pub replay: Option<ssx_assets::ghosts::GhostReplay>,
+}
+
 pub struct RideSetup {
     pub world: PhysicsWorld,
     pub spawn: (Vec3, Vec3),
@@ -63,6 +70,8 @@ pub struct RideSetup {
     pub wire_key: u32,
     pub track: String,
     pub drop_key: Option<u32>,
+    pub vault_track: Option<String>,
+    pub start_index: Option<usize>,
     pub fixed_input: Option<Input>,
     pub jump_release: Vec<u32>,
     pub air_input: Option<Vec2>,
@@ -87,7 +96,10 @@ pub struct RideSetup {
     pub looks: Vec<(ssx_assets::character::GearItem, ssx_content::item::ItemDraw)>,
     pub intro_visits: Option<u32>,
     pub own_tombstone: Option<ssx_physics::session::tombstones::OwnRecord>,
+    pub online_geotags: Option<ssx_physics::session::geotags::OnlineRide>,
+    pub online_collected_geotags: Vec<u64>,
     pub own_ghost: Option<(usize, Option<ssx_assets::ghosts::GhostReplay>)>,
+    pub friend_ghost: Option<FriendGhost>,
     pub live: Option<live::LiveRules>,
     pub game_mode: Option<i64>,
     pub sim_content_id: ResultSimId,
@@ -357,6 +369,8 @@ pub struct Ride {
     big_root: std::path::PathBuf,
     sim_content_id: ResultSimId,
     pub map: Option<MapRide>,
+    vault_track: Option<String>,
+    start_index: Option<usize>,
     intro_graph: bool,
     pub cabin_seen: Option<usize>,
     pub world_hidden: bool,
@@ -367,6 +381,7 @@ pub struct Ride {
     character: String,
     wire_key: u32,
     pub outro: Option<OutroRun>,
+    game_mode: Option<i64>,
     bind: step::HeadBind,
     pub state: RiderState,
     prev: Pose,
@@ -477,6 +492,14 @@ impl Ride {
 
     pub fn world(&self) -> &PhysicsWorld {
         &self.world
+    }
+
+    pub fn racer_level(&self) -> ssx_physics::session::bots::RacerLevel<'_> {
+        ssx_physics::session::bots::RacerLevel {
+            track: self.vault_track.as_deref(),
+            starts: self.start_index.and_then(|i| self.world.starts.get(i)),
+            world: &self.world,
+        }
     }
 
     // PORT(choice): the objectives' sets A and B, the game start's other batches with the scene batch and the entities'

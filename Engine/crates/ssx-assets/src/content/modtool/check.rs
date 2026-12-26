@@ -104,7 +104,7 @@ pub fn check(dir: &Path, opts: &CheckOptions<'_>) -> Result<Report> {
         let others = super::tricks::other_dirs(opts.app_dir, opts.with);
         super::map_start::check(&mut c, &crate::setup::big_root(opts.data), &others, opts.map_check);
         super::movie::check(&mut c, dir);
-        super::data::check(&mut c, &m, dir, &crate::setup::big_root(opts.data));
+        super::data::check(&mut c, &m, dir, &crate::setup::big_root(opts.data), opts.dlc);
         super::lua_overrides::check(&mut c, &m, dir, &crate::setup::big_root(opts.data));
         super::data::check_earlier(&mut c, &m, dir, &crate::setup::big_root(opts.data));
         super::render_recipes::check(&mut c, &m, dir, &crate::setup::big_root(opts.data));

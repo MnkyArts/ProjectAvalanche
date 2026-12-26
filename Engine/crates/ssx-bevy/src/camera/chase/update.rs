@@ -484,6 +484,49 @@ mod tests {
     }
 
     #[test]
+    fn the_camera_on_a_racer_at_hostile_places_does_not_panic() {
+        let pose = Channels {
+            position: Vec3::new(-8.0, 5.0, 0.0),
+            rotation: Quat::IDENTITY,
+            interest: Vec3::ZERO,
+            fov_deg: 90.0,
+        };
+        let eye = (Quat::IDENTITY, Vec3::ZERO);
+        let layers =
+            Layers { clip: None, signals: NoiseSignals { carving: (0.0, 0.0), wipeout: (0.0, 0.0) }, shake: 0.0 };
+        let places = [
+            Vec3::NAN,
+            Vec3::INFINITY,
+            Vec3::NEG_INFINITY,
+            Vec3::splat(1.1e36),
+            Vec3::splat(-1.1e36),
+            Vec3::new(f32::NAN, f32::NAN, f32::NEG_INFINITY),
+        ];
+        for (camera_type, node) in [(CAMERA_TYPE_NORMAL, CamNode::Normal), (CAMERA_TYPE_15P, CamNode::P15)] {
+            for place in places {
+                let shared = Shared::new(Vec3::ZERO, &CameraPresets::DISC);
+                let mut c = Chase::base(0, shared, MetaState::typed(camera_type), node, pose, eye);
+                for _ in 0..20 {
+                    c.sf_camera(&airborne_at(Vec3::ZERO), (pose.position, pose.rotation), &layers, 2.0);
+                }
+                for k in 0..120 {
+                    let i = Inputs { airborne: k % 2 == 0, velocity: place, speed: f32::NAN, ..airborne_at(place) };
+                    c.sf_camera(&i, (pose.position, pose.rotation), &layers, 2.0);
+                }
+                c.rebuild(camera_type);
+                for _ in 0..20 {
+                    c.sf_camera(&airborne_at(Vec3::ZERO), (pose.position, pose.rotation), &layers, 2.0);
+                }
+                let back = c.sf_camera(&airborne_at(Vec3::ZERO), (pose.position, pose.rotation), &layers, 2.0);
+                ssx_core::eprintln!(
+                    "type {camera_type} after {place}: the pose back on a finite target {:?}",
+                    back.channels
+                );
+            }
+        }
+    }
+
+    #[test]
     fn the_rewind_restore_keeps_the_excluded_camera_type() {
         let pose = Channels {
             position: Vec3::new(-8.0, 5.0, 0.0),

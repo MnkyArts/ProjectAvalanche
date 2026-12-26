@@ -936,7 +936,7 @@ mod tests {
             .iter()
             .map(|&(name, parent)| SkeletonJoint { name: name.into(), parent, unk_joint_type: 0 })
             .collect();
-        Skeleton { name: "rig".into(), joints }
+        Skeleton { name: "rig".into(), joints, traj_joint: None }
     }
 
     #[test]

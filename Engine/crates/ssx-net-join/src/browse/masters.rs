@@ -11,14 +11,13 @@ use ssx_net_proto::{PROTOCOL_VERSION, build_id};
 use ureq::Agent;
 use ureq::config::Config;
 use ureq::http::Uri;
-use ureq::tls::{RootCerts, TlsConfig};
 use ureq::unversioned::resolver::{ResolvedSocketAddrs, Resolver};
-use ureq::unversioned::transport::{DefaultConnector, NextTimeout};
+use ureq::unversioned::transport::NextTimeout;
 
 use super::address::{Host, ServerAddress};
 use super::resolve::Lookup;
 
-pub type Roots = Option<Arc<Vec<ureq::tls::Certificate<'static>>>>;
+pub type Roots = ssx_https::Roots;
 
 pub const STEP: Duration = Duration::from_millis(2500);
 // PORT(choice): 2 s for the lookup, 3 s to connect, 15 s in all; tuning: the lists of real masters over real links; the
@@ -42,14 +41,6 @@ pub struct MasterAnswer {
     pub url: MasterUrl,
     pub result: Result<Fetched, String>,
     pub took: Duration,
-}
-
-pub(crate) fn system_roots() -> Arc<Vec<ureq::tls::Certificate<'static>>> {
-    static ROOTS: std::sync::OnceLock<Arc<Vec<ureq::tls::Certificate<'static>>>> = std::sync::OnceLock::new();
-    Arc::clone(ROOTS.get_or_init(|| {
-        let found = rustls_native_certs::load_native_certs();
-        Arc::new(found.certs.iter().map(|c| ureq::tls::Certificate::from_der(c.as_ref()).to_owned()).collect())
-    }))
 }
 
 #[derive(Debug)]
@@ -78,20 +69,13 @@ impl Resolver for MasterResolver {
 }
 
 pub(crate) fn agent(url: &MasterUrl, roots: &Roots, cancel: Option<Arc<AtomicBool>>, lookup: Lookup) -> Agent {
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    let roots = roots.clone().unwrap_or_else(system_roots);
-    let tls = TlsConfig::builder().root_certs(RootCerts::Specific(roots)).build();
-    let config = Agent::config_builder()
-        .timeout_global(Some(LIST_TIMEOUT))
-        .timeout_connect(Some(CONNECT_TIMEOUT))
-        .max_response_header_size(MAX_HEADERS)
-        .http_status_as_error(false)
-        .max_redirects(0)
-        .proxy(None)
-        .user_agent(build_id())
-        .tls_config(tls)
-        .build();
-    Agent::with_parts(config, DefaultConnector::new(), MasterResolver { url: url.clone(), cancel, lookup })
+    let limits = ssx_https::Limits {
+        request: LIST_TIMEOUT,
+        connect: CONNECT_TIMEOUT,
+        max_head: MAX_HEADERS,
+        user_agent: build_id().to_owned(),
+    };
+    ssx_https::agent_with(&limits, roots, MasterResolver { url: url.clone(), cancel, lookup })
 }
 
 pub fn fetch(url: &MasterUrl, etag: Option<&str>, roots: &Roots) -> Result<Fetched, String> {

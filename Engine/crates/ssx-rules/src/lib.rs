@@ -4,6 +4,7 @@ pub mod curve;
 pub mod data_roots;
 pub mod events;
 pub mod gamemode;
+pub mod generated;
 pub mod intro;
 pub mod locators;
 pub mod placement;

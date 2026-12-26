@@ -314,7 +314,7 @@ pub fn run(case: Case, kind: ServerKind) -> Result<Outcome, String> {
         peers.server.world_mut().entity_mut(link).insert(Rooms::from(lobby.into_iter().chain([room])));
     }
     let rss_before = rss_kib();
-    super::cases::attack(case, &mut peers, &mut outcome)?;
+    let bound = super::cases::attack(case, &mut peers, &mut outcome)?;
     outcome.rss_growth_kib = rss_before.zip(rss_kib()).map(|(before, after)| after - before);
     for _ in 0..30 {
         peers.step();
@@ -343,6 +343,7 @@ pub fn run(case: Case, kind: ServerKind) -> Result<Outcome, String> {
         outcome.stats = stats.clone();
         outcome.kicks = stats.kick_reasons.iter().copied().collect();
     }
+    drop(bound);
     Ok(outcome)
 }
 

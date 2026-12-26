@@ -123,6 +123,7 @@ impl Shell {
                 map_mode: event.is_none().then(|| map.mode.clone()),
                 event_key: event.is_some().then_some(l.drop),
                 own_tombstone: event.as_ref().and_then(|_| ssx_ui::game::ride::own_tombstone_for(ui, l.drop)),
+                friend_ghost: event.as_ref().and_then(|e| e.friend_ghost.clone()),
                 own_ghost: event.and_then(|e| e.own_ghost),
                 intro_visits: Some(visits),
                 live,
@@ -200,6 +201,7 @@ impl Shell {
 
 pub(super) struct MapEvent {
     pub own_ghost: Option<(usize, Option<ssx_assets::ghosts::GhostReplay>)>,
+    pub friend_ghost: Option<crate::ride::FriendGhost>,
 }
 
 impl Shell {

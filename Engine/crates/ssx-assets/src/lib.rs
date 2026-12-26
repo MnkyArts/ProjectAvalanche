@@ -46,7 +46,7 @@ pub use audio::{
     sfx_stream, sfx_tuna,
 };
 #[cfg(feature = "pipeline")]
-pub use disc::{copy, folder, owned};
+pub use disc::{copy, folder, owned, title_data};
 pub use disc::{exe, setup, subset};
 #[cfg(feature = "pipeline")]
 pub use effects::{

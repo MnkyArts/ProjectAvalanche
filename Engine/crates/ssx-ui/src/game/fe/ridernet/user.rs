@@ -1,8 +1,17 @@
 use crate::avm1::Ctx;
 use crate::avm1::value::Value;
-use crate::game::fe::{FeEnv, FrontEnd};
+use crate::game::activity::welcome::{Member, Selected};
+use crate::game::fe::savemgr::{self, SaveEnd};
+use crate::game::fe::screens::id::{MAIN_MENU, WELCOME_HUB};
+use crate::game::fe::{FeEnv, FrontEnd, busy};
 use crate::game::loc::Localization;
+use crate::game::ridernet::Link;
+use crate::game::value_names::ui_key;
 use crate::game::values::UiValues;
+
+const USER_GAMERTAG: u16 = ui_key("USER_gamertag");
+const USER_IMAGEURL: u16 = ui_key("USER_imageurl");
+const USER_ONLINESTATUS: u16 = ui_key("USER_onlinestatus");
 
 #[derive(Clone, Debug, Default)]
 pub struct UserData {
@@ -47,29 +56,118 @@ pub fn dimmer_object(cx: &mut Ctx, action: i32, state: &str) -> Value {
 }
 
 pub fn update(fe: &mut FrontEnd, env: &mut FeEnv) {
+    use crate::game::bank;
     let v = &mut *env.values;
-    let adjust = v.int(0x93);
-    if [0x228u16, 0x22B, 0x22F].iter().any(|&i| v.is_dirty(i)) || adjust != 0 {
+    let adjust = bank::adjustment(v);
+    if [bank::USER_BANK, USER_GAMERTAG, USER_ONLINESTATUS].iter().any(|&i| v.is_dirty(i)) || adjust != 0 {
         fe.publish.push("dp_user_data".into());
-        fe.user.adjust = i64::from(adjust);
+        fe.user.adjust = adjust;
         if adjust != 0 {
-            let bank = v.int(0x228);
-            v.set_int(0x228, bank + adjust);
-            v.set_int(0x93, 0);
+            let now = bank::balance(v);
+            bank::set_balance(v, now.saturating_add(adjust));
+            bank::clear_adjustment(v);
         }
     }
 }
 
-pub fn activate_feed(fe: &mut FrontEnd, _env: &mut FeEnv) {
+pub fn activate_feed(fe: &mut FrontEnd, env: &mut FeEnv) {
+    let listed = fe.feed.listed.clone();
+    fe.welcome.activate(&listed, env.values);
+    publish_welcome(fe, env);
+}
+
+fn publish_welcome(fe: &mut FrontEnd, env: &mut FeEnv) {
+    let pass = fe.signin.licensed;
+    fe.welcome.build(env.values, env.loc, &fe.career, pass);
     fe.publish.push("dp_welcome_screen_data".into());
 }
 
-pub fn feed_action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str) {
-    if action == "A_GameTriggerAnimation" && fe.screen == crate::game::fe::screens::id::WELCOME_HUB {
+pub fn feed_action(fe: &mut FrontEnd, _env: &mut FeEnv, action: &str) {
+    if fe.welcome.exiting {
+        return;
+    }
+    match action {
+        "A_GameTriggerAnimation" if fe.screen == WELCOME_HUB => fe.note("FEGlobeUiTransRequestMessage (0x628144DE)"),
+        "A_ActivityFeedSelectItem" => fe.welcome.select = true,
+        _ => {}
+    }
+}
+
+pub fn feed_update(fe: &mut FrontEnd, env: &mut FeEnv) {
+    if fe.welcome.exiting {
+        if fe.exit_save {
+            return;
+        }
+        fe.welcome.exiting = false;
+        fe.busy.release(env, busy::LEVEL);
+        if fe.ava.hub.on {
+            fe.go_to_screen_by(env, MAIN_MENU, crate::game::fe::ava::hub::OPEN);
+        } else {
+            fe.go_to_screen(env, MAIN_MENU);
+        }
         fe.note("FEGlobeUiTransRequestMessage (0x628144DE)");
-        // TODO(guess): the globe transition's end (0x824F2210) bringing up the main menu is not traced; the port does the main-menu request's (0x8259BBD8) transition and screen 2 at once; settle: that receiver.
-        env.values.set_int(0x11, 1);
-        fe.go_to_screen(env, crate::game::fe::screens::id::MAIN_MENU);
+    }
+    if !fe.welcome.active || !fe.welcome.select {
+        return;
+    }
+    fe.welcome.select = false;
+    let pass = fe.signin.licensed;
+    let selected = fe.welcome.hub.select(env.values, &mut fe.counters, &mut fe.profile, pass);
+    fe.note(format!("activityfeed: A_ActivityFeedSelectItem → {selected:?}"));
+    if selected == Selected::Exit {
+        fe.busy.set_music(env, None);
+        fe.busy.add(env, busy::LEVEL);
+        fe.exit_save = true;
+        savemgr::request(fe, env, SaveEnd::WelcomeExit);
+        fe.welcome.exiting = true;
+        fe.note("the welcome hub's exit (0x826128B8): FE manager +0x54 (0x82403B18) → 0x82457FE8 {user, 1}");
+    }
+    if !fe.welcome.hub.panels.is_empty() {
+        publish_welcome(fe, env);
+        fe.welcome.active = true;
+    }
+}
+
+pub fn server_activity(fe: &mut FrontEnd, env: &mut FeEnv) {
+    take_pushes(fe, env);
+    if fe.feed.take_globe_repost() {
+        crate::game::signin::feed::globe_repost(fe, env);
+    }
+}
+
+fn take_pushes(fe: &mut FrontEnd, env: &mut FeEnv) {
+    // PORT(choice): a sign-out of the port's RiderNet account drops the functor, so another account signing in never
+    // takes the last one's pushes before its own op's end; the console never cleared it (0x82460850 installs it only
+    // when it differs from +0x14CA4, which only the feed manager's constructor writes) and had one profile's session.
+    if env.ridernet.link() == Link::SignedOut {
+        fe.server_activity = None;
+        return;
+    }
+    let Some(functor) = fe.server_activity.as_mut() else { return };
+    let config = env.ridernet.client_config();
+    let pass = fe.signin.licensed;
+    let pass_threshold =
+        config.and_then(|c| c.online_pass_reminder_threshold).unwrap_or(crate::game::activity::push::PASS_THRESHOLD);
+    let mut parts = crate::game::activity::push::Parts {
+        values: env.values,
+        counters: &mut fe.counters,
+        profile: &mut fe.profile,
+        pass,
+        queue: &mut fe.notifications,
+        wall: &mut fe.feed,
+        loc: env.loc,
+        career: &fe.career,
+        friends: &mut fe.friends,
+        online: env.ridernet.online(),
+        boards: &mut fe.boards,
+        events: &mut *env.live_events.0,
+        store_now_ms: (fe.time * 1000.0) as i64,
+        now: crate::game::signin::glue::hub_clock(),
+        pass_threshold,
+    };
+    let notes = functor.take(&mut parts);
+    for note in notes {
+        fe.note(note);
     }
 }
 
@@ -85,15 +183,19 @@ pub fn build(fe: &mut FrontEnd, cx: &mut Ctx, values: &UiValues, loc: &mut Local
         }
         return Some(o);
     }
+    // PORT(choice): the three amounts are 64-bit (`game::bank`) and written by the game's doubleword currency formatter
+    // 0x8256C670 (`Localization::currency`: the same grouping below 10⁹ and the same "N.N Billion" from 10⁹, so the
+    // text of 0 … 0x7FFFFFFF is the console's); the console's are words written by 0x8256C628.
     let adjust = fe.user.adjust;
-    let bank = i64::from(values.int(0x228)) - adjust;
-    let status = values.int(0x22F);
+    let new = crate::game::bank::balance(values);
+    let bank = new.saturating_sub(adjust);
+    let status = values.int(USER_ONLINESTATUS);
     for (k, v) in [
-        ("imageurl", Value::str(values.str(0x22C))),
-        ("username", Value::str(values.str(0x22B))),
+        ("imageurl", Value::str(values.str(USER_IMAGEURL))),
+        ("username", Value::str(values.str(USER_GAMERTAG))),
         ("bankBalance", Value::str(&loc.currency(bank, true))),
         ("bankAdjustment", Value::str(&loc.currency(adjust, true))),
-        ("newBankBalance", Value::str(&loc.currency(bank + adjust, true))),
+        ("newBankBalance", Value::str(&loc.currency(new, true))),
         ("isBankAdjustmentPositive", Value::Bool(adjust >= 0)),
         ("isBankAdjustmentEnabled", Value::Bool(adjust != 0)),
         ("onlinestatus", Value::str(&loc.text(&format!("TXT_ONLINE_STATUS_{status}")))),
@@ -103,30 +205,21 @@ pub fn build(fe: &mut FrontEnd, cx: &mut Ctx, values: &UiValues, loc: &mut Local
     Some(o)
 }
 
-pub fn build_offline(_fe: &mut FrontEnd, cx: &mut Ctx, loc: &mut Localization, dp: &str) -> Option<Value> {
-    match dp {
-        // TODO(guess): the panel objects' fields (the builder after the list, 0x826164F8…) are not decompiled; the port sends the fields the view reads; settle: that builder.
-        "dp_welcome_screen_data" => {
-            let o = Value::Object(cx.new_object());
-            let _ = cx.set_member(&o, "iPanelType", Value::Number(4.0));
-            let _ = cx.set_member(&o, "eventAdvance", Value::str("A_GameTriggerAnimation"));
-            Some(o)
-        }
-        // TODO(guess): `dp_online_pass_enabled`'s fields are taken from what the main menu's and the welcome hub's `Publish` read; settle: the provider's custom object.
-        _ => {
-            let o = Value::Object(cx.new_object());
-            for k in ["showOnlinePassButton", "showRedeemCodeButton", "showConnectToServerButton"] {
-                let _ = cx.set_member(&o, k, Value::Bool(false));
-            }
-            for (k, key) in [
-                ("getPassLabel", "TXT_ONLINE_PASS_GET_PASS"),
-                ("redeemCodeLabel", "TXT_ONLINE_PASS_REDEEM_CODE"),
-                ("connectToServerLabel", "TXT_CONNECT_EA_SERVER"),
-                ("earningsLabel", "TXT_ONLINE_PASS_LE_EARNINGS_LABEL"),
-            ] {
-                let _ = cx.set_member(&o, k, Value::str(&loc.text(key)));
-            }
-            Some(o)
-        }
+pub fn build_welcome(fe: &mut FrontEnd, cx: &mut Ctx) -> Option<Value> {
+    if fe.welcome.panel.is_empty() {
+        return None;
     }
+    let o = Value::Object(cx.new_object());
+    for (key, member) in &fe.welcome.panel {
+        let v = match member {
+            Member::Int(n) => Value::Number(f64::from(*n)),
+            Member::Str(t) => Value::str(t),
+            Member::Bool(b) => Value::Bool(*b),
+        };
+        let _ = cx.set_member(&o, key, v);
+    }
+    Some(o)
 }
+
+#[cfg(test)]
+mod tests;

@@ -65,7 +65,11 @@ fn live(fe: &FrontEnd, list: List, index: usize) -> Option<UiItem> {
 pub fn action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &ActionParam) {
     let index = usize::try_from(fctiwz(param.number)).unwrap_or(usize::MAX);
     match action {
-        "A_GameAdvanceFlow" => advance(fe, env),
+        "A_GameAdvanceFlow" => match live_event_gate(fe.fe_mode, env.values.int(0x18F) as u32, env.values.bool(0x5B)) {
+            Some(event) => env.nav_events.push(event.into()),
+            None => advance(fe, env),
+        },
+        "A_LiveEventJoinResult" => join_result(fe, env, fctiwz(param.number)),
         "A_EquipmentBackCategory" => match fe.equipment.state {
             state::RIDER => {
                 fe.play_sound(4);
@@ -158,6 +162,7 @@ pub fn action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &ActionPa
             }
             select(fe, env, List::Items, index);
         }
+        "Loaded" => {}
         _ => highlight_action(fe, env, action, param, index),
     }
 }
@@ -285,4 +290,52 @@ fn highlight_action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &Ac
         "A_EquipmentShowHelp" => crate::game::fe::hint::gear_help(fe, env, param.number, true),
         _ => {}
     }
+}
+
+pub fn live_event_gate(fe_mode: i32, remaining_ms: u32, member: bool) -> Option<&'static str> {
+    if fe_mode != 3 {
+        return None;
+    }
+    match (member, remaining_ms) {
+        (true, 0) => Some("equipment_open_liveevent_ended"),
+        (true, _) => None,
+        (false, 0..=60_000) => Some("equipment_open_liveevent_ended"),
+        (false, 60_001..=180_000) => Some("equipment_open_liveevent_warning"),
+        (false, _) => None,
+    }
+}
+
+pub fn join_failure_text(code: i32) -> Option<&'static str> {
+    match code {
+        0 => None,
+        1 => Some("TXT_LE_JOIN_FAIL_EVENT_FULL"),
+        2 => Some("TXT_LE_JOIN_FAIL_INVALID_EVENT"),
+        3 => Some("TXT_LE_JOIN_FAIL_PERMISSION_DENIED"),
+        _ => Some("TXT_LE_JOIN_FAIL_GENERIC"),
+    }
+}
+
+pub const JOIN_FAILURE_EVENT: &str = "go_to_live_event_join_failure_popup";
+pub const JOIN_FAILURE_CLOSE: &str = "close_live_event_join_failure_popup";
+
+fn join_result(fe: &mut FrontEnd, env: &mut FeEnv, code: i32) {
+    let Some(text) = join_failure_text(code) else {
+        fe.note("equipment: A_LiveEventJoinResult 0: game setup, save (FE manager +0xC4)");
+        game_setup(fe);
+        crate::game::fe::savemgr::fe_manager_save(fe, env);
+        return;
+    };
+    fe.note(format!("equipment: A_LiveEventJoinResult {code}: {text}"));
+    fe.equipment.state = state::READY;
+    fe.publish.push("dp_screen_state".into());
+    use crate::game::fe::saveload;
+    let body = env.loc.text(text);
+    env.values.set_str(saveload::MESSAGE, body);
+    env.values.set_int(saveload::DEFAULT_BUTTON, 0);
+    env.values.set_int(saveload::TYPE, 0);
+    env.values.set_str(saveload::IMAGE, "");
+    let label = env.loc.text("TXT_OK");
+    let ok = crate::game::values::PopupButton { label, event: JOIN_FAILURE_CLOSE.into(), event_data: 0 };
+    env.values.set(saveload::BUTTONS, crate::game::values::UiValue::Buttons(vec![ok]));
+    env.nav_events.push(JOIN_FAILURE_EVENT.into());
 }

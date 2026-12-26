@@ -52,7 +52,7 @@ pub fn take_calls(fe: &mut FrontEnd) {
     }
 }
 
-pub fn globe_dispatched(fe: &mut FrontEnd) {
+pub fn transition_finished(fe: &mut FrontEnd) {
     let p = &mut fe.progression;
     if p.index >= 0 && p.steps.get(p.index as usize).is_some_and(|s| s.kind == 9) {
         p.index += 1;
@@ -242,9 +242,16 @@ pub fn quit_return(fe: &mut FrontEnd, env: &mut FeEnv) {
     let drop = fe.current_drop;
     fe.profile.globe_last_drop = drop;
     let wt = fe.career.event(drop).is_some_and(|e| e.drop_type == DropType::Campaign);
-    if !wt && let Some(c) = fe.recommend.chosen.take() {
-        fe.note(format!("the quit's return: the suggestion taken → message 0xCC4A7421 {{{:#010x}, 1}}", c.drop));
-        super::recommend::accept(fe, env, &c);
+    if !wt && std::mem::take(&mut fe.quit_to_main_menu) {
+        fe.recommend.chosen = None;
+        fe.change_gear = false;
+        fe.note("the quit's return: FE manager +0x2C → FEGlobeUiTransRequestMessage {2, 0}, the main menu");
+        env.values.set_int(PENDING_NAVIGATION, super::screens::id::MAIN_MENU as i32);
+        return;
+    }
+    if !wt && let Some(id) = fe.recommend.chosen.take() {
+        fe.note(format!("the quit's return: the suggestion taken → message 0xCC4A7421 {{{id}, 1}}"));
+        super::recommend::accept(fe, env, id);
         fe.note("the quit's return: message 0xD65D46E4");
         super::recommend::clear(fe);
         return;
@@ -290,8 +297,70 @@ pub fn pending_navigation(fe: &mut FrontEnd, env: &mut FeEnv) {
         if s as u32 == PREVIOUS {
             fe.note("FEGenericNavMsg {0x58} → 0x8259FC30: the nav event previous");
             env.nav_events.push("previous".into());
+        } else if s as u32 == super::screens::id::MAIN_MENU && fe.ava.hub.on {
+            // PORT(choice): `go_to_ava_hub` is answered by the port's nav overlay (`nav/overlay.json`) where the disc
+            // answers this return's `go_to_menu`: `Gameplay` (a Global Event's quit with the online service down: the
+            // quit staging's popup close runs `setQuitToMainMenu(disconnect, do_quit_action)`, `ssxgame.nav`'s
+            // `Gameplay` takes `go_to_menu` to `MainMenu`) and `EquipmentLoading` (the same quit of a level that did
+            // not come up), beside `bootlogo` and `FrontEndGlobe`. The console posted `FEGenericNavMsg` 2,
+            // its main menu.
+            fe.go_to_screen_by(env, s as u32, super::ava::hub::OPEN);
         } else {
             fe.go_to_screen(env, s as u32);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ssx_assets::career::CareerDb;
+
+    use super::*;
+    use crate::game::liveevents::cache::EventCache;
+    use crate::game::loc::{Language, Localization};
+    use crate::game::values::UiValues;
+
+    fn globe_update(fe: &mut FrontEnd) {
+        let (mut values, mut loc) = (UiValues::new(), Localization::empty(Language::English));
+        let (mut cache, mut nav) = (EventCache::default(), Vec::new());
+        let mut ridernet = crate::game::ridernet::NoRiderNet::default();
+        let geocache = crate::game::geocache::GeoCache::new(0);
+        let mut env = FeEnv {
+            values: &mut values,
+            loc: &mut loc,
+            nav_events: &mut nav,
+            nav_idle: true,
+            ridernet: &mut ridernet,
+            live_events: (&mut cache, 0),
+            geocache: &geocache,
+        };
+        crate::game::fe::globe::scene_update(fe, &mut env, 1.0 / 30.0);
+    }
+
+    #[test]
+    fn step_9_ends_with_the_globe_s_transition_not_its_dispatch() {
+        for (kind, after) in [(9, 1), (8, 0)] {
+            let mut fe = FrontEnd::without_data(CareerDb::default());
+            fe.globe_scene = Some(crate::game::fe::globe::scene::GlobeScene::new(Default::default()));
+            fe.scene_made = true;
+            let step = |kind| Step { kind, node: 0, seconds: 0.0, anim: 0 };
+            fe.progression.steps = vec![step(kind), step(8)];
+            fe.progression.index = 0;
+            if let Some(s) = fe.globe_scene.as_mut() {
+                s.queue.push_back((3, 0));
+            }
+            let posted = |fe: &FrontEnd| fe.globe_scene.as_ref().is_some_and(|s| s.transition_posted);
+            globe_update(&mut fe);
+            assert!(posted(&fe), "dispatched, the transition started");
+            let mut updates = 1;
+            while posted(&fe) {
+                assert_eq!(fe.progression.index, 0, "step {kind}: running, update {updates}");
+                assert!(updates < 300, "the shots end");
+                globe_update(&mut fe);
+                updates += 1;
+            }
+            assert!(updates >= 30, "message 3's blend takes 1 s: {updates}");
+            assert_eq!(fe.progression.index, after, "step {kind} after the transition's end");
         }
     }
 }

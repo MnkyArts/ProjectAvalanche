@@ -116,6 +116,10 @@ impl<'a> MakeWriter<'a> for MakeFileWriter {
 }
 
 pub fn init(file: Option<&Path>) {
+    init_at(file, LevelFilter::INFO);
+}
+
+pub fn init_at(file: Option<&Path>, level: LevelFilter) {
     use std::io::IsTerminal;
     let ansi = std::io::stdout().is_terminal();
     let stdout = tracing_subscriber::fmt::layer()
@@ -136,5 +140,5 @@ pub fn init(file: Option<&Path>) {
             None
         }
     });
-    let _ = tracing_subscriber::registry().with(LevelFilter::INFO).with(stdout).with(file).try_init();
+    let _ = tracing_subscriber::registry().with(level).with(stdout).with(file).try_init();
 }

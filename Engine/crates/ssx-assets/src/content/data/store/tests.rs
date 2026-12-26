@@ -1,4 +1,5 @@
 use super::*;
+use ssx_formats::attrib::value::ValueKind;
 
 #[test]
 fn the_info_fields_are_the_readers() {
@@ -61,4 +62,61 @@ fn field_types_follow_the_layout() {
         }
         t => panic!("{t:?}"),
     }
+}
+
+fn hand_store() -> DiscStore {
+    let field = |key: u32, name: &str| StoreField {
+        key,
+        name: name.to_string(),
+        type_hash: 0,
+        kind: ValueKind::ClassRefSpec(CLASS_EQUIPMENT),
+        layout: fields::Layout::Ref,
+        array: true,
+    };
+    let mut records = vec![("info".to_string(), INFO, Part::Info), ("template/t".to_string(), 0x7000, Part::Template)];
+    records.extend((0..5u32).map(|k| (format!("template/g{k}"), 0x6000 + k, Part::Group)));
+    let by_path = records.iter().map(|(p, key, part)| (p.clone(), (*key, *part))).collect();
+    let index = records.iter().enumerate().map(|(i, (_, key, _))| ((CLASS_EQUIPMENT, *key), i)).collect();
+    let names: BTreeMap<(u32, u32), String> = records
+        .iter()
+        .filter_map(|(p, key, _)| {
+            Some(((CLASS_EQUIPMENT, *key), format!("equipment/{}", p.strip_prefix("template/")?)))
+        })
+        .collect();
+    let ref_keys = names.iter().map(|(&(class, collection), n)| (n.clone(), RefSpec { class, collection })).collect();
+    DiscStore {
+        by_path,
+        fields: vec![(Part::Info, field(GROUPS, "groups")), (Part::Group, field(MEMBERS, "members"))],
+        targets: BTreeMap::new(),
+        cols: Vec::new(),
+        decoded: Vec::new(),
+        index,
+        ref_names: names,
+        ref_keys,
+    }
+}
+
+fn table(field: &str, refs: &[&str]) -> toml::Table {
+    let list = refs.iter().map(|r| toml::Value::String((*r).to_string())).collect();
+    toml::Table::from_iter([(field.to_string(), toml::Value::Array(list))])
+}
+
+#[test]
+fn every_kind_keeps_a_row_in_its_template_group() {
+    let s = hand_store();
+    let id = |path: &str| ContentId::new(ssx_content::BASE_NAMESPACE, Kind::Store, path).expect("an id");
+    let groups = ["equipment/g0", "equipment/g1", "equipment/g2", "equipment/g3", "equipment/g4"];
+    assert_eq!(s.rules(&id("info"), &table("groups", &groups)), Vec::new());
+    assert_eq!(s.rules(&id("template/g2"), &table("members", &["equipment/t"])), Vec::new());
+    assert_eq!(s.rules(&id("template/g2"), &toml::Table::new()), Vec::new(), "a patch of other fields");
+    let empty = s.rules(&id("template/g2"), &table("members", &[]));
+    assert_eq!(empty.iter().map(|(at, _)| at.as_str()).collect::<Vec<_>>(), ["members"]);
+    assert!(empty[0].1.contains("no templates"), "{empty:?}");
+    let mut named = groups;
+    named[1] = "equipment/t";
+    let wrong = s.rules(&id("info"), &table("groups", &named));
+    assert_eq!(wrong.iter().map(|(at, _)| at.as_str()).collect::<Vec<_>>(), ["groups[1]"]);
+    assert!(wrong[0].1.contains("equipment/t is a store template") && wrong[0].1.contains("boards"), "{wrong:?}");
+    named[1] = "equipment/g0";
+    assert_eq!(s.rules(&id("info"), &table("groups", &named)), Vec::new());
 }

@@ -117,7 +117,7 @@ fn load_tab(fe: &mut FrontEnd) {
 }
 
 pub fn activate(fe: &mut FrontEnd, env: &mut FeEnv) {
-    fe.game_mode = -1;
+    fe.set_game_mode(env, -1);
     fe.set_screen(crate::game::fe::screens::id::MAIN_MENU);
     env.nav_events.push("backgroundcontainer_disable".into());
     env.values.set_str(0x32, env.loc.text("TXT_AVA_HUB_TITLE"));

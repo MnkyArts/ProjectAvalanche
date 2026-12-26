@@ -16,6 +16,7 @@ pub mod port_settings;
 pub mod profile;
 #[cfg(feature = "net")]
 pub mod resource_settings;
+pub mod ridernet;
 #[cfg(feature = "net")]
 pub mod session;
 pub mod settings_writer;
@@ -34,6 +35,7 @@ pub struct Ava {
     #[cfg(feature = "net")]
     pub profile_name_due: bool,
     pub maps: maps::Maps,
+    pub ridernet: ridernet::SignInFlow,
     pub hud: hud_layout::HudEditor,
     pub mods: mods::Mods,
     pub photo: photo::Photo,

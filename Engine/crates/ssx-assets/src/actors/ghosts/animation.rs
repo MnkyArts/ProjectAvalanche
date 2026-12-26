@@ -15,6 +15,7 @@ pub struct GhostRig {
     pub rotations: Vec<Option<usize>>,
     pub translations: Vec<Option<usize>>,
     pub board: Option<usize>,
+    pub skeleton_trajectory: usize,
 }
 
 impl GhostRig {
@@ -23,7 +24,10 @@ impl GhostRig {
     }
 
     pub fn from_rig(big_root: &Path, rig: &SceneGraph, bind: &[Srt]) -> Result<Self> {
-        let (rig, bind, _) = crate::anim_rigops::extend_character_rig(big_root, rig, bind)?;
+        let crate::anim_rigops::CharacterRig { rig, bind, trajectory: skeleton_trajectory, .. } =
+            crate::anim_rigops::CharacterRig::extend(big_root, rig, bind)?;
+        let skeleton_trajectory =
+            skeleton_trajectory.context("the ghost rig lacks the joint of the skeleton's TrajJointIndex")?;
         let trajectory = rig.find("AITrajectory").context("the ghost rig has no AITrajectory")?;
         let mut roots = Vec::new();
         let mut p = rig.nodes[trajectory].parent;
@@ -34,7 +38,7 @@ impl GhostRig {
         let rotations = ROTATION_CHANNELS.iter().map(|n| rig.find(n)).collect();
         let translations = TRANSLATION_CHANNELS.iter().map(|n| rig.find(n)).collect();
         let board = rig.find("Board");
-        Ok(Self { rig, bind, trajectory, roots, rotations, translations, board })
+        Ok(Self { rig, bind, trajectory, roots, rotations, translations, board, skeleton_trajectory })
     }
 }
 
@@ -208,7 +212,7 @@ pub fn bot_actor(big_root: &Path, character: &str) -> Result<String> {
 
 pub struct GhostAnimation {
     animator: Animator,
-    idle: Option<Animator>,
+    idle: Option<GhostIdle>,
     wipeout: Option<Animator>,
     wipeout_weight: f32,
     legs: Option<LegRigOps>,
@@ -261,7 +265,7 @@ impl GhostAnimation {
     ) -> Result<(Self, Vec<String>)> {
         let animator = Animator::new(db, GHOST_LAYERS, &rig.rig, rig.bind.clone(), floats)?;
         let mut problems = Vec::new();
-        let idle = match Animator::new(db, GHOST_IDLE, &rig.rig, rig.bind.clone(), floats) {
+        let idle = match GhostIdle::new(db, rig, floats) {
             Ok(a) => Some(a),
             Err(e) => {
                 problems.push(format!("ghost idle not loaded: {e:#}"));
@@ -385,10 +389,15 @@ impl GhostAnimation {
         pose
     }
 
+    pub fn effectors(&self) -> Option<[crate::anim_rigops::Effector; 2]> {
+        self.legs.as_ref().map(|l| l.effectors)
+    }
+
     fn rig_ops(&mut self, rig: &GhostRig, pose: &mut RigPose, p: &GhostPose) {
-        // TODO(guess): replays of builds ≤ 434 653 play back with `BLN_ClassicRig` (0x82C78A6C), sending the pinning kernel 0x82D08800 down its classic path (0x82D08BB8…0x82D08C28), which `LegRigOps` lacks; settle: port the classic path in `anim_rigops` (the rig-op runtime's +0x00, 0x82CE5448 / 0x82D082E0).
         if let Some(legs) = self.legs.as_mut().filter(|_| !p.board_particle()) {
-            legs.apply(&rig.rig, &mut pose.nodes, &pose.floats, None);
+            let classic_rig = p.classic_rig.then_some(rig.skeleton_trajectory);
+            let pinning = crate::anim_rigops::Pinning { invalid_dofs: false, classic_rig };
+            legs.apply_pinned(&rig.rig, &mut pose.nodes, &pose.floats, None, pinning);
         }
         if p.board_particle()
             && let Some(board) = rig.board
@@ -430,10 +439,28 @@ impl GhostAnimation {
         orientation: [f32; 4],
     ) -> Option<(RigPose, [f32; 3])> {
         let idle = self.idle.as_mut()?;
-        idle.set("deltaTicks", dt_ticks);
         idle.update(dt_ticks);
         let pose = idle.pose();
-        Some(self.placed(rig, pose, offset, orientation))
+        Some(self.placed(rig, pose, offset, orientation, false))
+    }
+
+    pub fn idle_pose_at(
+        &mut self,
+        rig: &GhostRig,
+        elapsed: f32,
+        offset: [f32; 3],
+        orientation: [f32; 4],
+    ) -> Option<(RigPose, [f32; 3])> {
+        let idle = self.idle.as_mut()?;
+        if elapsed < idle.elapsed() {
+            idle.reset();
+        }
+        let dt = elapsed - idle.elapsed();
+        if dt > 0.0 {
+            idle.update(dt);
+        }
+        let pose = idle.pose();
+        Some(self.placed(rig, pose, offset, orientation, false))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -446,6 +473,7 @@ impl GhostAnimation {
         time: f32,
         at: [f32; 3],
         rotation: [f32; 4],
+        classic_rig: bool,
     ) -> Option<(RigPose, [f32; 3])> {
         if self.nis.as_ref().is_none_or(|(n, _)| n != root) {
             self.nis = Animator::new(db, root, &rig.rig, rig.bind.clone(), floats).ok().map(|a| (root.to_string(), a));
@@ -456,7 +484,7 @@ impl GhostAnimation {
         a.update(0.0);
         let mut pose = a.pose();
         pose.nodes[rig.trajectory] = Srt { rotation, ..SRT_IDENTITY };
-        let (pose, _) = self.placed(rig, pose, [0.0; 3], [0.0, 0.0, 0.0, 1.0]);
+        let (pose, _) = self.placed(rig, pose, [0.0; 3], [0.0, 0.0, 0.0, 1.0], classic_rig);
         Some((pose, at))
     }
 
@@ -466,18 +494,19 @@ impl GhostAnimation {
         mut pose: RigPose,
         offset: [f32; 3],
         orientation: [f32; 4],
+        classic_rig: bool,
     ) -> (RigPose, [f32; 3]) {
-        let clip = pose.nodes[rig.trajectory];
-        let [x, y, z, _] =
-            crate::rigamate::rotate(orientation, [clip.translation[0], clip.translation[1], clip.translation[2], 0.0]);
-        let at = [offset[0] + x, offset[1] + y, offset[2] + z];
+        let (at, rotation) = place_trajectory(&pose.nodes[rig.trajectory], offset, orientation);
         for &r in &rig.roots {
             pose.nodes[r] = SRT_IDENTITY;
         }
-        pose.nodes[rig.trajectory] =
-            Srt { rotation: crate::rigamate::quat_mul(orientation, clip.rotation), ..SRT_IDENTITY };
+        pose.nodes[rig.trajectory] = Srt { rotation, ..SRT_IDENTITY };
         if let Some(legs) = self.legs.as_mut() {
-            legs.apply(&rig.rig, &mut pose.nodes, &pose.floats, None);
+            let pinning = crate::anim_rigops::Pinning {
+                invalid_dofs: false,
+                classic_rig: classic_rig.then_some(rig.skeleton_trajectory),
+            };
+            legs.apply_pinned(&rig.rig, &mut pose.nodes, &pose.floats, None, pinning);
         }
         if let Some((rm, slots)) = &mut self.rigamate {
             let floats: Vec<f32> = slots.iter().map(|s| s.map_or(0.0, |i| pose.floats[i])).collect();
@@ -489,6 +518,12 @@ impl GhostAnimation {
     pub fn reset_idle(&mut self) {
         if let Some(a) = self.idle.as_mut() {
             a.reset();
+        }
+    }
+
+    pub fn reset_rig_history(&mut self) {
+        if let Some((rm, _)) = self.rigamate.as_mut() {
+            rm.reset_history();
         }
     }
 }

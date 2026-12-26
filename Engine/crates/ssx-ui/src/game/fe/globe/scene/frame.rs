@@ -17,7 +17,7 @@ impl GlobeScene {
         let (w_inv, project_cam, globe_r, atmos_r) =
             render_object(self.data.globe.radius, self.data.globe.atmosphere_radius, q, cam.eye);
         let world_view = mmul(&world, &view);
-        let hl = self.data.range(self.focus).map_or([0.0, 1.0, 0.0], |r| {
+        let hl = self.nodes.ranges.get(&self.focus).map_or([0.0, 1.0, 0.0], |r| {
             let d = node_direction(r.lon_lat[1].to_radians(), r.lon_lat[0].to_radians());
             let v = transform(d, &world_view);
             let o = transform([0.0; 3], &world_view);
@@ -77,9 +77,15 @@ impl GlobeScene {
         })
     }
 
+    pub fn friends_of(&self, key: u32) -> i32 {
+        self.rows.iter().find(|r| r.key == key).map_or(0, |r| r.count)
+    }
+
     pub fn entries(&self, stage: (f32, f32), aspect: f32, flow: &dyn GlobeFlow) -> Vec<GlobeEntry> {
         match self.level {
-            Some(4 | 5) => return self.list.clone(),
+            Some(4 | 5) => {
+                return self.list.iter().map(|e| GlobeEntry { friends: self.friends_of(e.key), ..e.clone() }).collect();
+            }
             None => return Vec::new(),
             _ if !self.visible() => return Vec::new(),
             _ => {}
@@ -91,7 +97,7 @@ impl GlobeScene {
         let r = self.data.globe.radius;
         let disc = ScreenDisc::of(&mmul(&cam.view(), &cam.projection(aspect)), r, stage);
         let mut out = Vec::new();
-        for range in &self.data.ranges {
+        for range in self.nodes.ranges.values() {
             let focused = range.key == self.focus;
             if self.level == Some(2) && !focused {
                 continue;
@@ -105,10 +111,14 @@ impl GlobeScene {
             let rz = p[0] * world_view[0][2] + p[1] * world_view[1][2] + p[2] * world_view[2][2];
             let scale_v = (rz / r).min(0.5);
             let is_new = self.level == Some(3) && flow.is_new(range.key);
+            let range_screens = self.level == Some(3);
+            let (num_friends, num_active_events) =
+                if range_screens { self.range_events.get(&range.key).copied().unwrap_or((0, 0)) } else { (0, 0) };
             out.push(GlobeEntry {
                 key: range.key,
                 kind: 1,
-                name: String::new(),
+                name: if range_screens { range.title.clone() } else { self.menu_name.clone() },
+                content: if range_screens { range.content } else { -1 },
                 x,
                 y,
                 opacity: if self.level == Some(2) {
@@ -118,9 +128,13 @@ impl GlobeScene {
                 },
                 scale: scale_v,
                 win_condition: 7,
-                selectable: true,
+                selectable: !range_screens || range.selectable,
                 selected: focused,
                 is_new,
+                friends: self.friends_of(range.key),
+                num_friends,
+                num_active_events,
+                presentation_icon_url: if range_screens { range.icon.clone() } else { String::new() },
                 ..Default::default()
             });
         }

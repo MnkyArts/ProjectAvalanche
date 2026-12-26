@@ -141,7 +141,7 @@ pub const CHUNKS: [ChunkInfo; PROFILE_CHUNKS] = [
     ChunkInfo { name: "stats", owner: "mStatsDataManager +0x1FDC", save: 0x824B_4A28, load: 0x824B_4AB8 },
     ChunkInfo { name: "badges", owner: "mBadgeManager +0xF64", save: 0x8248_87F8, load: 0x8248_88B0 },
     ChunkInfo { name: "geotags", owner: "geotag manager +0xF98 (+4)", save: 0x8243_FFD8, load: 0x8243_FFE0 },
-    ChunkInfo { name: "friends", owner: "friend challenges +0xF94 (+4)", save: 0x8246_A330, load: 0x8246_B398 },
+    ChunkInfo { name: "recommend", owner: "Explore recommendation +0xF94 (+4)", save: 0x8246_A330, load: 0x8246_B398 },
     ChunkInfo { name: "tuning", owner: "TuningCache +0xFA0", save: 0x824B_4CA0, load: 0x824B_4D10 },
     ChunkInfo { name: "activity", owner: "ActivityManager +0xF5C", save: 0x8245_2328, load: 0x8245_2C90 },
     ChunkInfo { name: "front end", owner: "mFESaveData +0xFA8", save: 0x824B_2AD0, load: 0x824B_2C48 },

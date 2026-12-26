@@ -14,6 +14,9 @@ impl GameUi {
             loc: &mut self.loc,
             nav_events: &mut nav_events,
             nav_idle: self.nav.idle(),
+            ridernet: self.ridernet.get(),
+            live_events: (&mut self.live_events.cache, super::signin::glue::hub_clock()),
+            geocache: &self.geocache,
         };
         f(front, &mut env);
         self.game_actions(&mut nav_events);
@@ -37,7 +40,17 @@ impl GameUi {
                 ("LocalDataStore", "Subscribe") => {
                     let (path, name) = (s(0), s(1));
                     let ok = self.store.subscribe(&path, &name);
+                    let upload = ok
+                        && self.store.subscribers.iter().any(|x| {
+                            x.path == path
+                                && x.name == name
+                                && x.provider == fe::raceresults::PROVIDER
+                                && x.dp == fe::raceresults::DP_UPLOAD
+                        });
                     self.stats.subscribes.insert(name, ok);
+                    if upload {
+                        self.fe_call(fe::raceresults::upload_view);
+                    }
                 }
                 ("LocalDataStore", "Unsubscribe") => self.store.unsubscribe(&s(0), &s(1)),
                 ("ResourceHandler", "AcquireResource") => {
@@ -148,7 +161,7 @@ impl GameUi {
     }
 
     fn bind_data(&mut self, cx: &mut Ctx, path: &str, name: String) {
-        let Some(binding) = self.store.binding(&name) else {
+        let Some((provider, binding)) = self.store.binding(&name) else {
             self.stats.binds.insert(name, String::new());
             return;
         };
@@ -168,24 +181,51 @@ impl GameUi {
             nav_events: &mut nav_events,
             gear: self.gear,
             icons: self.fe.as_ref().map_or_else(Default::default, |f| f.button_icons),
+            posts: &mut hud::NoHandlers,
         };
+        if provider == fe::raceresults::PROVIDER {
+            if let Some(front) = self.fe.as_mut()
+                && fe::raceresults::bind_leaderboard(front, cx, &mut env, &binding, clip)
+            {
+                self.stats.taken.insert(binding, provider);
+            }
+            return;
+        }
         if self.hud.bind(cx, &mut env, &binding, clip) {
             self.stats.taken.insert(binding.clone(), "hud".into());
         }
     }
 
     fn unbind_data(&mut self, name: &str) {
-        if let Some(binding) = self.store.binding_any(name) {
-            if binding == fe::boot::ESRB_BINDING {
-                self.fe_call(|front, _| fe::boot::bind(front, false));
-            } else {
-                self.hud.unbind(&binding);
+        let (provider, binding) = match self.store.binding_live(name) {
+            Some((provider, binding)) => (Some(provider), binding),
+            None => match self.store.binding_any(name) {
+                Some(binding) => (None, binding),
+                None => return,
+            },
+        };
+        if binding == fe::boot::ESRB_BINDING {
+            self.fe_call(|front, _| fe::boot::bind(front, false));
+            return;
+        }
+        match provider.as_deref() {
+            Some(fe::raceresults::PROVIDER) => {
+                if let Some(front) = self.fe.as_mut() {
+                    fe::raceresults::unbind_leaderboard(front, &binding);
+                }
+            }
+            Some(_) => self.hud.unbind(&binding),
+            None => {
+                if !self.fe.as_mut().is_some_and(|f| fe::raceresults::unbind_leaderboard(f, &binding)) {
+                    self.hud.unbind(&binding);
+                }
             }
         }
     }
 
     pub(super) fn hud_constructed(&mut self) {
         self.hud.scoring = hud::scoring::Scoring::construct(&mut self.values);
+        self.hud.le_leaderboard.set_title_update_302(self.live_events.executable.runs_head_to_head());
         self.values.set_bool(fe::pause::PAUSE_IS_EXITING_BE, false);
         let drop = self.fe.as_ref().map_or(self.nav.drop_key, |f| f.current_drop);
         if drop == tutorial::TUTORIAL_HUD_DROP {
@@ -217,6 +257,7 @@ impl GameUi {
             nav_events: &mut nav_events,
             gear: self.gear,
             icons: self.fe.as_ref().map_or_else(Default::default, |f| f.button_icons),
+            posts: &mut hud::NoHandlers,
         };
         if construct {
             self.hud.hint = hud::hint::HintPanel::construct(&mut env);
@@ -229,17 +270,20 @@ impl GameUi {
     pub(super) fn game_actions(&mut self, nav_events: &mut Vec<String>) {
         let Some(fe) = self.fe.as_mut() else { return };
         for (name, param) in std::mem::take(&mut fe.game_actions) {
-            let registered = CPP_ACTIONS
-                .iter()
-                .find(|(p, a)| *a == name && self.store.active.iter().any(|x| x == p))
-                .map(|(p, a)| (p.to_string(), a.to_string()));
-            let Some((provider, action)) = self.store.action_provider(&name).or(registered) else {
-                fe.note(format!("game action {name}: no active provider has it"));
+            let Some((provider, action)) = self.store.game_action(&name) else {
+                fe.note(format!("game action {name}: no loaded view model's registrant has it"));
                 continue;
             };
             self.stats.actions.push(format!("game action {name} → {action} ({provider})"));
-            let mut fenv =
-                fe::FeEnv { values: &mut self.values, loc: &mut self.loc, nav_events, nav_idle: self.nav.idle() };
+            let mut fenv = fe::FeEnv {
+                values: &mut self.values,
+                loc: &mut self.loc,
+                nav_events,
+                nav_idle: self.nav.idle(),
+                ridernet: self.ridernet.get(),
+                live_events: (&mut self.live_events.cache, super::signin::glue::hub_clock()),
+                geocache: &self.geocache,
+            };
             fe.action(&mut fenv, &provider, &action, &param);
         }
     }

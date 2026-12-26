@@ -1,0 +1,10 @@
+{
+	"title": "TXT_AVA_FRIENDS_TITLE",
+	"body": "",
+	"useoverride": true,
+	"defaultButton": 0,
+	"buttons":	[
+					{"label": "TXT_SEND_FRIEND_REQUEST", "event": "ava_friends_card_potential_request"},
+					{"label": "TXT_BACK", "event": "ava_friends_card_potential_back"}
+				]
+}

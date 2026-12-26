@@ -1,0 +1,9 @@
+{
+	"title": "TXT_AVA_RIDERNET_TITLE",
+	"body": "TXT_AVA_RIDERNET_SIGNIN_BODY",
+	"defaultButton": 0,
+	"buttons":	[
+					{"label": "TXT_SIGN_IN", "event": "ava_ridernet_signin_yes"},
+					{"label": "TXT_CANCEL", "event": "ava_ridernet_signin_no"}
+				]
+}

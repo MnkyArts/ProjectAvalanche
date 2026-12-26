@@ -84,8 +84,7 @@ pub fn hotkey(fe: &mut FrontEnd, env: &mut FeEnv, package: &str) -> bool {
     }
     match fe.screen {
         s if s == screens::id::HUD => {
-            crate::game::fe::pause::pause_menu(fe, env);
-            if fe.screen != screens::id::PAUSE {
+            if !crate::game::fe::pause::pause_menu(fe, env) {
                 return false;
             }
             fe.note(format!("mods: the key of {package}: the ride paused, its page next"));

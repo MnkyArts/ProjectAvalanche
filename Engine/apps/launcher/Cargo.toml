@@ -15,6 +15,8 @@ path = "src/main.rs"
 ed25519-dalek.workspace = true
 ssx-update = { workspace = true, features = ["testkit"] }
 rcgen.workspace = true
+ssx-ridernet-auth = { workspace = true, features = ["testkit"] }
+ssx-core = { workspace = true, features = ["dev-ridernet"] }
 
 [dependencies]
 ssx-assets = { path = "../../crates/ssx-assets", default-features = false, features = ["pipeline", "shader"] }
@@ -45,6 +47,7 @@ toml.workspace = true
 
 ssx-update.workspace = true
 ssx-install.workspace = true
+ssx-ridernet-auth.workspace = true
 
 ureq = { workspace = true, features = ["rustls-no-provider"] }
 rustls.workspace = true

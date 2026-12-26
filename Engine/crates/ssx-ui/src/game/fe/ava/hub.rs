@@ -22,7 +22,7 @@ pub struct Hub {
 }
 
 pub fn activate(fe: &mut FrontEnd, env: &mut FeEnv) {
-    fe.game_mode = -1;
+    fe.set_game_mode(env, -1);
     fe.set_screen(screens::id::MAIN_MENU);
     env.values.set_bool(crate::game::values::id::FLOW_RECEIVE_NOTIFICATIONS, true);
     let title = env.loc.text("TXT_AVA_HUB_TITLE");

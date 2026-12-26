@@ -92,6 +92,7 @@ pub struct Event {
     pub peak_ref: u32,
     pub helicopter: u32,
     pub map_point: [f32; 2],
+    pub point: [f32; 3],
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -105,6 +106,7 @@ pub struct Rider {
     pub default: bool,
     pub score: i64,
     pub stat_bonuses: Vec<(i32, u8)>,
+    pub game_object: u32,
     pub portrait: String,
     pub description: String,
     pub round_icon: String,

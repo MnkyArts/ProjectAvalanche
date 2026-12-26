@@ -38,11 +38,23 @@ pub struct OfferPurchase {
     pub now_ms: i64,
 }
 
+pub fn purchase_wall_id(clock_s: u32, last: &mut u32) -> u32 {
+    if clock_s > *last {
+        return clock_s;
+    }
+    *last = last.wrapping_add(1);
+    *last
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PurchaseError {
     Unknown,
     AlreadyOwned,
     NotEnoughCredits { cost: i64, credits: i64 },
+}
+
+pub fn posts_update(item: &StoreItem) -> bool {
+    item.wall_id == -1 && item.special && matches!(item.kind, 1 | 2)
 }
 
 pub fn sell_price(cost: i64, percent: i64) -> i64 {
@@ -96,13 +108,27 @@ impl Profile {
         data: &StoreData,
         ctx: &StoreContext,
         purchase: OfferPurchase,
+        last_wall_id: &mut u32,
+    ) -> Result<u32, PurchaseError> {
+        let cost = store.find(purchase.kind, purchase.id).map(|item| item.cost).ok_or(PurchaseError::Unknown)?;
+        self.pay(cost)?;
+        self.insert_offer(store, data, ctx, purchase, last_wall_id)
+    }
+
+    pub fn insert_offer(
+        &mut self,
+        store: &mut Store,
+        data: &StoreData,
+        ctx: &StoreContext,
+        purchase: OfferPurchase,
+        last_wall_id: &mut u32,
     ) -> Result<u32, PurchaseError> {
         let OfferPurchase { kind, id, clock_s, now_ms } = purchase;
         let item = store.find(kind, id).cloned().ok_or(PurchaseError::Unknown)?;
-        self.pay(item.cost)?;
         let mut row = GeneratedItem::from_offer(&item);
-        if item.wall_id == -1 && item.special && matches!(item.kind, 1 | 2) {
-            row.wall_id = i64::from(clock_s);
+        let wall_id = purchase_wall_id(clock_s, last_wall_id);
+        if posts_update(&item) {
+            row.wall_id = i64::from(wall_id);
         }
         let equip_id = self.next_equip_id();
         row.equip_id = equip_id;

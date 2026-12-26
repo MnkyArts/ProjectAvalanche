@@ -19,6 +19,7 @@ pub struct EventOutcome {
     pub event_id: Option<ssx_content::ContentId>,
     pub sim_content_id: Option<String>,
     pub rival: Option<RivalChallenge>,
+    pub results_time: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -121,32 +122,36 @@ impl Profile {
             let mut paid: Vec<i64> =
                 o.track_bonuses.iter().filter_map(|b| rules.track_bonuses.get(b).copied()).collect();
             paid.sort_by(|a, b| b.cmp(a));
-            r.bonus = paid.iter().take(PAID_TRACK_BONUSES).sum::<i64>();
+            // PORT(choice): the payout's sums are 64-bit and saturate (a package's rewards, a hand-made track bonus):
+            // no add of them overflows, and the balance takes the total whole (no credit cap). The console's are
+            // 32-bit words (`Results_BonusCredits` 0x825195A0: `add` / `add.` at 0x8251A2B4 / 0x8251A2B8, the total a
+            // word stored at 0x8251A2F0), which its 32-bit data never takes past 2³¹ − 1.
+            r.bonus = paid.iter().take(PAID_TRACK_BONUSES).fold(0i64, |sum, &b| sum.saturating_add(b));
             if !had_record {
-                r.bonus += FIRST_RUN_BONUS;
+                r.bonus = r.bonus.saturating_add(FIRST_RUN_BONUS);
             } else if rules.track_bonuses.is_empty() {
-                r.bonus += REPEAT_BONUS;
+                r.bonus = r.bonus.saturating_add(REPEAT_BONUS);
             }
-            r.bonus += o.geotag_credits;
+            r.bonus = r.bonus.saturating_add(o.geotag_credits);
             if let Some(c) = o.rival
                 && is_better(rule.ascending(), o.value, c.target)
             {
                 r.rival_beaten = true;
-                r.bonus += c.reward;
+                r.bonus = r.bonus.saturating_add(c.reward);
             }
             if rule.drop_type != DropType::Campaign {
                 let per = rules.explore_rewards.get(rule.reward.clamp(0, 4) as usize).map_or(0, |t| t[3]);
-                r.leaderboard = per * i64::from(o.places_passed);
+                r.leaderboard = per.saturating_mul(i64::from(o.places_passed));
             }
         }
-        r.total = r.reward + r.bonus + r.leaderboard;
+        r.total = r.reward.saturating_add(r.bonus).saturating_add(r.leaderboard);
         if !o.failed && o.geotag_credits > 0 {
             self.add_credits(-o.geotag_credits, true);
         }
         self.add_credits(r.total, true);
         let stats = self.riders.entry(o.rider).or_default();
         let before = update_rider_level(&mut stats.clone(), &rules.level_thresholds, &rules.level_prices).0;
-        stats.money_earned += r.total;
+        stats.money_earned = stats.money_earned.saturating_add(r.total);
         r.level = update_rider_level(stats, &rules.level_thresholds, &rules.level_prices);
         if r.level.0 > before {
             r.notices.push(Notice::LevelUp { rider: o.rider, level: r.level.0 });
@@ -192,12 +197,7 @@ impl Profile {
             let row = self.explore_scores.entry(o.event).or_default();
             row.score = o.value;
             row.splits = o.splits;
-            // PORT(choice): a kept best's SCOREMODIFIED is −1: the port has no Xbox Live sign-in. 0x8251D858 passes
-            // −1 unless its second argument is 0 and 0x824ACBD8 (XamUserGetSigninInfo, flag 1: signed in to Live)
-            // holds; the console signed in to Live passed FUN_82BEDA70's Live time in Unix seconds (the level-15
-            // console save: 103 of 117 rows 2022–2024, 14 rows −1), read only by its Live friend notification
-            // (0x8246DF98) and Live feed (0x8245BF60 case 8).
-            row.score_modified = SCORE_MODIFIED_OFFLINE;
+            row.score_modified = o.results_time.unwrap_or(SCORE_MODIFIED_OFFLINE);
         }
         let row = match self.explore_scores.entry(o.event) {
             Entry::Vacant(v) => v.insert(ExploreScore {

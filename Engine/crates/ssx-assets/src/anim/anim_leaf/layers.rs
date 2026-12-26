@@ -1,5 +1,6 @@
 use super::*;
 
+#[derive(Clone)]
 pub struct LayersInst {
     ctrl: CtrlId,
     layers: Vec<Option<Box<dyn Controller>>>,
@@ -74,6 +75,9 @@ impl LayersInst {
 }
 
 impl Controller for LayersInst {
+    fn clone_box(&self) -> Box<dyn Controller> {
+        Box::new(self.clone())
+    }
     fn update(&mut self, env: &Env, gs: &mut GameState, dt: f32) {
         self.create_due(env, gs);
         let list = layer_list(env, self.ctrl);

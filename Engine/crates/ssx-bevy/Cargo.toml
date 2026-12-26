@@ -12,7 +12,15 @@ doctest = false
 
 [features]
 shader-check = ["wgpu/noop", "wgpu/wgsl"]
-net = ["dep:ssx-net", "dep:ssx-net-proto", "dep:ssx-net-join", "dep:ssx-gameplay", "ssx-ui/net", "ssx-script?/wire"]
+net = [
+    "dep:ssx-net",
+    "dep:ssx-net-proto",
+    "dep:ssx-net-join",
+    "dep:ssx-gameplay",
+    "ssx-ui/net",
+    "ssx-script?/wire",
+    "dep:ssx-ridernet-game",
+]
 scripts = ["dep:ssx-script", "dep:toml", "dep:rfd", "dep:ssx-net-proto", "ssx-script/wire", "dep:ssx-gameplay"]
 
 [[bin]]
@@ -37,6 +45,7 @@ clap.workspace = true
 chrono.workspace = true
 ssx-physics.workspace = true
 ssx-ui.workspace = true
+ssx-ridernet-proto.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 wgpu = { version = "30.0.1", default-features = false }
@@ -48,6 +57,7 @@ ssx-net = { workspace = true, optional = true }
 ssx-net-proto = { workspace = true, optional = true }
 ssx-net-join = { workspace = true, optional = true }
 ssx-gameplay = { workspace = true, optional = true }
+ssx-ridernet-game = { workspace = true, optional = true }
 ssx-script = { workspace = true, optional = true }
 toml = { workspace = true, optional = true }
 rfd = { workspace = true, optional = true }
@@ -71,6 +81,7 @@ windows-sys = { version = "=0.61.2", features = [
 png.workspace = true
 ssx-core = { workspace = true, features = ["dev-master"] }
 ssx-formats = { workspace = true, features = ["test-fixtures"] }
+ssx-ridernet-proto = { workspace = true, features = ["testkit"] }
 wgpu = { version = "30.0.1", default-features = false, features = ["noop", "wgsl"] }
 
 [lints]

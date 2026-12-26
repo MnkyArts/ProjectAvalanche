@@ -6,7 +6,21 @@ use ssx_ui::game::fe::Launch;
 use super::LevelGame;
 use crate::ride::Ride;
 
-pub(super) fn results_message(ui: &mut GameUi, course: Option<ssx_physics::event::Course>, r: &EventResult) {
+pub(super) fn results_message(ui: &mut GameUi, session: &ssx_physics::session::Session, r: &EventResult) {
+    let course = session.event.setup.course;
+    if !ssx_ui::game::liveevents::front::makes_results_object(ui.fe.as_ref()) {
+        let ride = ssx_ui::game::liveevents::ride_end::RideEnd {
+            progress: session.event.progress,
+            racer_loops: session.racer_loops,
+        };
+        ui.live_results(ride, r);
+        if r.failed {
+            ssx_ui::game::ride::post_death_body(ui, course, r);
+        } else if let Some(f) = ui.fe.as_mut() {
+            ssx_ui::game::fe::flow::store_camera_type(f);
+        }
+        return;
+    }
     if r.failed {
         ssx_ui::game::ride::post_death_body(ui, course, r);
     } else if let Some(f) = ui.fe.as_mut() {
@@ -22,8 +36,9 @@ pub(super) fn post_results(
     r: &EventResult,
     o: RideOutcome,
     stats: &mut ssx_physics::stats::StatsStore,
-) -> ssx_ui::game::ride::Posted {
-    let RideOutcome { track_bonuses, bot_scores, splits, sim_content_id, executable } = o;
+) -> (ssx_ui::game::ride::Posted, Vec<ssx_ui::game::records::posts::PassedRow>) {
+    let RideOutcome { track_bonuses, bot_scores, splits, sim_content_id, executable, results_time, leaderboard_live } =
+        o;
     let ctx = ssx_ui::game::ride::ResultsContext {
         drop_key: l.drop,
         event_type: r.event_type.map_or(-1, |t| t as i32),
@@ -34,16 +49,24 @@ pub(super) fn post_results(
         event_id: ssx_assets::content::data::events::event_id(&l.event),
         sim_content_id,
         executable,
+        results_time,
+        leaderboard_live,
+        places_passed: 0,
     };
-    let Some(rules) = ui.fe.as_ref().map(|f| f.rules.clone()) else {
-        return ssx_ui::game::ride::Posted { won: false, best_not_kept: None, medal: None, keep_ghost: false };
+    let none = || {
+        let posted = ssx_ui::game::ride::Posted { won: false, best_not_kept: None, medal: None, keep_ghost: false };
+        (posted, Vec::new())
     };
+    let Some(rules) = ui.fe.as_ref().map(|f| f.rules.clone()) else { return none() };
     let Some(p) = ssx_ui::game::ride::process_results(ui, &ctx, r, splits, l.drop, &rules, stats) else {
-        return ssx_ui::game::ride::Posted { won: false, best_not_kept: None, medal: None, keep_ghost: false };
+        return none();
     };
     info!("level: the results' stats (0x8251B008): {}", p.stats_line);
+    if leaderboard_live {
+        info!("level: 0x8251C048: {} row(s) passed", p.passed.len());
+    }
     log_badges(&p.badges);
-    p.posted
+    (p.posted, p.passed)
 }
 
 pub(super) struct RideOutcome {
@@ -52,6 +75,8 @@ pub(super) struct RideOutcome {
     pub splits: [u32; 4],
     pub sim_content_id: Option<String>,
     pub executable: ssx_physics::executable::Executable,
+    pub results_time: Option<u32>,
+    pub leaderboard_live: bool,
 }
 
 pub(super) fn sync_named_flags(l: &mut LevelGame, ride: &mut Ride, ui: &mut GameUi) {

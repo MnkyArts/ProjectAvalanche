@@ -2,6 +2,7 @@ use super::*;
 use crate::anim_graph::{GameTag, GameTagValue, SeqAnim};
 use crate::tags::{BoolTag, FloatTag, IntTag, TagEvent, TagTracker, TagWindow, Vector3Tag};
 
+#[derive(Clone)]
 struct Elem {
     sub: Box<dyn Controller>,
     scale: f32,
@@ -61,6 +62,7 @@ struct SavedValue {
     vector: [f32; 3],
 }
 
+#[derive(Clone)]
 struct Track {
     time: f32,
     length: f32,
@@ -126,6 +128,7 @@ impl Track {
     }
 }
 
+#[derive(Clone)]
 pub struct SeqInst {
     ctrl: CtrlId,
     time: f32,
@@ -349,6 +352,9 @@ impl SeqInst {
 }
 
 impl Controller for SeqInst {
+    fn clone_box(&self) -> Box<dyn Controller> {
+        Box::new(self.clone())
+    }
     fn update(&mut self, env: &Env, gs: &mut GameState, dt: f32) {
         self.time += dt.clamp(0.0, (self.length - self.time).max(0.0));
         for (track, anims) in self.tracks.iter_mut().zip(seq_tracks(env, self.ctrl)) {

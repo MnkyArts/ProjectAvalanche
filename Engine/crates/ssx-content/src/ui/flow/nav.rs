@@ -137,11 +137,19 @@ impl Chart {
         for (i, m) in raw.iter().enumerate() {
             let what = format!("the state {}", c.states[i].name);
             if let Some(init) = m.get("initial") {
+                if c.states[i].parallel {
+                    return Err(format!("{what}: a parallel state has no initial"));
+                }
                 let im = members(init, &format!("{what}'s initial"), &["targets"])?;
-                let targets = names(im.get("targets"), &format!("{what}'s initial"))?;
+                let Some(list) = im.get("targets") else {
+                    return Err(format!("{what}: its initial has no targets"));
+                };
+                let targets = names(Some(list), &format!("{what}'s initial"))?;
+                if targets.is_empty() {
+                    return Err(format!("{what}: its initial's targets are empty"));
+                }
                 for t in &targets {
-                    let ok = c.by_name.get(t).is_some_and(|k| c.states[*k].parent == Some(i));
-                    if !ok || c.states[i].parallel {
+                    if !c.by_name.get(t).is_some_and(|k| c.states[*k].parent == Some(i)) {
                         return Err(format!("{what}: its initial target {t} is not a child of its"));
                     }
                 }
@@ -171,8 +179,8 @@ impl Chart {
 impl Chart {
     pub fn ancestors(&self, s: usize) -> Vec<usize> {
         let mut out = vec![s];
-        let mut cur = self.states[s].parent;
-        while let Some(p) = cur {
+        let mut cur = self.states.get(s).and_then(|st| st.parent);
+        while let Some(p) = cur.filter(|&p| p < self.states.len() && out.len() < self.states.len()) {
             out.push(p);
             cur = self.states[p].parent;
         }
@@ -223,46 +231,123 @@ impl Chart {
         })
     }
 
-    fn entered_by_default(&self, s: usize, out: &mut Vec<usize>) {
-        out.push(s);
-        let st = &self.states[s];
-        if st.parallel {
-            for &c in &st.children {
-                self.entered_by_default(c, out);
+    fn least_common_ancestor(&self, s: usize, targets: &[usize]) -> Option<usize> {
+        let ups: Vec<Vec<usize>> = targets.iter().map(|&t| self.ancestors(t)).collect();
+        self.ancestors(s).into_iter().skip(1).find(|a| ups.iter().all(|up| up[1..].contains(a)))
+    }
+
+    fn exited(&self, s: usize, lca: Option<usize>) -> Vec<usize> {
+        let n = self.states.len();
+        let up = self.ancestors(s);
+        let mut on_path = vec![false; n];
+        for &a in &up {
+            on_path[a] = true;
+        }
+        let mut todo: Vec<(usize, bool)> = match lca {
+            Some(l) => {
+                let whole = self.states[l].parallel;
+                let kids = self.states[l].children.iter().copied().filter(|&c| c < n);
+                kids.filter(|&c| on_path[c] || whole).map(|c| (c, !on_path[c])).collect()
             }
-        } else {
-            for t in &st.initial {
-                if let Some(&k) = self.by_name.get(t) {
-                    self.entered_by_default(k, out);
+            None => up.last().map(|&r| (r, false)).into_iter().collect(),
+        };
+        let (mut seen, mut out) = (vec![false; n], Vec::new());
+        while let Some((x, whole)) = todo.pop() {
+            if std::mem::replace(&mut seen[x], true) {
+                continue;
+            }
+            out.push(x);
+            let st = &self.states[x];
+            let all = whole || x == s;
+            for &c in st.children.iter().filter(|&&c| c < n) {
+                if all || st.parallel || on_path[c] {
+                    todo.push((c, all || !on_path[c]));
                 }
+            }
+        }
+        out
+    }
+
+    fn entered(&self, lca: Option<usize>, targets: &[usize]) -> Vec<bool> {
+        let n = self.states.len();
+        let (mut enter, mut below, mut seen) = (vec![false; n], vec![false; n], vec![false; n]);
+        for &t in targets {
+            seen.fill(false);
+            self.enter_by_default(t, &mut enter, &mut below, &mut seen);
+            for a in self.ancestors(t).into_iter().skip(1).take_while(|&a| Some(a) != lca) {
+                self.mark_entered(a, &mut enter, &mut below);
+                if self.states[a].parallel {
+                    for &c in &self.states[a].children {
+                        if c < n && !below[c] {
+                            self.enter_by_default(c, &mut enter, &mut below, &mut seen);
+                        }
+                    }
+                }
+            }
+        }
+        enter
+    }
+
+    fn enter_by_default(&self, s: usize, enter: &mut [bool], below: &mut [bool], seen: &mut [bool]) {
+        let mut todo = vec![s];
+        while let Some(x) = todo.pop() {
+            if x >= seen.len() || std::mem::replace(&mut seen[x], true) {
+                continue;
+            }
+            self.mark_entered(x, enter, below);
+            let st = &self.states[x];
+            if st.parallel {
+                todo.extend(st.children.iter().rev());
+            } else if st.initial.is_empty() {
+                todo.extend(st.children.first());
+            } else {
+                todo.extend(st.initial.iter().rev().filter_map(|t| self.by_name.get(t).copied()));
+            }
+        }
+    }
+
+    fn mark_entered(&self, x: usize, enter: &mut [bool], below: &mut [bool]) {
+        enter[x] = true;
+        let mut cur = Some(x);
+        for _ in 0..below.len() {
+            match cur {
+                Some(a) if a < below.len() && !below[a] => {
+                    below[a] = true;
+                    cur = self.states[a].parent;
+                }
+                _ => break,
             }
         }
     }
 
     pub fn invokes(&self) -> BTreeMap<&str, BTreeSet<&str>> {
-        let mut g: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
         let events = self.events();
-        let inv = |acts: &'_ [Act]| -> Vec<String> {
-            acts.iter().filter(|a| a.name == "invoke").filter_map(|a| a.args.first().cloned()).collect()
+        let raised = |acts: &'_ [Act]| -> Vec<&str> {
+            let invoked = acts.iter().filter(|a| a.name == "invoke").filter_map(|a| a.args.first());
+            invoked.filter_map(|r| events.get(r.as_str()).copied()).collect()
         };
+        let on_enter: Vec<Vec<&str>> = self.states.iter().map(|s| raised(&s.on_enter)).collect();
+        let on_exit: Vec<Vec<&str>> = self.states.iter().map(|s| raised(&s.on_exit)).collect();
+        let mut g: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
         for (i, s) in self.states.iter().enumerate() {
             for t in &s.transitions {
-                let mut raised = inv(&t.actions);
-                if !t.targets.is_empty() {
-                    raised.extend(inv(&s.on_exit));
-                    let mine = self.ancestors(i);
-                    for target in &t.targets {
-                        let Some(&k) = self.by_name.get(target) else { continue };
-                        let mut entered: Vec<usize> =
-                            self.ancestors(k).into_iter().filter(|a| !mine.contains(a)).collect();
-                        self.entered_by_default(k, &mut entered);
-                        for e in entered {
-                            raised.extend(inv(&self.states[e].on_enter));
-                        }
+                let mut edges = raised(&t.actions);
+                let targets: Vec<usize> = t
+                    .targets
+                    .iter()
+                    .filter_map(|n| self.by_name.get(n).copied())
+                    .filter(|&k| k < self.states.len())
+                    .collect();
+                if !targets.is_empty() {
+                    let lca = self.least_common_ancestor(i, &targets);
+                    for x in self.exited(i, lca) {
+                        edges.extend(&on_exit[x]);
+                    }
+                    for (x, _) in self.entered(lca, &targets).iter().enumerate().filter(|(_, e)| **e) {
+                        edges.extend(&on_enter[x]);
                     }
                 }
-                let edges = g.entry(t.event.as_str()).or_default();
-                edges.extend(raised.iter().filter_map(|r| events.get(r.as_str()).copied()));
+                g.entry(t.event.as_str()).or_default().extend(edges);
             }
         }
         g

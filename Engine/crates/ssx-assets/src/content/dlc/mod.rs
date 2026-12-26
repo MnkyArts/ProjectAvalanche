@@ -27,6 +27,10 @@ pub const MAX_UNLOCKABLE_TOKENS: usize = 256;
 pub const MAX_UNLOCKABLES: usize = 1024;
 pub const MAX_MEMBER_PATH: usize = 512;
 pub const MAX_DIME_BYTES: u64 = 16 << 10;
+// PORT(choice): the intake copies a package's `dimecfg.xml` only up to 256 KiB, the bound of the game's catalogue
+// reader (ssx-ui `catalogue::MAX_BYTES`); the console's 0x82909A08 read the file at whatever size it had (GetFileSize
+// 0x8287EB58, its only test GetLastError at 0x82909B48).
+pub const MAX_CONFIG_BYTES: usize = 256 << 10;
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -113,6 +117,7 @@ pub struct DlcEntry {
     pub unique_dlc_id: Option<String>,
     pub ready: bool,
     pub damaged: Option<String>,
+    pub refused: Option<String>,
 }
 
 impl DlcEntry {
@@ -234,7 +239,24 @@ impl DlcSet {
     }
 
     pub fn mounted(&self) -> Vec<&DlcEntry> {
-        self.packages.iter().filter(|p| p.enabled && p.ready && p.damaged.is_none()).collect()
+        self.packages.iter().filter(|p| p.enabled && p.ready && p.damaged.is_none() && p.refused.is_none()).collect()
+    }
+
+    pub fn admit_geotags(&mut self, big_root: &Path) -> Vec<String> {
+        let due: Vec<usize> = (0..self.packages.len())
+            .filter(|&i| {
+                let p = &self.packages[i];
+                p.enabled && p.ready && p.damaged.is_none() && p.refused.is_none()
+            })
+            .collect();
+        let roots: Vec<PathBuf> = due.iter().map(|&i| self.packages[i].root.clone()).collect();
+        let admission = crate::career::geotag_rows::admit_packages(big_root, &roots);
+        for (k, why) in admission.refused {
+            if let Some(&i) = due.get(k) {
+                self.packages[i].refused = Some(why);
+            }
+        }
+        admission.notes
     }
 
     pub fn unlockables(&self) -> Unlockables {
@@ -254,8 +276,12 @@ impl DlcSet {
                 Some(why) => format!(", DAMAGED, not mounted: its vaults do not decode ({why}); install it again"),
                 None => String::new(),
             };
+            let refused = match &e.refused {
+                Some(why) => format!(", REFUSED, not mounted: {why}"),
+                None => String::new(),
+            };
             out.push(format!(
-                "dlc: {} {} — contentVersion {}, mountversion {}, folder {}{ready}{damaged}",
+                "dlc: {} {} — contentVersion {}, mountversion {}, folder {}{ready}{damaged}{refused}",
                 e.info.name,
                 state,
                 e.content_version.map_or_else(|| "-".to_string(), |v| v.to_string()),
@@ -364,6 +390,7 @@ fn load_folder(root: &Path, folder: &str, enabled: bool) -> Result<DlcEntry, Str
         unique_dlc_id,
         ready,
         damaged: None,
+        refused: None,
     })
 }
 

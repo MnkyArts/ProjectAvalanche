@@ -1,7 +1,8 @@
 use ssx_assets::career::{CareerDb, Profile};
 
-use crate::game::fe::inventory::{Inventory, RIDER};
+use crate::game::fe::inventory::Inventory;
 use crate::game::loc::Localization;
+use crate::game::values::UiValues;
 
 pub const CHARACTER_KEY: u16 = 0xA7;
 pub const GEAR_VALUES: u16 = 0x233;
@@ -85,6 +86,10 @@ pub fn commit(inv: &Inventory, db: &CareerDb, profile: &Profile, loc: &mut Local
     setup
 }
 
+pub fn publish(setup: &GameSetup, values: &mut UiValues) {
+    values.set_int(CHARACTER_KEY, setup.character.cast_signed());
+}
+
 fn rider_record(db: &CareerDb, key: u32) -> Option<&ssx_assets::career::Rider> {
     db.riders.iter().find(|r| r.key == key)
 }
@@ -98,7 +103,7 @@ fn commit_with(
 ) -> GameSetup {
     let mut setup = GameSetup::default();
     let rider = if inv.rider != 0 { inv.record(db, profile, loc, inv.rider, 0) } else { None };
-    setup.character = rider.as_ref().filter(|r| r.kind == RIDER).map_or(0, |r| r.descriptions[0]);
+    setup.character = rider.as_ref().map_or(0, |r| r.descriptions[0]);
     let looks = rider_record(db, setup.character)
         .and_then(|r| r.content.as_ref())
         .filter(|c| c.added)
@@ -275,6 +280,7 @@ mod tests {
             default: false,
             score: 0,
             stat_bonuses: stat_bonuses.to_vec(),
+            game_object: 0,
             portrait: String::new(),
             description: String::new(),
             round_icon: String::new(),
@@ -378,5 +384,58 @@ mod tests {
         assert_eq!(s.character, ELISE);
         assert!(!s.gear[0].is_cleared() && !s.gear[12].is_cleared(), "the board and the suit");
         assert_eq!(Inventory::new(&CareerDb::default()).rider, 0, "without the collection nothing is equipped");
+    }
+
+    #[test]
+    fn the_character_key_is_the_rider_entrys_record_whatever_its_kind() {
+        let db = db();
+        let mut inv = inventory(&db);
+        let mut loc = Localization::empty(Language::English);
+        inv.rider = 0x100;
+        assert_eq!(commit(&inv, &db, &Profile::default(), &mut loc).character, 0x900, "a board's first description");
+        inv.rider = 0x7777;
+        assert_eq!(commit(&inv, &db, &Profile::default(), &mut loc).character, 0, "no record");
+    }
+
+    #[test]
+    fn the_load_latches_commit_writes_the_character_key() {
+        use crate::game::fe::{FeEnv, FrontEnd, flow};
+        let db = db();
+        let mut fe = FrontEnd::without_data(db.clone());
+        let (mut values, mut loc, mut nav) = (UiValues::new(), Localization::empty(Language::English), Vec::new());
+        let ridernet = &mut crate::game::ridernet::NoRiderNet::default();
+        let geocache = crate::game::geocache::GeoCache::new(0);
+        let mut cache = Default::default();
+        for rider in [ZOE, ELISE] {
+            let mut inv = inventory(&db);
+            inv.rider = rider;
+            fe.equipment.inv = Some(Box::new(inv));
+            fe.launch = None;
+            let mut env = FeEnv {
+                values: &mut values,
+                loc: &mut loc,
+                nav_events: &mut nav,
+                nav_idle: true,
+                ridernet: &mut *ridernet,
+                live_events: (&mut cache, 0),
+                geocache: &geocache,
+            };
+            env.values.clear_dirty();
+            flow::launch(&mut fe, &mut env, 0x1234, true);
+            let before = if rider == ZOE { 0 } else { ZOE.cast_signed() };
+            assert_eq!(env.values.int(CHARACTER_KEY), before, "the launch writes nothing");
+            assert!(!env.values.is_dirty(CHARACTER_KEY));
+            flow::loading_screen_loaded(&mut fe);
+            for _ in 0..8 {
+                fe.geocache_calls.clear();
+                flow::load_latches(&mut fe, &mut env);
+                if fe.launch.is_some() {
+                    break;
+                }
+            }
+            assert_eq!(fe.launch.as_ref().map(|l| l.setup.character), Some(rider), "committed");
+            assert_eq!(env.values.int(CHARACTER_KEY), rider.cast_signed());
+            assert!(env.values.is_dirty(CHARACTER_KEY), "0x823A00D0 marks the slot");
+        }
     }
 }

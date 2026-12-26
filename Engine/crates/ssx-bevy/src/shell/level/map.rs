@@ -97,13 +97,7 @@ pub(super) fn load(spec: &LevelSpec, id: &ContentId) -> Result<LevelData> {
     let live = spec.ride.as_ref().is_some_and(|o| o.live.is_some());
     let bots = match ride.as_ref() {
         _ if live => ride::bots::load_live_only(&big_root, base_track.as_deref(), riders.as_ref()),
-        Some(r) => {
-            let start = base.map_or(0, |b| b.index);
-            let starts = r.ride().world().starts.get(start);
-            starts.and_then(|s| {
-                ride::bots::load_map_level(&big_root, base_track.as_deref(), s, r.ride(), riders.as_ref())
-            })
-        }
+        Some(r) => ride::bots::load_map_level(&big_root, base_track.as_deref(), r.ride(), riders.as_ref()),
         None => None,
     };
     let heli = ride::helicopter::load_level(
@@ -322,6 +316,7 @@ fn map_ride(
         spawn,
         drop_start: cli.spawn.is_none(),
         drop_key: None,
+        start_index: Some(m.base.as_ref().map_or(0, |b| b.index)),
         load_secs: start.elapsed().as_secs_f32(),
         map: Some(map_ride),
         vault_track: m.base.as_ref().map(|b| b.track.as_str()),

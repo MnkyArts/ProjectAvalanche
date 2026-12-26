@@ -17,17 +17,22 @@ ssx-physics.workspace = true
 ssx-lua.workspace = true
 anyhow.workspace = true
 serde_json.workspace = true
+quick-xml.workspace = true
 harfrust.workspace = true
 icu_properties.workspace = true
 icu_segmenter.workspace = true
 ssx-net-join = { workspace = true, optional = true }
 ssx-net-proto = { workspace = true, optional = true }
 zeroize = { workspace = true, optional = true }
+ssx-ridernet-proto.workspace = true
+chrono.workspace = true
 
 [features]
 net = ["dep:ssx-net-join", "dep:ssx-net-proto", "dep:zeroize"]
+testkit = []
 
 [dev-dependencies]
+ssx-ridernet-proto = { workspace = true, features = ["testkit"] }
 png.workspace = true
 ssx-core = { workspace = true, features = ["dev-master"] }
 

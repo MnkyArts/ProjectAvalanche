@@ -5522,10 +5522,6 @@
    "reason": "not linked by the game or the launcher (tools, tests, builds)"
   },
   {
-   "package": "lzxd 0.2.7",
-   "reason": "not linked by the game or the launcher (tools, tests, builds)"
-  },
-  {
    "package": "mach2 0.5.0",
    "reason": "only for other platforms (not Windows x64 or Linux x64)"
   },
@@ -6046,6 +6042,10 @@
    "reason": "a package of this workspace"
   },
   {
+   "package": "ssx-https 0.5.0-dev",
+   "reason": "a package of this workspace"
+  },
+  {
    "package": "ssx-install 0.5.0-dev",
    "reason": "a package of this workspace"
   },
@@ -6087,6 +6087,22 @@
   },
   {
    "package": "ssx-physics 0.5.0-dev",
+   "reason": "a package of this workspace"
+  },
+  {
+   "package": "ssx-ridernet 0.5.0-dev",
+   "reason": "a package of this workspace"
+  },
+  {
+   "package": "ssx-ridernet-auth 0.5.0-dev",
+   "reason": "a package of this workspace"
+  },
+  {
+   "package": "ssx-ridernet-game 0.5.0-dev",
+   "reason": "a package of this workspace"
+  },
+  {
+   "package": "ssx-ridernet-proto 0.5.0-dev",
    "reason": "a package of this workspace"
   },
   {

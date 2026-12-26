@@ -332,10 +332,9 @@ pub(super) fn camera_target(
     };
     let slot = |k: usize, base: u16| u16::MAX - 1 - base - u16::try_from(k.min(63)).unwrap_or(63);
     let followed = if key >= GHOST_KEYS {
-        let seconds = ride.session.event.clock.seconds;
         level
             .as_ref()
-            .and_then(|l| l.script_ghost(key & 0xFFFF_FFFF, seconds))
+            .and_then(|l| l.script_ghost(key & 0xFFFF_FFFF))
             .map(|(k, p, v, air)| (slot(k, 64), Vec3::from_array(p), Vec3::from_array(v), air))
     } else if let Some(k) = key.checked_sub(BOT_KEYS).and_then(|k| usize::try_from(k).ok()) {
         let bot = ride.session.bots.as_ref().and_then(|r| r.bots.get(k)).filter(|b| !b.removed);

@@ -21,6 +21,8 @@ const ATTRIBDB: &str = "bootcache/data/xenon/attribdb/attribdb.vlt";
 const SCHEMA: &str = "bootcache/data/xenon/attribdb/attribdb_schema.vlt";
 const CLASS_DESCRIPTION: u32 = crate::career::data::CLASS_EQUIPMENT_DESCRIPTION;
 const MEMBERS: u32 = 0x95DA_EEAD;
+const GROUPS: u32 = 0x1A3F_D5C3;
+const KIND_NAMES: [&str; 5] = ["suits", "boards", "gear", "boosts", "geotags"];
 
 pub struct DiscStore {
     pub by_path: BTreeMap<String, (u32, Part)>,
@@ -212,6 +214,48 @@ impl DiscStore {
                     out.push((at, format!("the min {min} is above the max {max}")));
                 }
             }
+        }
+        out.extend(self.row_rules(part, table));
+        out
+    }
+
+    // PORT(choice): a package's store record that empties a group's `members` (0x95DAEEAD) or names a template as one
+    // of `info`'s five groups (0x1A3FD5C3) is refused with the reason, at the mod check and at load (the disc's record
+    // stays): the template search 0x82520650 over a group of no rows has no candidate (count 0 at 0x82520858 →
+    // 0x82520B24) and reads address 0 at 0x82520B60, and every generator call for that kind reaches it
+    // (`Store_Refresh`'s top-up 0x8252440C, the purchase's replacement 0x825246E0, the level-up grant's 0x82491990);
+    // the console read the vault's groups as they were (no packages).
+    fn row_rules(&self, part: Part, table: &toml::Table) -> Vec<(String, String)> {
+        let name_of = |key: u32| self.fields.iter().find(|(_, f)| f.key == key).map(|(_, f)| f.name.as_str());
+        let mut out = Vec::new();
+        match part {
+            Part::Group => {
+                let Some(name) = name_of(MEMBERS) else { return out };
+                if table.get(name).and_then(toml::Value::as_array).is_some_and(Vec::is_empty) {
+                    let why = "a template group of no templates: the store draws its kind's offers from a group's \
+                               templates, and the game cannot generate one from an empty group";
+                    out.push((spans::child("", name), why.to_string()));
+                }
+            }
+            Part::Info => {
+                let Some(name) = name_of(GROUPS) else { return out };
+                let Some(groups) = table.get(name).and_then(toml::Value::as_array) else { return out };
+                let field = spans::child("", name);
+                for (k, text) in groups.iter().enumerate().filter_map(|(k, v)| Some((k, v.as_str()?))) {
+                    let named = self.ref_of(CLASS_EQUIPMENT, text);
+                    let part = named.and_then(|r| self.by_path.values().find(|&&(key, _)| key == r.collection));
+                    if part.is_some_and(|&(_, p)| p != Part::Group) {
+                        let kind = KIND_NAMES.get(k).copied().unwrap_or("?");
+                        let why = format!(
+                            "{} is a store template, not a template group: the store would have no templates to draw \
+                             its {kind} from",
+                            ssx_core::text::shown_max(text, ssx_core::text::PATH_CHARS)
+                        );
+                        out.push((spans::item(&field, k), why));
+                    }
+                }
+            }
+            Part::Template => {}
         }
         out
     }

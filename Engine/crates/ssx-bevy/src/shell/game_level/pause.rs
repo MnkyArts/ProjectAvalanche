@@ -8,9 +8,19 @@ use crate::shell::game_mode::GameUiRes;
 
 pub(super) fn pause_now(l: &mut LevelGame, ride: &mut Ride, ui: &mut GameUi, audio: Option<&mut FrontEndAudio>) {
     let Some(fe) = ui.fe.as_mut() else { return };
-    let Some(paused) = fe.pause_step() else { return };
+    let edge = fe.pause_step();
+    ride.session.set_loop_step(fe.game_pause.holds_without_reason_2());
+    let Some(paused) = edge else { return };
     let sound = fe.game_pause.audio_event();
+    let event_mode = fe.game_mode == 3;
     l.paused = paused;
+    if event_mode {
+        if paused {
+            ui.live_events.pause();
+        } else {
+            ui.live_events.resume();
+        }
+    }
     if l.live {
         // TODO(guess): a port choice — the game's pause holds the simulation (0x823D2590, only the score manager's
         // update runs; `Session::pause_begin`), and the original's pause in its online sessions (the live events) is

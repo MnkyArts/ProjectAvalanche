@@ -70,6 +70,7 @@ fn collections(fe: &FrontEnd) -> (Vec<UiBadge>, Vec<UiBadge>) {
 
 pub fn activate(fe: &mut FrontEnd) {
     if !fe.badges.active {
+        fe.badge_awards = 0;
         let (collection, recent) = collections(fe);
         fe.badges = Badges { active: true, collection, recent, ..Default::default() };
         fe.note(format!(

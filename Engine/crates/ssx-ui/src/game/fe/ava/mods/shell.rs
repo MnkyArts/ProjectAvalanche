@@ -120,6 +120,13 @@ impl GameUi {
     pub fn mod_hotkey(&mut self, package: &str) -> bool {
         let mut out = false;
         self.fe_call(|fe, env| out = super::hotkey::hotkey(fe, env, package));
+        if let Some(fe) = self.fe.as_mut()
+            && fe.ava.mods.pending.is_some()
+            && fe.screen != crate::game::fe::screens::id::PAUSE
+        {
+            fe.ava.mods.pending = None;
+            out = false;
+        }
         out
     }
 

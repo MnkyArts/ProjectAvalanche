@@ -82,6 +82,10 @@ impl Proxy {
         Ok(Self { front, back, server, client: None, recorded: Vec::new() })
     }
 
+    pub fn into_sockets(self) -> [UdpSocket; 2] {
+        [self.front, self.back]
+    }
+
     pub fn addr(&self) -> std::io::Result<SocketAddr> {
         self.front.local_addr()
     }

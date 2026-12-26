@@ -143,7 +143,7 @@ impl Component for DynamicLeaderboard {
         if !self.bound || self.example {
             return;
         }
-        if std::mem::take(&mut self.owed) {
+        if self.owed {
             env.nav_events.push("dynamicleaderboard_disable".into());
         }
         self.enabled = env.values.bool(id::DYNAMIC_LEADERBOARD_ENABLED);
@@ -341,7 +341,6 @@ impl DynamicLeaderboard {
         }
         if !self.animating && self.hidden {
             env.nav_events.push("dynamicleaderboard_disable".into());
-            self.hidden = false;
         }
     }
 }
@@ -365,7 +364,7 @@ mod tests {
             d.bind(cx, env, "db_hud_dynamic_leaderboard", c);
             d.update(cx, env, dt);
             d.update(cx, env, dt);
-            assert_eq!(*env.nav_events, ["dynamicleaderboard_disable"]);
+            assert_eq!(*env.nav_events, ["dynamicleaderboard_disable", "dynamicleaderboard_disable"]);
         });
     }
 }

@@ -196,3 +196,60 @@ pub fn ui_drops_pair(drops: &[(&str, Option<&str>, Option<u32>)]) -> (Vec<u8>, V
     }
     b.build()
 }
+
+pub const RANGE: u32 = fnv1(b"range");
+pub const PEAK: u32 = fnv1(b"peak");
+pub const RANGE_GLOBE: u32 = 0x4963_5FFF;
+pub const PEAK_RANGE: u32 = 0xAB6B_2547;
+pub const GLOBE: u32 = fnv1(b"globe");
+
+pub fn places_schema_pair() -> (Vec<u8>, Vec<u8>) {
+    let mut b = Builder::new(&[]);
+    let names: Vec<u8> = TYPES.iter().flat_map(|t| t.0.bytes().chain([0])).collect();
+    let names_at = b.bin(&names);
+    let mut db = be(&[207, 216, TYPES.len() as u32, 0]);
+    db.extend(be(&TYPES.map(|t| t.1)));
+    let db_at = b.export(EXPORT_DATABASE ^ 1, EXPORT_DATABASE, &db);
+    b.ptr(FILE_VLT, db_at + 12, names_at);
+    let range_defs = b.bin(&be(&[RANGE_GLOBE, th(3), 12, (1 << 16) | (0x24 << 8) | 2]));
+    let range_at = b.export(RANGE, EXPORT_CLASS, &be(&[RANGE, 2, 1, 0, 0, 0, 0, 0]));
+    b.ptr(FILE_VLT, range_at + 12, range_defs);
+    let peak_defs = b.bin(&be(&[PEAK_RANGE, th(3), 12, (1 << 16) | (0x26 << 8) | 2]));
+    let peak_at = b.export(PEAK, EXPORT_CLASS, &be(&[PEAK, 2, 1, 0, 0, 0, 12, 1]));
+    b.ptr(FILE_VLT, peak_at + 12, peak_defs);
+    b.build()
+}
+
+pub fn places_pair(ranges: &[(&str, Option<&str>, Option<u32>)], peaks: &[(&str, u32)]) -> (Vec<u8>, Vec<u8>) {
+    let names: Vec<&str> = ranges.iter().map(|r| r.0).chain(peaks.iter().map(|p| p.0)).collect();
+    let mut b = Builder::new(&names);
+    let mut pointers = Vec::new();
+    for &(name, parent, globe) in ranges {
+        let parent = parent.map_or(0, |p| fnv1(p.as_bytes()));
+        let col = match globe {
+            Some(_) => {
+                let mut col = be(&[fnv1(name.as_bytes()), RANGE, parent, 1, 0, 1, (1 << 16) | 2, 0, th(3), 0]);
+                col.extend(be(&[RANGE_GLOBE, 0, (super::collection::ENTRY_REFERENCE as u32) << 8]));
+                col
+            }
+            None => be(&[fnv1(name.as_bytes()), RANGE, parent, 0, 0, 0, 0, 0]),
+        };
+        let at = b.export(fnv1(format!("range/{name}").as_bytes()), EXPORT_COLLECTION, &col);
+        if let Some(g) = globe {
+            pointers.push((at + 0x28 + 4, b.bin(&be(&[GLOBE, g, 0]))));
+        }
+    }
+    for &(name, range) in peaks {
+        let layout = b.bin(&be(&[RANGE, range, 0]));
+        let at = b.export(
+            fnv1(format!("peak/{name}").as_bytes()),
+            EXPORT_COLLECTION,
+            &be(&[fnv1(name.as_bytes()), PEAK, 0, 0, 0, 0, 0, 0]),
+        );
+        pointers.push((at + 0x1c, layout));
+    }
+    for (slot, target) in pointers {
+        b.ptr(FILE_VLT, slot, target);
+    }
+    b.build()
+}

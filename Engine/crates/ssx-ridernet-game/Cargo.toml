@@ -1,0 +1,24 @@
+[package]
+name = "ssx-ridernet-game"
+description = "The game's RiderNet (port feature): the client over the player's session (its token source), the `Online` the front end and the ride send through, and signing in from the game in the system browser. No Bevy."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+ssx-core.workspace = true
+ssx-ui.workspace = true
+ssx-ridernet-proto.workspace = true
+ssx-ridernet.workspace = true
+ssx-ridernet-auth.workspace = true
+url.workspace = true
+webbrowser.workspace = true
+
+[dev-dependencies]
+ssx-core = { workspace = true, features = ["dev-ridernet"] }
+ssx-ridernet-auth = { workspace = true, features = ["testkit"] }
+
+[lints]
+workspace = true

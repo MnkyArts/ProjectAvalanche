@@ -228,7 +228,6 @@ pub struct Page {
 }
 
 impl Music {
-    // TODO(guess): the service's update runs before the providers' in a frame (`FMSoundSystem` 0x82015EE0 +0x1C 0x823F7730 → 0x824F9BE0 → 0x8254BB58, the FE manager's 0x8237E4C0); settle: the managers' update loop order.
     pub fn service_update(&mut self) {
         self.page_written = false;
         match self.browser.state {
@@ -364,7 +363,6 @@ pub fn deactivate(fe: &mut FrontEnd, env: &mut FeEnv) {
 }
 
 pub fn update(fe: &mut FrontEnd, env: &mut FeEnv) {
-    fe.music.service_update();
     if !fe.music.alive {
         fe.music.custom_written = false;
         return;

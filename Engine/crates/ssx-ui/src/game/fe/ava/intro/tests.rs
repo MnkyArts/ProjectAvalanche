@@ -27,7 +27,19 @@ impl Boot {
 
     fn call<R>(&mut self, f: impl FnOnce(&mut FrontEnd, &mut FeEnv) -> R) -> R {
         let (values, loc, nav_events) = (&mut self.values, &mut self.loc, &mut self.nav);
-        f(&mut self.fe, &mut FeEnv { values, loc, nav_events, nav_idle: true })
+        let ridernet = &mut crate::game::ridernet::NoRiderNet::default();
+        f(
+            &mut self.fe,
+            &mut FeEnv {
+                values,
+                loc,
+                nav_events,
+                nav_idle: true,
+                ridernet,
+                live_events: (&mut Default::default(), 0),
+                geocache: &crate::game::geocache::GeoCache::new(0),
+            },
+        )
     }
 
     fn step(&mut self, menu_up: bool) {

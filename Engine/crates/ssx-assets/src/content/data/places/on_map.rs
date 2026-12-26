@@ -28,8 +28,9 @@ pub struct GhostFacts {
 
 // PORT(choice): a package replay racing on a disc ge_drop starts its run at most 33.18 m from the start slot its row
 // names: the disc's 710 rival rows start 1.37 to 33.18 m from theirs (newzeal0903's ghost 517221778 the farthest,
-// median 11.5 m; round modevents2's measure of every row's first POSI sample against its slot). The console's rivals
-// are the disc's and the DLC's.
+// median 11.5 m; round modevents2's measure of every row's first POSI sample against its slot, and round
+// rnghostfix1's of the first GMPY trajectory point, the racer's place, the same on all 710). The console's rivals are
+// the disc's and the DLC's.
 pub const MAX_FIRST_SAMPLE_FROM_SLOT: f32 = 33.18;
 
 const STARTING_IDX: usize = 0;
@@ -183,7 +184,7 @@ pub fn map_facts(content: &crate::content::GameContent, map: &ssx_content::map::
 pub fn ghost_facts_of(file: &ssx_formats::ghost::GhostFile) -> Result<GhostFacts, String> {
     let image = file.write().map_err(|e| e.to_string())?;
     let replay = crate::ghosts::GhostReplay::from_file(0, file).map_err(|e| format!("{e:#}"))?;
-    let first = *replay.positions.first().ok_or("the replay has no position sample")?;
+    let first = replay.gmpy.samples.first().ok_or("the replay has no pose block")?.trajectory_position;
     Ok(GhostFacts { hash: ssx_content::ContentHash::of(&image), first })
 }
 

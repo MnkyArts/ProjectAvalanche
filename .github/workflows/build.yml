@@ -453,6 +453,9 @@ jobs:
           Copy-Item assets/THIRD_PARTY_NOTICES.txt "$dist/THIRD_PARTY_NOTICES.txt"
           Copy-Item assets/server/THIRD_PARTY_NOTICES.txt "$dist/THIRD_PARTY_NOTICES-server.txt"
           Copy-Item assets/tools/THIRD_PARTY_NOTICES.txt "$dist/THIRD_PARTY_NOTICES-tools.txt"
+          # the port's licence (GPL-3.0-or-later) and its statement, with the permission for mods (LICENSING.md)
+          Copy-Item ../LICENSE "$dist/LICENSE.txt"
+          Copy-Item ../LICENSING.md "$dist/LICENSING.txt"
           # RecompLauncher's manifest of the game, beside the programs it names (the repository's root; the
           # launcher's tests check it against the code)
           Copy-Item ../recomplauncher.json "$dist/recomplauncher.json"
@@ -498,6 +501,11 @@ jobs:
           not the game and not in this download (asset-viewer.exe, built from the source, next to
           the launcher). If a start fails, its output is shown under Extras, Output and kept in
           %LOCALAPPDATA%\Project Avalanche\game.log (the tools': asset-viewer.log).
+
+          Project Avalanche is free software under the GNU General Public License, version 3 or later
+          (LICENSE.txt), with a permission that lets mods use any licence (LICENSING.txt). Its complete
+          source is the commit this build was made from:
+          $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/tree/$env:GITHUB_SHA
 
           No game data is included in this download.
           "@ | Set-Content -Encoding utf8 "$dist/README.txt"
@@ -633,6 +641,9 @@ jobs:
           New-Item -ItemType Directory -Force -Path $dist | Out-Null
           Copy-Item target/release/avalanche-server.exe "$dist/avalanche-server.exe"
           Copy-Item assets/server/THIRD_PARTY_NOTICES.txt "$dist/THIRD_PARTY_NOTICES.txt"
+          # the port's licence (GPL-3.0-or-later) and its statement, with the permission for mods (LICENSING.md)
+          Copy-Item ../LICENSE "$dist/LICENSE.txt"
+          Copy-Item ../LICENSING.md "$dist/LICENSING.txt"
           Copy-Item assets/server/deploy/server.toml.example "$dist/server.toml.example"
           Copy-Item assets/server/deploy/windows-service.txt "$dist/windows-service.txt"
           @"
@@ -654,6 +665,11 @@ jobs:
           <resource>, refresh, blocklists, scripts; ban, unban, bans, mute, unmute, mutes, acl, aclrequest.
           help lists each with its arguments.
           Ctrl-C (or closing the console) stops it gracefully; a second Ctrl-C ends it at once.
+
+          Project Avalanche is free software under the GNU General Public License, version 3 or later
+          (LICENSE.txt), with a permission that lets mods use any licence (LICENSING.txt). Its complete
+          source is the commit this build was made from:
+          $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/tree/$env:GITHUB_SHA
 
           No game data is included: setup reads your own disc image.
           "@ | Set-Content -Encoding utf8 "$dist/README.txt"
@@ -694,7 +710,7 @@ jobs:
           for f in "Project Avalanche.exe" avalanche-game.exe avalanche-movie.exe avalanche-server.exe \
               ssx-assets.exe ssx-script-check.exe ssx-map-check.exe ssx-shader-check.exe \
               THIRD_PARTY_NOTICES.txt THIRD_PARTY_NOTICES-server.txt THIRD_PARTY_NOTICES-tools.txt README.txt \
-              recomplauncher.json fonts; do
+              LICENSE.txt LICENSING.txt recomplauncher.json fonts; do
             if [ ! -e "dist/ProjectAvalanche/$f" ]; then echo "the package has no $f"; exit 1; fi
           done
           ls -l dist/ProjectAvalanche
@@ -933,6 +949,9 @@ jobs:
             ../dist/programs/ssx-shader-check "$dist/"
           cp assets/server/THIRD_PARTY_NOTICES.txt "$dist/THIRD_PARTY_NOTICES-server.txt"
           cp assets/tools/THIRD_PARTY_NOTICES.txt "$dist/THIRD_PARTY_NOTICES-tools.txt"
+          # the port's licence (GPL-3.0-or-later) and its statement, with the permission for mods (LICENSING.md)
+          cp ../LICENSE "$dist/LICENSE.txt"
+          cp ../LICENSING.md "$dist/LICENSING.txt"
           # RecompLauncher's manifest of the game, beside the programs it names (as on Windows)
           cp ../recomplauncher.json "$dist/"
           # the fallback fonts, one copy for the game and the launcher (each file checked against the manifest the
@@ -979,6 +998,11 @@ jobs:
           If a start fails, its output is shown under Extras, Output and kept in
           ~/.local/share/project-avalanche/game.log.
 
+          Project Avalanche is free software under the GNU General Public License, version 3 or later
+          (LICENSE.txt), with a permission that lets mods use any licence (LICENSING.txt). Its complete
+          source is the commit this build was made from:
+          $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$GITHUB_SHA
+
           No game data is included in this download.
           EOF
           # without a top-level folder, as the Windows updater's archive: the launcher 0.2.0's updater takes a file
@@ -997,6 +1021,9 @@ jobs:
           mkdir -p "$dist"
           cp ../dist/programs/avalanche-server "$dist/"
           cp assets/server/THIRD_PARTY_NOTICES.txt "$dist/"
+          # the port's licence (GPL-3.0-or-later) and its statement, with the permission for mods (LICENSING.md)
+          cp ../LICENSE "$dist/LICENSE.txt"
+          cp ../LICENSING.md "$dist/LICENSING.txt"
           cp assets/server/deploy/server.toml.example assets/server/deploy/avalanche-server.service "$dist/"
           cat > "$dist/README.txt" <<EOF
           Project Avalanche dedicated server, test build $GITHUB_SHA
@@ -1019,6 +1046,11 @@ jobs:
           <resource>, refresh, blocklists, scripts; ban, unban, bans, mute, unmute, mutes, acl, aclrequest.
           help lists each with its arguments.
           SIGINT / SIGTERM stop it gracefully; a second signal ends it at once.
+
+          Project Avalanche is free software under the GNU General Public License, version 3 or later
+          (LICENSE.txt), with a permission that lets mods use any licence (LICENSING.txt). Its complete
+          source is the commit this build was made from:
+          $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$GITHUB_SHA
 
           No game data is included: setup reads your own disc image.
           EOF

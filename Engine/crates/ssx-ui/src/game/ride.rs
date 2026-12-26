@@ -17,7 +17,7 @@ mod map;
 mod rows;
 
 pub use map::{MapRun, post_map_results};
-pub use rows::{DropRivals, RivalGhosts, board_rivals, drop_rivals, target_rows};
+pub use rows::{DropRivals, RivalGhosts, RivalStep, board_rivals, drop_rivals, rival_idles, target_rows};
 
 #[derive(Clone, Debug)]
 pub struct RideOptions {
@@ -87,6 +87,9 @@ pub struct ResultsContext {
     pub event_id: Option<ssx_content::ContentId>,
     pub sim_content_id: Option<String>,
     pub executable: ssx_physics::executable::Executable,
+    pub results_time: Option<u32>,
+    pub leaderboard_live: bool,
+    pub places_passed: u32,
 }
 
 pub fn bot_scores(_def: &EventDef, bots: Option<&ssx_physics::session::bots::BotRace>) -> Vec<u32> {
@@ -134,7 +137,8 @@ pub fn career_results_with_splits(
         event_id: ctx.event_id.clone(),
         sim_content_id: ctx.sim_content_id.clone(),
         rival: rival.map(|p| RivalChallenge { target: p.target, reward: i64::from(p.reward) }),
-        ..Default::default()
+        results_time: ctx.results_time,
+        places_passed: ctx.places_passed,
     };
     let report = profile.apply_result(rules, &outcome);
     let bonuses = super::hud::results::bonus_lines(
@@ -203,8 +207,8 @@ pub fn results_portrait(
 }
 
 fn geotag_sum(geotags: &[i64]) -> (i64, u32) {
-    let sum = geotags.iter().fold(0i64, |a, &v| a.saturating_add(v));
-    (sum, u32::try_from(geotags.len()).unwrap_or(u32::MAX))
+    let sum = ssx_assets::career::geotags::result_list_sum(geotags.iter().map(|&v| v as u32));
+    (i64::from(sum), u32::try_from(geotags.len()).unwrap_or(u32::MAX))
 }
 
 pub fn geotag_collected(ui: &mut GameUi, track: u32, row: &ssx_formats::csvdb::Geotag, total: usize) -> Option<i64> {
@@ -213,11 +217,11 @@ pub fn geotag_collected(ui: &mut GameUi, track: u32, row: &ssx_formats::csvdb::G
     let paid = fe.profile.collect_geotag(track, row)?;
     let value = ssx_assets::career::geotags::pickup_value(row.level, row.quality);
     let mut list = ui.values.ints(GEOCACHE_RESULT_LIST).to_vec();
-    list.push(value);
+    list.push(i64::from(value as u32));
     ui.values.set(GEOCACHE_RESULT_LIST, UiValue::Ints(list));
-    ui.values.set_int(0x228, i32::try_from(fe.profile.credits()).unwrap_or(i32::MAX));
+    crate::game::bank::set_balance(&mut ui.values, fe.profile.credits());
     let collected = fe.profile.collected_geotags.len();
-    super::fe::notify::post_geotag(fe, &mut ui.loc, value, collected, total);
+    super::fe::notify::post_geotag(fe, &mut ui.loc, i64::from(value), collected, total);
     Some(paid)
 }
 
@@ -241,6 +245,7 @@ pub struct Posted {
 
 pub struct Processed {
     pub posted: Posted,
+    pub passed: Vec<super::records::posts::PassedRow>,
     pub badges: Vec<ssx_assets::career::profile::BadgeText>,
     pub stats_line: String,
 }
@@ -259,7 +264,19 @@ pub fn process_results(
     let mut badges = super::stats::level_exchange(ui, store);
     let mut profile = std::mem::take(&mut ui.fe.as_mut()?.profile);
     let before = profile.drop_state(drop);
+    let step = leaderboard_step(ui, ctx, r, &profile, rules);
+    let places_passed = step.as_ref().map_or(0, |s| u32::try_from(s.outcome.gained).unwrap_or(0));
+    let ctx = &ResultsContext { places_passed, ..ctx.clone() };
     let posted = post_event_results_with_splits(ui, ctx, r, splits, &mut profile, rules);
+    let mut passed = Vec::new();
+    if let Some(step) = step {
+        let gamertag = ui.values.str(0x22B).to_string();
+        super::hud::results::post_leaderboard(&mut ui.values, &mut ui.loc, &step, &gamertag);
+        if step.outcome.friends_passed > 0 {
+            profile.add_persistent_stat(ssx_physics::stats::STATS[0x15].0, step.outcome.friends_passed);
+        }
+        passed = step.outcome.passed_rows();
+    }
     if before == DropState::Unlocked && profile.drop_state(drop) == DropState::Completed {
         super::fe::flow::campaign_drop_completed(&mut ui.values, drop);
     }
@@ -285,7 +302,61 @@ pub fn process_results(
         store.writeable
     );
     badges.extend(super::stats::level_take(ui, store));
-    Some(Processed { posted, badges, stats_line })
+    Some(Processed { posted, passed, badges, stats_line })
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LeaderboardStep {
+    pub outcome: super::records::passed::Outcome,
+    pub event_type: i64,
+    pub per_place: i32,
+}
+
+pub fn leaderboard_step(
+    ui: &GameUi,
+    ctx: &ResultsContext,
+    r: &EventResult,
+    profile: &ssx_assets::career::Profile,
+    rules: &ssx_assets::career::Rules,
+) -> Option<LeaderboardStep> {
+    use super::records::rows::{self, FriendSource, KIND_OWN, OwnBest, Row, Take};
+    if !ctx.leaderboard_live || r.failed {
+        return None;
+    }
+    let fe = ui.fe.as_ref()?;
+    let e = fe.career.event(ctx.drop_key)?;
+    if e.drop_type == ssx_assets::career::DropType::Campaign {
+        return None;
+    }
+    let gamertag = ui.values.str(0x22B);
+    let controller = fe.friends.controller;
+    let own = profile.explore_scores.get(&ctx.drop_key).filter(|s| s.score != u32::MAX).map(|s| OwnBest {
+        value: s.score,
+        modified: s.score_modified,
+        key: rows::own_key(gamertag),
+        name: super::leaderboard::cut_16(gamertag.to_string()),
+        picture: super::gamerpic::local(controller, gamertag, super::gamerpic::SMALL),
+        ghost: None,
+    });
+    let friends = FriendSource {
+        lists: &fe.friends.lists,
+        names: &fe.friends.names,
+        hidden: &fe.friends.hidden,
+        controller,
+        own: fe.friends.own,
+    };
+    let ascending = matches!(e.event_type, 5..=7);
+    let take = Take { own: true, friends: true, all: false };
+    let drop = ssx_ridernet_proto::DropKey(ctx.drop_key);
+    let board = rows::build(Vec::new(), &fe.boards, drop, Some(&friends), own.as_ref(), take, ascending);
+    let mut run = Row::new(KIND_OWN);
+    run.value = r.value;
+    run.entity = rows::own_key(gamertag);
+    run.picture = super::gamerpic::local(controller, gamertag, super::gamerpic::SMALL);
+    let per = rules.event(ctx.drop_key).and_then(|rule| rules.explore_rewards.get(rule.reward.clamp(0, 4) as usize));
+    let per_place = per.map_or(0, |t| t[3].clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32);
+    let outcome = super::records::passed::leaderboard_reward(e.event_type, board, run, ascending, per_place);
+    Some(LeaderboardStep { outcome, event_type: e.event_type, per_place })
 }
 
 pub fn own_tombstone(
@@ -323,6 +394,18 @@ pub fn post_event_results_with_splits(
     let rival = rival_challenge(&ui.values, game_mode).cloned();
     let geotags = ui.values.ints(super::values::id::GEOCACHE_RESULT_LIST).to_vec();
     let career = career_results_with_splits(ctx, r, splits, rival.as_ref(), &geotags, profile, rules);
+    if let Some(fe) = ui.fe.as_mut() {
+        let levels = super::geocache::grant::Levels { before: career.level_before.0, after: career.level_after.0 };
+        let grant = super::geocache::grant::Grant {
+            fe,
+            profile: &mut *profile,
+            geocache: &mut ui.geocache,
+            ridernet: ui.ridernet.get(),
+            values: &mut ui.values,
+            loc: &mut ui.loc,
+        };
+        grant.level_up(levels);
+    }
     let medal = career.medal.map_or(-1, |m| m as i32);
     let input = super::hud::results::ResultsInput {
         event_type: ctx.event_type,
@@ -348,14 +431,14 @@ pub fn post_event_results_with_splits(
     if !r.failed {
         let (geotag_credits, _) = geotag_sum(&geotags);
         if geotag_credits > 0 {
-            let bank = (input.career.money_previous - geotag_credits).clamp(0, i64::from(i32::MAX));
-            ui.values.set_int(0x228, bank as i32);
+            let bank = input.career.money_previous.saturating_sub(geotag_credits).max(0);
+            crate::game::bank::set_balance(&mut ui.values, bank);
         }
         ui.values.set(super::values::id::GEOCACHE_RESULT_LIST, super::values::UiValue::Ints(Vec::new()));
     }
-    let bank_adjust = ui.values.int(0x93);
-    ui.values.set_int(0x93, bank_adjust + input.career.total as i32);
+    crate::game::bank::adjust(&mut ui.values, input.career.total);
     if let Some(f) = ui.fe.as_mut() {
+        super::drop_db::notices_posted(f, &ui.live_events.cache, &input.career.notices);
         for n in &input.career.notices {
             let items = super::fe::unlocks::items_of(n, &f.career, &mut ui.loc);
             f.unlocks.extend(items);
@@ -385,6 +468,9 @@ impl RideDriver {
             event_id: ssx_assets::content::data::events::event_id(&self.event_name),
             sim_content_id: None,
             executable: self.world.tuning.executable,
+            results_time: None,
+            leaderboard_live: false,
+            places_passed: 0,
         }
     }
 
@@ -447,8 +533,9 @@ impl RideDriver {
         }
         .context("no ground below the level start")?;
         let graph = RiderGraph::load(big_root, &opts.track, &opts.character).ok();
+        let stats = ssx_physics::stats::StatsStore::registered(world.tuning.executable);
         let mut session =
-            Session { event: EventManager::new(EventSetup::new(def.as_ref(), course)), ..Session::default() };
+            Session { event: EventManager::new(EventSetup::new(def.as_ref(), course)), stats, ..Session::default() };
         if def.is_some()
             && let Some(start) = world.starts.get(opts.drop)
             && let Ok(scripts) = ssx_physics::spawn::drop_objective_scripts(big_root, &opts.track, start.drop_key)
@@ -461,8 +548,13 @@ impl RideDriver {
             let mut rng = ssx_assets::career::random::Mt19937::seeded(ssx_physics::session::bots::DEFAULT_BOT_SEED);
             let course = session.event.setup.course;
             let free_ride = session.event.setup.free_ride;
+            let level = ssx_physics::session::bots::RacerLevel {
+                track: Some(opts.track.as_str()),
+                starts: world.starts.get(opts.drop),
+                world: &world,
+            };
             session.bots =
-                ssx_physics::session::bots::BotRace::for_event(big_root, d, &data, &mut rng, course, free_ride)
+                ssx_physics::session::bots::BotRace::for_event(big_root, level, d, &data, &mut rng, course, free_ride)
                     .map(|(r, _)| r);
         }
         session.tombstones = def.as_ref().and_then(ssx_physics::session::tombstones::Tombstones::for_event);
@@ -471,7 +563,15 @@ impl RideDriver {
         });
         let event_type = def.as_ref().and_then(|d| d.event_type).map_or(-1, |t| t as i32);
         let event_name = def.as_ref().map(|d| d.name.clone()).unwrap_or_default();
-        let DropRivals { rivals, replays, rider_titles, problems } = drop_rivals(big_root, def.as_ref());
+        let mut drop = drop_rivals(big_root, def.as_ref());
+        let level = ssx_physics::session::bots::RacerLevel {
+            track: Some(opts.track.as_str()),
+            starts: world.starts.get(opts.drop),
+            world: &world,
+        };
+        let race_idles = session.bots.as_ref().and_then(|b| b.idles.as_deref());
+        let idles = rival_idles(big_root, level, def.as_ref(), &mut drop, race_idles);
+        let DropRivals { rivals, replays, rider_titles, problems } = drop;
         for p in problems {
             ssx_core::eprintln!("ride: {p}");
         }
@@ -483,7 +583,7 @@ impl RideDriver {
             feed.explore.pictures = c.riders.iter().map(|r| (r.title.clone(), r.icon.clone())).collect();
         }
         feed.rider_titles = rider_titles;
-        let ghosts = RivalGhosts::new(replays, &rivals);
+        let ghosts = RivalGhosts::new(replays, &rivals).with_idles(idles);
         Ok(RideDriver {
             world,
             rider,
@@ -543,6 +643,7 @@ impl RideDriver {
             tricks.right_stick = self.opts.grab.unwrap_or(Vec2::ZERO);
         }
         let input = ssx_physics::harness::pad_for_intent(input);
+        super::feed::score_manager_flow(ui, &mut self.session.event.setup);
         let e = self.session.execute(
             &mut self.rider,
             &self.world,
@@ -567,12 +668,14 @@ impl RideDriver {
             }
             self.results = Some((self.time(), r));
         }
-        let (ghosts, racers) = self.ghosts.step(
-            self.session.event.clock.seconds,
-            self.session.event.clock.ms(),
-            &self.world.triggers,
-            &mut ui.loc,
-        );
+        let rival = RivalStep {
+            feed: self.session.recorder.now(),
+            seconds: self.session.event.clock.seconds,
+            ms: self.session.event.clock.ms(),
+            dt_ticks: e.dt,
+            race_start: e.race_start,
+        };
+        let (ghosts, racers) = self.ghosts.step(rival, &self.world.triggers, &mut ui.loc);
         let explore = ssx_physics::event::shows_explore_ghosts(self.session.event.setup.event_type);
         let listed = self.session.ghost_manager.hud_list;
         self.feed.ghosts = listed.then(|| if explore { ghosts } else { Vec::new() });
@@ -621,6 +724,48 @@ mod tests {
     }
 
     #[test]
+    fn the_leaderboard_steps_own_rows_are_pictured_by_the_local_picture_of_size_0() {
+        use ssx_assets::career::{CareerDb, DropType, Rules};
+        const DROP: u32 = 0x0053_5D34;
+        let mut event = crate::game::fe::globe::event_record(1, DropType::Explore, 0);
+        event.key = DROP;
+        let mut ui = GameUi::for_tests(crate::game::nav::Nav::default());
+        let mut fe = crate::game::fe::FrontEnd::without_data(CareerDb { events: vec![event], ..Default::default() });
+        fe.friends.controller = 2;
+        ui.fe = Some(fe);
+        ui.values.set_str(0x22B, "me");
+        ui.values.set_str(super::super::gamerpic::USER_IMAGEURL, "img://gamerpic://2_me_1@local.dds");
+        let mut profile = ssx_assets::career::Profile::new();
+        let best = ssx_assets::career::profile::ExploreScore { score: 500, ..Default::default() };
+        profile.explore_scores.insert(DROP, best);
+        let ctx = ResultsContext { drop_key: DROP, event_type: 1, leaderboard_live: true, ..Default::default() };
+        let r = EventResult {
+            event_type: None,
+            points: 900,
+            time_ms: 0,
+            descent_mm: 0,
+            heat_ms: 0,
+            rewinds: 0,
+            loops: 0,
+            failed: false,
+            value: 900,
+            rivals: Vec::new(),
+            rank: None,
+            medal: None,
+            place: 0,
+            geotag_credits: 0,
+            geotag_count: 0,
+        };
+        let step = leaderboard_step(&ui, &ctx, &r, &profile, &Rules::default()).expect("the step");
+        let rows = step.outcome.rows.expect("the board");
+        let own: Vec<_> = rows.iter().filter(|r| r.kind == super::super::records::rows::KIND_OWN).collect();
+        assert!(!own.is_empty());
+        for row in own {
+            assert_eq!(row.picture, "img://gamerpic://2_me_0@local.dds");
+        }
+    }
+
+    #[test]
     fn the_results_portrait_is_the_launched_riders_own() {
         use ssx_assets::career::{CareerDb, Rider, RiderContent};
         let rider = |name: &str, icon: &str, content: Option<RiderContent>| Rider {
@@ -633,6 +778,7 @@ mod tests {
             default: false,
             score: 0,
             stat_bonuses: Vec::new(),
+            game_object: 0,
             portrait: String::new(),
             description: String::new(),
             round_icon: String::new(),

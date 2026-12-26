@@ -10,7 +10,7 @@ pub fn status(state: &State) -> (Color32, &'static str) {
         State::Complete { .. } => (theme::GOOD, "Ready"),
         State::Missing => (theme::WARN, "Not set up"),
         State::Unfinished => (theme::WARN, "Setup unfinished"),
-        State::NoIndex | State::IndexDamaged(_) => (theme::WARN, "Repair needed"),
+        State::NoExecutable { .. } | State::NoIndex | State::IndexDamaged(_) => (theme::WARN, "Repair needed"),
         State::NoMovies | State::MarkerDamaged(_) | State::FilesDamaged(_) => (theme::ERROR, "Repair needed"),
         State::Newer(_) => (theme::ERROR, "A newer version's"),
     }
@@ -41,6 +41,11 @@ pub fn notice(state: &State) -> Option<(Color32, String)> {
              movies (about 1.2 GB) are added, the index is made."
                 .to_string()
         }
+        State::NoExecutable { .. } => "This folder was set up by an earlier version and holds no copy of the game's \
+             executable (default.xex), whose title data carry the achievements' names and pictures: the game plays \
+             and joins servers, but an unlocked achievement shows no notice. Select your disc image and click Repair \
+             game data: default.xex (about 9.6 MB) is copied from it, the files already there are kept."
+            .to_string(),
         State::NoIndex => "This folder was set up by an earlier version and has no content index: single player \
              works, but no server can be joined (a join checks the server's levels against the index). Select your \
              disc image and click Repair game data: every file is compared with the image, only what differs is \
@@ -110,6 +115,7 @@ mod tests {
     #[test]
     fn each_state_names_its_repair() {
         for state in [
+            State::NoExecutable { files: 1 },
             State::NoIndex,
             State::IndexDamaged("x".into()),
             State::NoMovies,
@@ -160,5 +166,10 @@ mod tests {
             "Complete (12928 files in its content index)"
         );
         assert_eq!(folder_line(&State::NoIndex), "Set up by an earlier version: no content index");
+        assert_eq!(
+            folder_line(&State::NoExecutable { files: 12_928 }),
+            "Set up by an earlier version: no copy of default.xex, the achievements' table (12928 files in its content \
+             index)"
+        );
     }
 }

@@ -146,33 +146,23 @@ fn the_framework_movies() {
 #[test]
 fn a_stopped_views_subscriptions_are_dropped() {
     use crate::game::fe::popup::DP_POPUP;
-    use crate::game::store::Subscriber;
-    let sub = |path: &str, name: &str| Subscriber {
-        path: path.into(),
-        name: name.into(),
-        dp: name.into(),
-        provider: "p".into(),
-        served: true,
-        worded: false,
-    };
     let container = "_level0.app.nav.main.equipment";
     let own = "_level0.app.nav.main.equipment.mView";
-    let mut store = DataStore {
-        subscribers: vec![
-            sub(own, DP_POPUP),
-            sub("_level0.app.nav.main.equipment.mView.mcList", "equipment_categories"),
-            sub("_level0.app.nav.main.equipmentinventory.mView", "equipment_score"),
-        ],
-        ..DataStore::default()
-    };
+    let mut store = DataStore::default();
+    assert!(store.subscribe(own, DP_POPUP));
+    assert!(!store.subscribe("_level0.app.nav.main.equipment.mView.mcList", "equipment_categories"));
+    assert!(!store.subscribe("_level0.app.nav.main.equipmentinventory.mView", "equipment_score"));
     let mut input = InputProvider::default();
     input.subscribe("_level0.app.nav.main.equipment.mView");
     input.subscribe("_level0.app.mInputManager");
+    store.subscribers.iter_mut().for_each(|s| s.served = true);
     assert!(store.subscribe(own, DP_POPUP));
-    assert_eq!(store.subscribers.iter().filter(|s| s.path == own && s.served).count(), 1);
+    assert_eq!(store.subscriptions.iter().filter(|s| s.path == own).count(), 1);
+    assert!(store.subscribers.iter().any(|s| s.path == own && !s.served));
     assert_eq!(drop_under(&mut store, &mut input, container), 3);
-    let paths: Vec<&str> = store.subscribers.iter().map(|s| s.path.as_str()).collect();
+    let paths: Vec<&str> = store.subscriptions.iter().map(|s| s.path.as_str()).collect();
     assert_eq!(paths, vec!["_level0.app.nav.main.equipmentinventory.mView"]);
+    assert!(store.subscribers.is_empty(), "the popup's went with its subscription");
     assert_eq!(input.subscribers, vec!["_level0.app.mInputManager".to_string()]);
     assert!(store.subscribe(own, DP_POPUP));
     assert!(store.subscribers.iter().any(|s| s.path == own && !s.served));

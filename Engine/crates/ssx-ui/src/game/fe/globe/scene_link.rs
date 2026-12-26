@@ -33,14 +33,102 @@ pub(super) fn scene_range(fe: &FrontEnd) -> u32 {
 }
 
 pub(super) fn range_valid(fe: &FrontEnd, key: u32) -> bool {
-    fe.game_mode == 2 || fe.profile.range_word(fe.game_mode, key) != 0
+    let flag = fe.globe_scene.as_ref().and_then(|s| s.nodes.ranges.get(&key)).is_some_and(|r| r.content > 0);
+    range_word(fe, key, flag) != 0
+}
+
+pub(super) fn range_word(fe: &FrontEnd, key: u32, flag: bool) -> u32 {
+    if fe.game_mode == 2 || (flag && fe.game_mode != 1) { 1 } else { fe.profile.range_word(fe.game_mode, key) }
+}
+
+pub(super) fn drop_word(fe: &FrontEnd, key: u32) -> u32 {
+    use crate::game::liveevents::drops::fe_lookup;
+    if !fe_lookup(&fe.career, &fe.quick_track.made, key).valid() {
+        return 0;
+    }
+    match fe.career.event(key) {
+        Some(e) if e.drop_type == DropType::Campaign => match fe.profile.drop_state(key) {
+            DropState::Locked => 0,
+            DropState::Unlocked => 1,
+            DropState::Completed => 2,
+        },
+        _ => 1,
+    }
+}
+
+pub(super) fn entry_word(fe: &FrontEnd, e: &super::scene::GlobeEntry) -> u32 {
+    match e.kind {
+        0 => 1,
+        1 => range_word(fe, e.key, e.content > 0),
+        2 => 1,
+        3 => drop_word(fe, e.key),
+        _ => 3,
+    }
+}
+
+pub(super) fn published_selectable(fe: &FrontEnd, e: &super::scene::GlobeEntry) -> bool {
+    e.selectable && matches!(entry_word(fe, e), 1 | 2)
 }
 
 pub fn entries(fe: &FrontEnd) -> Vec<super::scene::GlobeEntry> {
     fe.globe_scene.as_ref().map(|s| s.entries(STAGE, STAGE.0 / STAGE.1, &Flow(fe))).unwrap_or_default()
 }
 
+pub fn recount_friends(fe: &mut FrontEnd, records: &[(u32, u32)]) {
+    let Some(scene) = fe.globe_scene.as_mut() else { return };
+    let career = &fe.career;
+    let ids = |drop: u32| Some(crate::game::geocache::drop_ids(career, drop)).filter(|&(_, d)| d != 0);
+    super::scene::friends::recount(&mut scene.rows, &scene.trees, ids, records);
+    fe.publish.push("dp_globe_data".into());
+}
+
 pub(super) struct Flow<'a>(&'a FrontEnd);
+
+struct Reads<'a> {
+    fe: &'a FrontEnd,
+    cache: &'a crate::game::liveevents::cache::EventCache,
+    loc: &'a Localization,
+}
+
+impl Reads<'_> {
+    fn records(&self) -> crate::game::liveevents::screen::FeRecords<'_> {
+        let fe = self.fe;
+        crate::game::liveevents::screen::FeRecords {
+            career: &fe.career,
+            quick: &fe.quick_track.made,
+            class: &fe.ui_drops,
+        }
+    }
+}
+
+impl super::scene::GlobeReads for Reads<'_> {
+    fn text(&self, key: &str) -> String {
+        self.loc.find(key).unwrap_or_else(|| key.to_string())
+    }
+
+    fn custom_status(&self, drop: u32) -> i64 {
+        self.fe.career.event(drop).map_or(0, |e| e.custom_status)
+    }
+
+    fn parent(&self, drop: u32) -> u32 {
+        self.fe.career.drop_parents.get(&drop).copied().unwrap_or_else(|| self.cache.generated.parent(drop))
+    }
+
+    fn drop_valid(&self, drop: u32) -> bool {
+        use crate::game::liveevents::screen::DropRecords;
+        self.records().lookup(drop).valid()
+    }
+
+    fn range_sums(&self, range: u32) -> crate::game::liveevents::screen::sums::Sums {
+        let tu302 = self.fe.executable.runs_head_to_head();
+        crate::game::liveevents::screen::sums::range_sums(self.cache, &self.records(), &self.fe.career, range, tu302)
+    }
+
+    fn peak_sums(&self, peak: u32) -> crate::game::liveevents::screen::sums::Sums {
+        let tu302 = self.fe.executable.runs_head_to_head();
+        crate::game::liveevents::screen::sums::peak_sums(self.cache, &self.records(), &self.fe.career, peak, tu302)
+    }
+}
 
 pub(super) fn node_shown(fe: &FrontEnd, key: u32) -> bool {
     use super::scene::GlobeFlow;
@@ -70,7 +158,11 @@ impl super::scene::GlobeFlow for Flow<'_> {
     }
 
     fn focusable(&self, key: u32) -> bool {
-        self.shown(key)
+        let fe = self.0;
+        let custom_event = fe.game_mode == 3
+            && crate::game::liveevents::drops::fe_lookup(&fe.career, &fe.quick_track.made, key).valid()
+            && fe.career.event(key).is_some_and(|e| e.custom_status == 2);
+        self.shown(key) && !custom_event
     }
 
     fn range_valid(&self, key: u32) -> bool {
@@ -134,19 +226,18 @@ pub fn scene_update(fe: &mut FrontEnd, env: &mut FeEnv, dt: f64) {
         Some(3) => scene.set_focus(range, false),
         _ => {}
     }
-    let dispatches = scene.dispatches;
-    let ev = scene.update(dt as f32, fe.screen, fe.globe.input, &Flow(fe));
+    let reads = Reads { fe, cache: &*env.live_events.0, loc: &*env.loc };
+    let ev = scene.update(dt as f32, fe.screen, fe.globe.input, &Flow(fe), &reads);
     for (kind, seconds, delay) in std::mem::take(&mut scene.fades) {
         fe.fade_message(kind, seconds, delay);
     }
     for id in std::mem::take(&mut scene.sounds) {
         fe.play_sound(id);
     }
-    let dispatched = scene.dispatches != dispatches;
     let visible = scene.level.is_some() && (scene.visible() || scene.level.is_some_and(|l| l >= 4));
     fe.globe_scene = Some(scene);
-    if dispatched {
-        crate::game::fe::progression::globe_dispatched(fe);
+    if ev.transition_finished.is_some() {
+        crate::game::fe::progression::transition_finished(fe);
     }
     env.values.set_bool(0xBB, ev.transitioning);
     if let Some(t) = ev.list_type {
@@ -154,6 +245,13 @@ pub fn scene_update(fe: &mut FrontEnd, env: &mut FeEnv, dt: f64) {
     }
     if let Some(r) = ev.recommendation {
         env.values.set_bool(0xC6, r);
+    }
+    if let Some(n) = ev.drop_friends {
+        env.values.set_int(DROPSCREEN_FRIENDS_GEOCACHES, n);
+    }
+    if let Some((x, y)) = ev.drop_indicator {
+        env.values.set_float(DROP_INDICATOR_X, x);
+        env.values.set_float(DROP_INDICATOR_Y, y);
     }
     if let Some(r) = ev.range {
         fe.note(format!("globe: the stick selects range {r:#x}"));
@@ -295,6 +393,7 @@ mod tests {
             peak_ref,
             helicopter: 0,
             map_point: [0.0; 2],
+            point: [0.0; 3],
         }
     }
 
@@ -335,6 +434,26 @@ mod tests {
         assert!(new(&profile, RANGE) && new(&profile, PEAK));
         for mode in [0, 2, 3] {
             assert!(!node_is_new(&db, &profile, mode, RANGE) && !node_is_new(&db, &profile, mode, LOCKED));
+        }
+    }
+
+    #[test]
+    fn a_custom_event_takes_no_stick_focus_in_global_events() {
+        use super::super::scene::GlobeFlow;
+        let (seed, custom, no_handle) = (0x200, 0x201, 0x202);
+        let mut db = career();
+        for (key, status, ge_drop) in [(seed, 1, 9), (custom, 2, 9), (no_handle, 2, 0)] {
+            let mut e = event(key, DropType::Custom, PEAK);
+            (e.custom_status, e.drop) = (status, ge_drop);
+            db.events.push(e);
+        }
+        let mut fe = crate::game::fe::FrontEnd::without_data(db);
+        for (mode, custom_focus) in [(3, false), (0, true)] {
+            fe.game_mode = mode;
+            let flow = super::Flow(&fe);
+            assert!(flow.focusable(seed), "a seed in mode {mode}");
+            assert_eq!(flow.focusable(custom), custom_focus, "a custom event in mode {mode}");
+            assert!(flow.focusable(no_handle), "no valid handle in mode {mode}");
         }
     }
 }

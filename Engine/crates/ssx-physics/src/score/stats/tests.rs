@@ -43,7 +43,7 @@ fn a_trick_sets_its_scope_and_the_awards_follow_the_track() {
     assert!((f(&s, "NumAirTime_Track", TRACK) - 2.0).abs() < 1e-6);
     assert_eq!(s.value("NumFlips_Track", TRACK), Some(StatValue::Int(1)));
     assert!((f(&s, "NumFlipDegrees_Track", TRACK) - 360.0).abs() < 1e-6);
-    s.award("TrackBonus_8", 0);
+    s.award_track_bonus("TrackBonus_8", true);
     assert!(s.awarded(fnv1(b"TrackBonus_8"), 0) && s.track_bonuses() == ["TrackBonus_8"]);
     s.writeable = false;
     s.banks_flushed(&m, &r);
@@ -229,4 +229,134 @@ fn the_results_write_the_riders_level_and_the_drops_counts() {
     assert_eq!(int(&s, "NumDeaths_Track", TRACK), Some(StatValue::Int(2)));
     assert_eq!(int(&s, "NumCompletedRaceEvent_Track", TRACK), Some(StatValue::Int(1)));
     assert_eq!(int(&s, "NumTimesUsedCharacter_Zoe", PERSISTENT), Some(StatValue::Int(2)));
+}
+
+fn defining(names: &[&str]) -> StatsStore {
+    let defs = names.iter().map(|n| fnv1(n.as_bytes())).collect();
+    StatsStore { badge_definitions: Arc::new(defs), ..Default::default() }
+}
+
+#[test]
+fn the_badge_awards_are_counted_while_writeable() {
+    let mut s = defining(&["Badge_1", "Badge_2"]);
+    s.award_badge("Badge_1");
+    s.award_badge("Badge_1");
+    s.award_badge("Undefined");
+    s.award_track_bonus("TrackBonus_8", true);
+    assert_eq!(s.badge_awards, 3, "held already, not defined: counted");
+    s.writeable = false;
+    s.award_badge("Badge_2");
+    assert_eq!(s.badge_awards, 3);
+    assert!(!s.awarded(fnv1(b"Badge_2"), 2));
+    s.writeable = true;
+    s.badge_awards = u32::MAX;
+    s.award_badge("Badge_2");
+    assert_eq!(s.badge_awards, 0, "wrapping");
+}
+
+#[test]
+fn the_awards_are_logged_in_their_order() {
+    let mut s = defining(&["Badge_b", "Badge_a", "TrackBonus_1"]);
+    let start = s.badge_log.end();
+    for n in ["Badge_b", "Undefined", "Badge_a", "Badge_b", "TrackBonus_1"] {
+        s.award_badge(n);
+    }
+    assert!(!s.awarded(fnv1(b"Undefined"), 2), "no definition: no write");
+    let log: Vec<u32> = s.badge_log.since(start).collect();
+    assert_eq!(log, [fnv1(b"Badge_b"), fnv1(b"Badge_a"), fnv1(b"TrackBonus_1")]);
+    assert_eq!(s.badge_log.since(s.badge_log.end()).count(), 0);
+    s.badge_progress_report(fnv1(b"Undefined"), 0.5);
+    s.badge_progress_report(fnv1(b"Badge_a"), 0.5);
+    assert_eq!(s.badge_progress.len(), 1, "0x82488738 writes a defined badge's progress only");
+}
+
+#[test]
+fn a_false_track_bonus_flag_writes_0() {
+    let mut s = StatsStore::default();
+    s.award_track_bonus("TrackBonus_3", false);
+    assert_eq!((s.awards[0].len(), s.award_value(fnv1(b"TrackBonus_3"), 0)), (1, 0));
+    assert!(!s.awarded(fnv1(b"TrackBonus_3"), 0) && s.track_bonuses().is_empty());
+    s.award_track_bonus("TrackBonus_3", true);
+    assert!(s.awarded(fnv1(b"TrackBonus_3"), 0) && s.track_bonuses() == ["TrackBonus_3"]);
+    s.award_track_bonus("TrackBonus_3", false);
+    assert!(!s.awarded(fnv1(b"TrackBonus_3"), 0), "a record there takes the new byte (0x8258C304)");
+}
+
+#[test]
+fn an_award_map_takes_no_new_record_past_0x400() {
+    let mut names: Vec<String> = (0..=ssx_formats::save::chunks::MAX_AWARDS).map(|i| format!("Badge_{i}")).collect();
+    names.push("Badge_new".into());
+    let mut s = defining(&names.iter().map(String::as_str).collect::<Vec<_>>());
+    for n in &names[..ssx_formats::save::chunks::MAX_AWARDS] {
+        s.award_badge(n);
+    }
+    assert_eq!(s.awards[2].len(), 0x400);
+    let before = s.badge_log.end();
+    s.award_badge("Badge_new");
+    assert!(!s.awarded(fnv1(b"Badge_new"), 2), "the map is full");
+    assert_eq!(s.badge_log.since(before).collect::<Vec<_>>(), [fnv1(b"Badge_new")]);
+    s.award_track_bonus("TrackBonus_1", true);
+    assert!(s.awarded(fnv1(b"TrackBonus_1"), 0), "the other map has room");
+    assert_eq!(s.award_value(fnv1(b"Badge_7"), 1), 0, "kind 1 names no map");
+}
+
+#[test]
+fn the_badge_log_keeps_its_last_awards() {
+    let names: Vec<String> = (0..BADGE_LOG_KEPT + 3).map(|i| format!("B{i}")).collect();
+    let mut s = defining(&names.iter().map(String::as_str).collect::<Vec<_>>());
+    s.awards[2].clear();
+    for n in &names {
+        s.award_badge(n);
+        s.awards[2].clear();
+    }
+    assert_eq!(s.badge_log.end(), (BADGE_LOG_KEPT + 3) as u64);
+    let kept: Vec<u32> = s.badge_log.since(0).collect();
+    assert_eq!((kept.len(), kept[0]), (BADGE_LOG_KEPT, fnv1(b"B3")));
+}
+
+#[test]
+fn the_3_02_registration_inserts_the_game_update_time_stamp() {
+    use crate::executable::Executable;
+    assert_eq!(stats(Executable::DISC).count(), 123);
+    assert_eq!(stats(Executable::TITLE_UPDATE_1_02).count(), 123);
+    assert_eq!(stats(Executable::TITLE_UPDATE_3_02).count(), 124);
+    assert_eq!(stats(Executable::TITLE_UPDATE_3_02).nth(11), Some(GAME_UPDATE_TIME_STAMP));
+    for (name, disc, tu) in [
+        ("EquippedSpeedBoard_Track", 0x0A, 0x0A),
+        ("GeoCacheCollectedByPlayerEarnings", 0x0B, 0x0C),
+        ("GhostNumEarnings", 0x14, 0x15),
+        ("GhostNumWins", 0x16, 0x17),
+        ("NumEarningsFromGlobalEvents", 0x2A, 0x2B),
+        ("TutorialComplete", 0x76, 0x77),
+        ("TimeExceedingTargetSpeed4", 122, 123),
+    ] {
+        assert_eq!(stat_id(Executable::DISC, name), Some(disc), "{name}");
+        assert_eq!(stat_id(Executable::TITLE_UPDATE_1_02, name), Some(disc), "{name}");
+        assert_eq!(stat_id(Executable::TITLE_UPDATE_3_02, name), Some(tu), "{name}");
+        assert_eq!(image_id(Executable::TITLE_UPDATE_3_02, disc), tu, "{name}");
+        assert_eq!(image_id(Executable::DISC, disc), disc, "{name}");
+    }
+    assert_eq!(stat_id(Executable::DISC, "GameUpdateTimeStamp"), None);
+    let disc = StatsStore::default();
+    let tu = StatsStore::registered(Executable::TITLE_UPDATE_3_02);
+    assert_eq!((disc.maps[PERSISTENT].len(), tu.maps[PERSISTENT].len()), (163, 164));
+    assert_eq!(tu.value("GameUpdateTimeStamp", PERSISTENT), Some(StatValue::Int(0)));
+    assert_eq!(disc.value("GameUpdateTimeStamp", PERSISTENT), None);
+    assert_eq!(tu.names.get(&0xABEB_316C).map(String::as_str), Some("GameUpdateTimeStamp"));
+}
+
+#[test]
+fn the_ride_s_writers_hit_the_same_stats_under_3_02() {
+    use crate::executable::Executable;
+    for exe in [Executable::DISC, Executable::TITLE_UPDATE_3_02] {
+        let mut s = StatsStore::registered(exe);
+        s.career_results(&CareerResultsStats { rider: Some(("Zoe", 3)), ..Default::default() });
+        assert_eq!(s.value("MaxCharacterLevel", PERSISTENT), Some(StatValue::Int(3)), "{exe:?}");
+        s.add_int(id::NUM_CHARACTERS_TAKEN_DOWN, PERSISTENT, 2);
+        assert_eq!(s.value("NumCharactersTakenDown", PERSISTENT), Some(StatValue::Int(2)), "{exe:?}");
+        s.add_float(id::TIME_EXCEEDING_TARGET_SPEED1, PERSISTENT, 1.5);
+        assert_eq!(s.value("TimeExceedingTargetSpeed1", PERSISTENT), Some(StatValue::Float(1.5)), "{exe:?}");
+        assert_eq!(s.value("GameUpdateTimeStamp", PERSISTENT).is_some(), exe == Executable::TITLE_UPDATE_3_02);
+        assert_eq!(s.key(id::COMBO_SCORE_TRICK_COMBO), fnv1(b"ComboScore_TrickCombo"), "below the insert: {exe:?}");
+    }
 }

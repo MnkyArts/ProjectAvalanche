@@ -155,7 +155,8 @@ impl Launcher {
     }
 }
 
-const LICENCES: &str = "The port's own code is MIT; the Rust crates keep their own licences. Type: Geist and Geist Mono \
+const LICENCES: &str = "The port's own code is free software under the GNU General Public License, version 3 or later (LICENSE.txt), \
+     with a permission that lets mods use any licence (LICENSING.txt); the Rust crates keep their own licences. Type: Geist and Geist Mono \
      (\u{a9} 2024 The Geist Project Authors), Saira Condensed (\u{a9} 2016 The Saira Project Authors) and Noto Sans \
      Mono (\u{a9} 2022 The Noto Project Authors), SIL Open Font License 1.1; DejaVu Sans, the Bitstream Vera and Arev \
      fonts' licence. SSX (2012) and everything on its disc belong to Electronic Arts and are not part of this project \

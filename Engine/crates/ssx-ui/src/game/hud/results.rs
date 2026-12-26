@@ -1,11 +1,17 @@
 use super::{DataField, DataObject};
 use crate::game::loc::Localization;
 use crate::game::plain::Plain;
-use crate::game::values::{UiValue, UiValues, id};
+use crate::game::values::{LeaderboardRow, UiValue, UiValues, id};
 
 const fn f(value: u16, kind: u8, name: &'static str) -> DataField {
     DataField { value, kind, name, fmt: 0 }
 }
+
+const fn ff(value: u16, kind: u8, name: &'static str, fmt: u8) -> DataField {
+    DataField { value, kind, name, fmt }
+}
+
+pub const LIVEEVENT_DATA: &str = "dp_race_results_liveevent_data";
 
 pub const RESULTS_DATA: &[DataObject] = &[
     DataObject {
@@ -43,6 +49,7 @@ pub const RESULTS_DATA: &[DataObject] = &[
             f(0x1E9, 4, "levelupXpGained"),
             f(0x1D2, 4, "deathBody"),
         ],
+        literals: &[],
         statics: &[
             ("bonusHeading", "TXT_EXPLORE_RESULTS_BONUS_HEADING"),
             ("bonusTotalLabel", "TXT_EXPLORE_RESULTS_BONUS_TOTALLABEL"),
@@ -51,8 +58,96 @@ pub const RESULTS_DATA: &[DataObject] = &[
             ("deathHeader", "TXT_RESULTS_DEATH_BURIED_CAPS"),
         ],
     },
-    DataObject { name: "dp_race_results_campaign_data", fields: &[f(0x1D1, 0, "isDropSuccess")], statics: &[] },
+    DataObject {
+        name: LIVEEVENT_DATA,
+        fields: &[
+            ff(0x187, 4, "dropName", 3),
+            ff(0x18B, 4, "peakName", 3),
+            f(0x17F, 1, "currentBracketValue"),
+            f(0x171, 4, "nextBracketEarnings"),
+            f(0x193, 1, "scoreId"),
+            f(0x173, 1, "nextBracketValue"),
+            f(0x169, 0, "isEventFinished"),
+            ff(0x178, 1, "numRidersValue", 6),
+            ff(0x179, 2, "potSizeValue", 2),
+            f(0x1DF, 7, "leaderboardBracketList"),
+            f(0x1A2, 0, "showLeaderboard"),
+            f(0x168, 0, "isEventTimeZero"),
+            f(0x1E4, 4, "levelupCharacterPic"),
+            f(0x1E5, 1, "levelupOldPercent"),
+            f(0x1E6, 1, "levelupOldLevel"),
+            f(0x1E7, 1, "levelupNewPercent"),
+            f(0x1E8, 1, "levelupNewLevel"),
+            f(0x1E9, 4, "levelupXpGained"),
+        ],
+        literals: &[],
+        statics: &[
+            ("currentBracketLabel", "TXT_LE_RESULTS_CURRENT_BRACKET"),
+            ("earningsLabel", "TXT_LE_RESULTS_PROJECTED_EARNINGS"),
+            ("finalBracketLabel", "TXT_LE_RESULTS_FINAL_BRACKET"),
+            ("finalEarningsLabel", "TXT_LE_RESULTS_FINAL_EARNINGS"),
+            ("numRidersLabel", "TXT_LIVEEVENT_NUM_USERS_LABEL"),
+            ("potSizeLabel", "TXT_LIVEEVENT_DROP_REWARD_LABEL"),
+            ("leaderboardBracketHeader", "TXT_LE_LEADERBOARD_HDR_BRACKET"),
+            ("leaderboardUserHeader", "TXT_LE_LEADERBOARD_HDR_NAME"),
+            ("leaderboardEarningsHeader", "TXT_LE_LEADERBOARD_HDR_EARNINGS"),
+            ("leaderboardScrollLabel", "TXT_LE_LEADERBOARD_SCROLL_LABEL"),
+        ],
+    },
+    DataObject {
+        name: "dp_race_results_campaign_data",
+        fields: &[f(0x1D1, 0, "isDropSuccess")],
+        literals: &[],
+        statics: &[],
+    },
 ];
+
+pub const LIVEEVENT_DATA_302: DataObject = DataObject {
+    name: LIVEEVENT_DATA,
+    fields: &[
+        ff(0x187, 4, "dropName", 3),
+        ff(0x18B, 4, "peakName", 3),
+        f(0x17F, 1, "currentBracketValue"),
+        f(0x171, 4, "nextBracketEarnings"),
+        f(0x193, 1, "scoreId"),
+        f(0x173, 1, "nextBracketValue"),
+        f(0x169, 0, "isEventFinished"),
+        ff(0x178, 1, "numRidersValue", 6),
+        ff(0x179, 2, "potSizeValue", 2),
+        f(0x1DF, 7, "leaderboardBracketList"),
+        f(0x1A2, 0, "showLeaderboard"),
+        f(0x168, 0, "isEventTimeZero"),
+        f(crate::game::liveevents::ui::IS_HEAD_TO_HEAD_EVENT, 0, "isH2HEvent"),
+        f(crate::game::liveevents::ui::IS_HEAD_TO_HEAD_HEAT_FINISHED, 0, "isH2HHeatFinished"),
+        f(0x1E4, 4, "levelupCharacterPic"),
+        f(0x1E5, 1, "levelupOldPercent"),
+        f(0x1E6, 1, "levelupOldLevel"),
+        f(0x1E7, 1, "levelupNewPercent"),
+        f(0x1E8, 1, "levelupNewLevel"),
+        f(0x1E9, 4, "levelupXpGained"),
+    ],
+    literals: &[],
+    statics: &[
+        ("currentBracketLabel", "TXT_LE_RESULTS_CURRENT_BRACKET"),
+        ("earningsLabel", "TXT_LE_RESULTS_PROJECTED_EARNINGS"),
+        ("finalBracketLabel", "TXT_LE_RESULTS_FINAL_BRACKET"),
+        ("finalEarningsLabel", "TXT_LE_RESULTS_FINAL_EARNINGS"),
+        ("numRidersLabel", "TXT_LIVEEVENT_NUM_USERS_LABEL"),
+        ("potSizeLabel", "TXT_LIVEEVENT_DROP_REWARD_LABEL"),
+        ("leaderboardBracketHeader", "TXT_LE_LEADERBOARD_HDR_BRACKET"),
+        ("leaderboardUserHeader", "TXT_LE_LEADERBOARD_HDR_NAME"),
+        ("leaderboardEarningsHeader", "TXT_LE_LEADERBOARD_HDR_EARNINGS"),
+        ("leaderboardScrollLabel", "TXT_LE_LEADERBOARD_SCROLL_LABEL"),
+        ("leaderboardEarningsHeaderH2H", "TXT_LE_LEADERBOARD_HDR_EARNINGS_H2H"),
+        ("advanceCalloutLabel", "TXT_LE_RESULTS_ADVANCE"),
+        ("restartCalloutLabel", "TXT_LE_RESULTS_PLAYAGAIN"),
+        ("quitCalloutLabel", "TXT_LE_RESULTS_QUIT"),
+    ],
+};
+
+pub fn bound_dirty(object: &str, values: &UiValues) -> bool {
+    object == LIVEEVENT_DATA && values.is_dirty(0x1B2)
+}
 
 pub fn campaign_fields(o: &mut Plain, campaign: Option<(bool, String, String)>) {
     let Plain::Record(fields) = o else { return };
@@ -68,6 +163,140 @@ pub fn campaign_fields(o: &mut Plain, campaign: Option<(bool, String, String)>) 
             set("objectiveBody", Plain::Str(body));
         }
         None => set("isCampaign", Plain::Bool(false)),
+    }
+}
+
+pub fn bracket_icon(bracket: u32, small: bool) -> String {
+    let name = match bracket {
+        0 => "GE_diamond",
+        1 => "GE_platinum",
+        2 => "GE_gold",
+        3 => "GE_silver",
+        4 => "GE_bronze",
+        _ => "GE_dnp",
+    };
+    format!("assets/results_Icons/{name}{}.dds", if small { "_small" } else { "" })
+}
+
+fn score_into(text: &mut String, loc: &mut Localization, kind: u32, value: i32, unit: bool) {
+    if value == -1 || kind < 3 {
+        *text = crate::game::leaderboard::value_text(loc, kind.min(3) as u8, value, unit);
+    }
+}
+
+pub fn shown_rows(values: &UiValues) -> impl Iterator<Item = &crate::game::liveevents::brackets::Row> {
+    use crate::game::liveevents::ui;
+    let user_bracket = values.int(ui::USER_BRACKET) as u32;
+    let hidden = !values.bool(ui::SHOW_LEADERBOARD);
+    let rows = values.bracket_rows(ui::BRACKET_PLAYER_SCORE);
+    rows.iter().filter(move |row| !hidden || row.bracket as u32 == user_bracket)
+}
+
+pub fn liveevent_members(o: &mut Plain, values: &UiValues, loc: &mut Localization, survive: bool) {
+    let Plain::Record(fields) = o else { return };
+    let mut set = |name: &'static str, v: Plain| match fields.iter_mut().find(|(k, _)| *k == name) {
+        Some(f) => f.1 = v,
+        None => fields.push((name, v)),
+    };
+    use crate::game::liveevents::ui;
+    let kind = values.int(ui::SCORE_ID) as u32;
+    let user_bracket = values.int(ui::USER_BRACKET) as u32;
+    let hidden = !values.bool(ui::SHOW_LEADERBOARD);
+    const ARRAYS: [&str; 6] = [
+        "leaderboardIconList",
+        "leaderboardEarningsList",
+        "leaderboardBracketNameList",
+        "leaderboardBracketList",
+        "leaderboardGamertagList",
+        "leaderboardScoreList",
+    ];
+    for name in ARRAYS {
+        set(name, Plain::List(Vec::new()));
+    }
+    let mut lists: [Vec<Plain>; 6] = Default::default();
+    let [icons, earnings, names, brackets, gamertags, scores] = &mut lists;
+    set("leaderboardUserIndex", Plain::int(-1));
+    set("currentBracket", Plain::Str(loc.text("TXT_RESULTS_CALCULATING")));
+    set("calculatingScore", Plain::Bool(values.bool(0x1B2)));
+    let mut text = String::new();
+    let hidden_text = loc.text("TXT_HIDDEN");
+    for row in shown_rows(values) {
+        let bracket = row.bracket as u32;
+        if hidden {
+            set("currentBracket", Plain::Str(hidden_text.clone()));
+            set("leaderboardUserIndex", Plain::int(0));
+            set("calculatingScore", Plain::Bool(false));
+            gamertags.push(Plain::Str(row.name.clone()));
+            score_into(&mut text, loc, kind, row.score as i32, survive);
+            scores.push(Plain::Str(text.clone()));
+            earnings.push(Plain::Str(hidden_text.clone()));
+            icons.push(Plain::Str("assets/results_Icons/GE_dnp_small.dds".into()));
+            names.push(Plain::Str(hidden_text.clone()));
+            brackets.push(Plain::int(5));
+            continue;
+        }
+        if bracket == user_bracket {
+            let name = crate::game::activity::welcome::bracket_name(bracket);
+            set("currentBracket", Plain::Str(loc.text(name)));
+            set("leaderboardUserIndex", Plain::int(gamertags.len() as i32));
+            set("calculatingScore", Plain::Bool(false));
+        }
+        gamertags.push(Plain::Str(row.name.clone()));
+        score_into(&mut text, loc, kind, row.score as i32, survive);
+        scores.push(Plain::Str(text.clone()));
+        text = loc.currency32(row.pot as i32, true);
+        earnings.push(Plain::Str(text.clone()));
+        icons.push(Plain::Str(bracket_icon(bracket, true)));
+        names.push(Plain::Str(loc.text(crate::game::activity::welcome::bracket_name(bracket))));
+        brackets.push(Plain::int(row.bracket));
+    }
+    for (name, list) in ARRAYS.into_iter().zip(lists) {
+        set(name, Plain::List(list));
+    }
+    let (best_label, header) = match kind {
+        1 => ("TXT_LE_RESULTS_BEST_VIEWS", "TXT_LE_LEADERBOARD_HDR_SCORE"),
+        2 => ("TXT_LE_RESULTS_BEST_DISTANCE", "TXT_LE_LEADERBOARD_HDR_DISTANCE"),
+        _ => ("TXT_LE_RESULTS_BEST_TIME", "TXT_LE_LEADERBOARD_HDR_TIME"),
+    };
+    let header = match (values.bool(ui::IS_HEAD_TO_HEAD_EVENT), kind) {
+        (true, 1) => "TXT_LE_LEADERBOARD_HDR_SCORE_H2H",
+        (true, _) => "TXT_LE_LEADERBOARD_HDR_TIME_H2H",
+        (false, _) => header,
+    };
+    text = loc.text(best_label);
+    set("bestResultLabel", Plain::Str(text.clone()));
+    text = loc.text(header);
+    set("leaderboardScoreHeader", Plain::Str(text.clone()));
+    let best = values.int(ui::USER_BEST);
+    if best != -1 {
+        score_into(&mut text, loc, kind, best, survive);
+        set("bestResult", Plain::Str(text.clone()));
+    } else {
+        set("bestResult", Plain::Str(String::new()));
+    }
+    set("scoreQualified", Plain::Bool(true));
+    let current = values.int(ui::CURRENT_SCORE);
+    if current != -1 {
+        score_into(&mut text, loc, kind, current, survive);
+        set("resultsMetric", Plain::Str(text.clone()));
+        text = loc.text(match kind {
+            1 => "TXT_LE_RESULTS_CURRENT_SCORE_LABEL",
+            2 => "TXT_LE_RESULTS_CURRENT_DISTANCE_LABEL",
+            _ => "TXT_LE_RESULTS_CURRENT_TIME_LABEL",
+        });
+        set("curScoreLabel", Plain::Str(text.clone()));
+    } else {
+        set("resultsMetric", Plain::Str(String::new()));
+        set("curScoreLabel", Plain::Str(loc.text("TXT_RESULTS_DNQ")));
+        set("scoreQualified", Plain::Bool(false));
+    }
+    if hidden {
+        set("projectedEarnings", Plain::Str(hidden_text));
+        set("currentBracketIcon", Plain::Str("assets/results_Icons/GE_dnp.dds".into()));
+    } else {
+        let share = (values.int(ui::USER_POT_SHARE) as u32).min(0x7FFF_FFFF) as i32;
+        set("projectedEarnings", Plain::Str(loc.currency32(share, true)));
+        set("currentBracketIcon", Plain::Str(bracket_icon(user_bracket, false)));
     }
 }
 
@@ -288,25 +517,61 @@ pub fn post_results_with(values: &mut UiValues, loc: &mut Localization, r: &Resu
     post_career(values, loc, &r.career);
     values.set_bool(id::RESULT_SCREEN_DATA_READY_FOR_PUBLISH, true);
     let c = &r.career;
-    values.set_str(id::RESULT_LEVELUP_CHARACTER_PIC, &r.character_pic);
-    values.set_int(id::RESULT_LEVELUP_OLD_PERCENT, c.level_before.1 as i32);
-    values.set_int(id::RESULT_LEVELUP_OLD_LEVEL, c.level_before.0 as i32 + 1);
-    values.set_int(id::RESULT_LEVELUP_NEW_PERCENT, c.level_after.1 as i32);
-    values.set_int(id::RESULT_LEVELUP_NEW_LEVEL, c.level_after.0 as i32 + 1);
-    let gained = loc.int(c.total);
-    let xp = loc.format("TXT_XP_GAINED", &[&gained]);
-    values.set_str(id::RESULT_LEVELUP_XP_GAINED, xp);
+    post_level_up(values, loc, &r.character_pic, c.level_before, c.level_after, crate::game::bank::word(c.total));
+}
+
+pub fn post_level_up(
+    values: &mut UiValues,
+    loc: &mut Localization,
+    pic: &str,
+    before: (i64, i64),
+    after: (i64, i64),
+    xp: i32,
+) {
+    values.set_str(id::RESULT_LEVELUP_CHARACTER_PIC, pic);
+    values.set_int(id::RESULT_LEVELUP_OLD_PERCENT, before.1 as i32);
+    values.set_int(id::RESULT_LEVELUP_OLD_LEVEL, before.0 as i32 + 1);
+    values.set_int(id::RESULT_LEVELUP_NEW_PERCENT, after.1 as i32);
+    values.set_int(id::RESULT_LEVELUP_NEW_LEVEL, after.0 as i32 + 1);
+    let gained = loc.int32(xp);
+    let text = loc.format("TXT_XP_GAINED", &[&gained]);
+    values.set_str(id::RESULT_LEVELUP_XP_GAINED, text);
+}
+
+pub fn add_rider_xp(
+    fe: &mut crate::game::fe::FrontEnd,
+    values: &mut UiValues,
+    loc: &mut Localization,
+    xp: i32,
+) -> crate::game::geocache::grant::Levels {
+    use crate::game::fe::inventory::Inventory;
+    let rider = fe.profile.last_rider().unwrap_or(0);
+    let before = Inventory::rider_level(&fe.career, &fe.profile, rider);
+    if xp > 0
+        && let Err(e) = fe.profile.package_add_rider_xp(&fe.career, 0, i64::from(xp))
+    {
+        fe.note(format!("Results_AddRiderXp (0x8238DC18): {xp} XP not added: {e}"));
+    }
+    let after = Inventory::rider_level(&fe.career, &fe.profile, rider);
+    let pic = fe.career.riders.iter().find(|r| r.key == rider).map_or_else(String::new, |r| r.icon.clone());
+    fe.note(format!("Results_AddRiderXp (0x8238DC18): {xp} XP, level {} → {}", before.0 + 1, after.0 + 1));
+    post_level_up(values, loc, &pic, before, after, xp);
+    crate::game::geocache::grant::Levels { before: before.0, after: after.0 }
 }
 
 fn post_career(values: &mut UiValues, loc: &mut Localization, c: &CareerResults) {
-    values.set_int(id::RESULT_GOAL_REWARD, c.reward as i32);
+    use crate::game::bank::word;
+    // PORT(choice): a ride's amounts (the reward, each bonus, the XP) go into the console's words saturated, never cut
+    // (the payout's 64-bit sums, `Profile::results`); the console writes its 32-bit sums as they are (0x8251A2F0 `stw`),
+    // which its 32-bit data never takes past 0x7FFFFFFF.
+    values.set_int(id::RESULT_GOAL_REWARD, word(c.reward));
     if c.rival_beaten {
-        values.set_int(ACTIVITYFEED_CHALLENGE_FRIEND_BLAZE_ID, 0);
+        values.set_long(ACTIVITYFEED_CHALLENGE_FRIEND_BLAZE_ID, 0);
     }
-    let mut total = 0;
+    let mut total = 0i64;
     let mut cols: [Vec<String>; 6] = Default::default();
     for b in &c.bonuses {
-        total += b.credits;
+        total = total.saturating_add(b.credits);
         cols[0].push(b.icon.clone());
         cols[1].push(match &b.arg {
             Some(a) => loc.format(&b.label, &[a]),
@@ -314,7 +579,7 @@ fn post_career(values: &mut UiValues, loc: &mut Localization, c: &CareerResults)
         });
         cols[2].push(String::new());
         cols[3].push(b.desc_value.clone());
-        cols[4].push(loc.currency(b.credits, true));
+        cols[4].push(loc.currency32(word(b.credits), true));
         cols[5].push(total.to_string());
     }
     let [icons, labels, descs, desc_values, rewards, totals] = cols;
@@ -330,8 +595,129 @@ fn post_career(values: &mut UiValues, loc: &mut Localization, c: &CareerResults)
     values.set(id::RESULT_LEADERBOARD_LEADERBOARD, UiValue::Rows(Vec::new()));
     values.set_int(id::RESULT_LEADERBOARD_TOTAL_PASSED_COUNT, 0);
     values.set_int(id::RESULT_LEADERBOARD_TOTAL_REWARD, 0);
-    values.set_int(id::RESULT_MONEY_PREVIOUS, c.money_previous as i32);
+    // PORT(choice): the balance before the payout is the whole 64-bit one (the balance has no cap,
+    // `Profile::add_credits`), published as the number it is (`DataObject::plain`'s 64-bit int field) for the bank's
+    // count (`utility::count_steps`, 64-bit); the console's 0x1EA is a word, `BILL` within 0 … 0x7FFFFFFF.
+    values.set_long(id::RESULT_MONEY_PREVIOUS, c.money_previous);
 }
+
+pub fn post_leaderboard(
+    values: &mut UiValues,
+    loc: &mut Localization,
+    step: &crate::game::ride::LeaderboardStep,
+    gamertag: &str,
+) {
+    let o = &step.outcome;
+    let Some(board) = o.rows.as_deref().filter(|_| o.enabled) else {
+        values.set_bool(id::RESULT_LEADERBOARD_IS_ENABLED, false);
+        return;
+    };
+    let w = RowWriter { loc, event_type: step.event_type, gamertag };
+    let rows = match board.iter().position(|r| r.kind == crate::game::records::rows::KIND_OWN) {
+        Some(new) if o.with_places => w.gained(board, new, new + o.gained as usize, step.per_place),
+        _ => w.window(board, RESULTS_ROWS),
+    };
+    values.set(id::RESULT_LEADERBOARD_LEADERBOARD, UiValue::Rows(rows));
+    values.set_int(id::RESULT_LEADERBOARD_TOTAL_PASSED_COUNT, o.gained);
+    values.set_int(id::RESULT_LEADERBOARD_TOTAL_REWARD, o.credits);
+    values.set_bool(id::RESULT_LEADERBOARD_IS_ENABLED, true);
+}
+
+const RESULTS_ROWS: usize = 7;
+
+pub(crate) struct RowWriter<'a> {
+    pub loc: &'a mut Localization,
+    pub event_type: i64,
+    pub gamertag: &'a str,
+}
+
+impl RowWriter<'_> {
+    fn row(
+        &mut self,
+        r: &crate::game::records::rows::Row,
+        place: usize,
+        medal: i32,
+        passed: bool,
+        reward: i64,
+    ) -> LeaderboardRow {
+        let race = matches!(self.event_type, 5..=7);
+        let kind = match self.event_type {
+            0..=2 => 1,
+            5..=7 => 0,
+            3 | 4 | 8 => 2,
+            _ => u8::MAX,
+        };
+        let player = r.kind == crate::game::records::rows::KIND_OWN;
+        LeaderboardRow {
+            value: r.value as i32,
+            name: if player { self.gamertag.to_string() } else { r.name.clone() },
+            icon: r.picture.clone(),
+            score: crate::game::leaderboard::value_text(self.loc, kind, r.value as i32, !race),
+            rank_text: format!("{}", place + 1),
+            reward: self.loc.currency32(reward as i32, true),
+            medal,
+            rank: place as i32 + 1,
+            is_player: player,
+            score_is_icon: false,
+            player_passed: passed,
+        }
+    }
+
+    pub(crate) fn window(mut self, board: &[crate::game::records::rows::Row], max: usize) -> Vec<LeaderboardRow> {
+        use crate::game::records::rows::{KIND_FRIEND, KIND_GHOST, KIND_OWN};
+        let mut out = Vec::new();
+        if max == 0 {
+            return out;
+        }
+        if let Some(k) = board.iter().position(|r| r.kind == KIND_OWN) {
+            out.push(self.row(&board[k], k, ghost_medal(board, k), false, 0));
+        }
+        for kind in [KIND_GHOST, KIND_FRIEND] {
+            for (k, r) in board.iter().enumerate().filter(|(_, r)| r.kind == kind) {
+                if out.len() >= max {
+                    break;
+                }
+                out.push(self.row(r, k, ghost_medal(board, k), false, 0));
+            }
+        }
+        out.sort_by_key(|r| r.rank);
+        out
+    }
+
+    fn gained(
+        mut self,
+        board: &[crate::game::records::rows::Row],
+        new: usize,
+        old: usize,
+        per: i32,
+    ) -> Vec<LeaderboardRow> {
+        let mut reward = (old as i64 - new as i64) * i64::from(per);
+        let mut out = Vec::new();
+        if let Some(r) = board.get(new) {
+            out.push(self.row(r, new, ghost_medal(board, new), false, reward));
+        }
+        for k in new + 1..=old.min(board.len().saturating_sub(1)) {
+            out.push(self.row(&board[k], k, ghost_medal(board, k), true, reward));
+            reward -= i64::from(per);
+        }
+        out
+    }
+}
+
+fn ghost_medal(board: &[crate::game::records::rows::Row], k: usize) -> i32 {
+    use crate::game::records::rows::KIND_GHOST;
+    if board.get(k).is_none_or(|r| r.kind != KIND_GHOST) {
+        return -1;
+    }
+    match board[..k].iter().filter(|r| r.kind == KIND_GHOST).count() {
+        0 => 2,
+        1 => 1,
+        _ => 0,
+    }
+}
+
+#[cfg(test)]
+mod board_tests;
 
 #[cfg(test)]
 mod tests {

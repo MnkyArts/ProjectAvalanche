@@ -439,6 +439,25 @@ mod tests {
         assert_eq!(inv.store.offered[3], [0x9ABC, 0x5678]);
     }
 
+    #[test]
+    fn the_runs_equipment_wall_id_is_the_first_equipped_generated_items() {
+        let db = CareerDb::default();
+        let mut inv = Inventory::new(&db);
+        let mut profile = Profile::default();
+        assert_eq!(inv.equip_wall_id(&db, &profile), u32::MAX);
+        let item = |equip_id, wall_id| GeneratedItem { equip_id, kind: 2, wall_id, ..GeneratedItem::default() };
+        profile.generated.insert(0x10, item(0x10, -1));
+        profile.generated.insert(0x11, item(0x11, 0x6750_0001));
+        profile.generated.insert(0x12, item(0x12, 0x6750_0002));
+        profile.owned_items.insert(0x11);
+        inv.equipped[1] = vec![(0x11, 0), (0x10, 1)];
+        assert_eq!(inv.equip_wall_id(&db, &profile), u32::MAX, "a fixed entry is not read, a −1 has none");
+        inv.equipped[2] = vec![(0x12, 1), (0x11, 1)];
+        assert_eq!(inv.equip_wall_id(&db, &profile), 0x6750_0002);
+        inv.equipped[0] = vec![(0x11, 1)];
+        assert_eq!(inv.equip_wall_id(&db, &profile), 0x6750_0001, "kind 0's list first");
+    }
+
     mod launch {
         use ssx_assets::career::profile::ATTRIB_LAST_RIDER;
         use ssx_assets::career::{DropType, Event, Item, Rider};
@@ -492,6 +511,7 @@ mod tests {
                 round_icon: String::new(),
                 icon: String::new(),
                 content: None,
+                game_object: 0,
             }
         }
 
@@ -533,6 +553,7 @@ mod tests {
                 peak_ref: 0,
                 helicopter: 0,
                 map_point: [0.0; 2],
+                point: [0.0; 3],
             }
         }
 

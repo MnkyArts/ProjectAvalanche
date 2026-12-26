@@ -61,7 +61,7 @@ pub const RECORDS: &[(&str, &[(&str, Ty)])] = &[
     (
         "Profile",
         &[
-            ("credits", Ty::Number { min: -1.0e15, max: 1.0e15 }),
+            ("credits", Ty::Number { min: -1.0e15, max: i64::MAX as f64 }),
             ("riders", Ty::List(&Ty::Record("RiderProfile"))),
             ("items", Ty::List(&Ty::Str { max: 256 })),
         ],

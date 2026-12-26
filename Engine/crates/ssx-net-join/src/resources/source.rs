@@ -122,9 +122,8 @@ pub fn agent(source: &Source, server: SocketAddr, cancel: Option<Arc<AtomicBool>
     match source {
         Source::Server(_) => config().build().into(),
         Source::Mirror(_, m) => {
-            let _ = rustls::crypto::ring::default_provider().install_default();
-            let tls =
-                TlsConfig::builder().root_certs(RootCerts::Specific(crate::browse::masters::system_roots())).build();
+            ssx_https::install_provider();
+            let tls = TlsConfig::builder().root_certs(RootCerts::Specific(ssx_https::system_roots())).build();
             let resolver = MirrorResolver { mirror: m.clone(), local_ok: local_address(server.ip()), cancel };
             Agent::with_parts(config().tls_config(tls).build(), DefaultConnector::new(), resolver)
         }

@@ -68,7 +68,7 @@ impl LiveSprays {
     }
 }
 
-fn reset(spray: &mut Spray, arena: &mut SetArena) {
+pub(super) fn reset(spray: &mut Spray, arena: &mut SetArena) {
     for e in &mut spray.effects {
         e.instance.make_dormant(arena);
         (e.start, e.stop, e.instant) = (-1.0, -1.0, false);

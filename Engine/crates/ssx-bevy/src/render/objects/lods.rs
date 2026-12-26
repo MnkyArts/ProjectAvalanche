@@ -382,7 +382,7 @@ pub(crate) fn metric_view(camera: &Camera, view: &GlobalTransform) -> Option<(Ve
 
 pub(crate) fn size_metric(centre: Vec3, radius: f32, (eye, tan_min): (Vec3, f32)) -> f32 {
     let distance = centre.distance(eye);
-    if distance > 0.0 { radius / (distance * tan_min) } else { f32::INFINITY }
+    if distance == 0.0 { radius * f32::INFINITY } else { radius / (distance * tan_min) }
 }
 
 pub(crate) fn game_object_bounds(
@@ -655,5 +655,32 @@ mod tests {
         let (c, r) = placement_bounds(&lod, &p);
         assert!(c.abs_diff_eq(Vec3::new(10.0, 4.0, 0.0), 1e-5));
         assert!((r - 6.0).abs() < 1e-5);
+    }
+}
+
+#[cfg(test)]
+mod hostile_tests {
+    use super::*;
+
+    #[test]
+    fn a_centre_that_is_not_a_number_has_no_lod() {
+        let (eye, tan) = (Vec3::new(0.0, 12.0, -10.0), 0.6);
+        let t = [0.5, 0.1, 0.02];
+        for p in [Vec3::NAN, Vec3::new(f32::NAN, f32::NAN, f32::NEG_INFINITY), Vec3::new(3.0, f32::NAN, 0.0)] {
+            let (c, r) = game_object_bounds([p, p + Vec3::Y], Vec3::ZERO, Vec3::ONE);
+            let m = size_metric(c, r, (eye, tan));
+            assert!(m.is_nan(), "{p}: the bounds ({c}, {r}) give the metric {m}");
+            assert_eq!(select_lod(&t, m), None, "{p}");
+            assert_eq!(choose_lod(&t, m, 1.0).0, None, "{p}");
+            assert!(size_metric(Vec3::ZERO, 1.0, (p, tan)).is_nan(), "{p}: the eye");
+        }
+        for p in [Vec3::INFINITY, Vec3::NEG_INFINITY, Vec3::splat(1.1e36), Vec3::splat(-1.1e36)] {
+            let (c, r) = game_object_bounds([p], Vec3::ZERO, Vec3::ONE);
+            let m = size_metric(c, r, (eye, tan));
+            assert!(m.is_nan() || m <= VIEW_SIZE_CULL, "{p}: the bounds ({c}, {r}) give the metric {m}");
+            assert_eq!(choose_lod(&t, m, 1.0).0, None, "{p}");
+        }
+        assert_eq!(size_metric(eye, 1.0, (eye, tan)), f32::INFINITY);
+        assert!(size_metric(eye, 0.0, (eye, tan)).is_nan());
     }
 }

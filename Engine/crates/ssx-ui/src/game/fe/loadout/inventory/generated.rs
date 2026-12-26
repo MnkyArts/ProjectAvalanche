@@ -159,6 +159,7 @@ impl Inventory {
                 rarity: o.rarity,
                 rider: o.charlock,
                 descriptions: o.descriptions,
+                wall_id: wall_id(o.wall_id),
                 key,
                 src: 1,
                 kind: o.kind,
@@ -179,6 +180,7 @@ impl Inventory {
             rarity: r.rarity,
             rider: r.charlock,
             descriptions: r.descriptions,
+            wall_id: wall_id(r.wall_id),
             key,
             src: 1,
             kind: r.kind,
@@ -209,5 +211,21 @@ impl Inventory {
         } else {
             self.fixed_record_named(db, profile, key, |_| String::new())
         }
+    }
+}
+
+fn wall_id(column: i64) -> Option<u32> {
+    let word = column as u32;
+    (word != u32::MAX).then_some(word)
+}
+
+impl Inventory {
+    pub fn equip_wall_id(&self, db: &CareerDb, profile: &Profile) -> u32 {
+        self.equipped
+            .iter()
+            .flatten()
+            .filter(|&&(_, src)| src == 1)
+            .find_map(|&(key, src)| self.record_unnamed(db, profile, key, src)?.wall_id)
+            .unwrap_or(u32::MAX)
     }
 }

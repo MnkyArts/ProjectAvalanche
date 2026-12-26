@@ -272,6 +272,7 @@ pub struct LevelScripts {
     pub state_sets: ssx_lua::game::graph::Graph,
     pub schemas: ssx_lua::game::scene::Schemas,
     pub badges: ssx_lua::game::graph::Graph,
+    pub badge_definitions: Arc<BTreeSet<u32>>,
     pub scene: ssx_lua::game::scene::Scene,
 }
 
@@ -281,10 +282,17 @@ impl LevelScripts {
         crate::guess_hit!();
         use ssx_lua::game::Binder;
         use ssx_lua::game::scene::{Scene, Schemas};
+        let state_sets = run_guarded(Binder::StateSets, &drop.named(&[STATE_SETS_SCRIPT]));
+        let schemas = Schemas::from_graph(&run_guarded(Binder::Schemas, &drop.named(&[SCHEMAS_SCRIPT])));
+        let badges = run_guarded(Binder::Badges, &drop.named(&[BADGES_SCRIPT]));
+        let defined = badges.calls.iter().filter(|c| matches!(c.name(), "InitBadge" | "InitTrackBonus"));
+        let key = |n: &str| ssx_lua::game::objectives::fnv1(n.as_bytes());
+        let badge_definitions = defined.filter_map(|c| c.arg(1).str()).map(key).collect();
         LevelScripts {
-            state_sets: run_guarded(Binder::StateSets, &drop.named(&[STATE_SETS_SCRIPT])),
-            schemas: Schemas::from_graph(&run_guarded(Binder::Schemas, &drop.named(&[SCHEMAS_SCRIPT]))),
-            badges: run_guarded(Binder::Badges, &drop.named(&[BADGES_SCRIPT])),
+            state_sets,
+            schemas,
+            badges,
+            badge_definitions: Arc::new(badge_definitions),
             scene: Scene::from_graph(&run_guarded(Binder::Scene, &drop.scene_batch(event))),
         }
     }
@@ -632,11 +640,11 @@ impl ObjectiveWorld for SessionWorld<'_> {
             Effect::PostFxStop { name, blend } => self.postfx.stop(&name.text, *blend),
             Effect::AudioSetPresentationType(t) => *self.presentation = *t,
             Effect::SetStatsWriteable(b) => self.stats.writeable = *b,
-            Effect::AwardTrackBonus { bonus, .. } => self.stats.award(&bonus.text, 0),
-            Effect::AwardBadge { badge, .. } => self.stats.award(&badge.text, 2),
-            Effect::BadgeProgress { badge, progress } => {
-                self.stats.badge_progress.insert(badge.hash, *progress);
-            }
+            Effect::AwardTrackBonus { bonus, flag } => self.stats.award_track_bonus(&bonus.text, *flag),
+            Effect::AwardBadge { badge, .. } => self.stats.award_badge(&badge.text),
+            Effect::AwardAchievement(name) => self.stats.award_achievement(&name.text),
+            Effect::AwardAchievementRaw(id) => self.stats.award_achievement_raw(*id),
+            Effect::BadgeProgress { badge, progress } => self.stats.badge_progress_report(badge.hash, *progress),
             Effect::WarpEntity { entity, locator: l } if entity.is("DropHeli") => {
                 if let Some(f) = locator(l) {
                     self.heli.warp = Some(f);

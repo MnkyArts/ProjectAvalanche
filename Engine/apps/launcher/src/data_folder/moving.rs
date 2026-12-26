@@ -146,7 +146,8 @@ pub fn pending(app: &Path) -> Result<Option<Journal>, String> {
 }
 
 fn is_whole(dir: &Path, index: &str) -> bool {
-    matches!(folder::state(dir), State::Complete { marked: true, .. }) && digest(dir).as_deref() == Some(index)
+    matches!(folder::state(dir), State::Complete { marked: true, .. } | State::NoExecutable { .. })
+        && digest(dir).as_deref() == Some(index)
 }
 
 fn digest(dir: &Path) -> Option<String> {
@@ -175,7 +176,7 @@ pub fn plan(app: &Path, from: &Path, picked: &Path, machine: &dyn Machine) -> Re
     }
     let state = folder::state(from);
     let owned = match (&state, Owned::of(from)) {
-        (State::Complete { marked: true, .. }, Ok(owned)) => owned,
+        (State::Complete { marked: true, .. } | State::NoExecutable { .. }, Ok(owned)) => owned,
         (_, Err(NoList::Unreadable(why))) => return Err(Why::NotWhole(why)),
         _ => return Err(Why::NotWhole(state.to_string())),
     };
@@ -201,7 +202,7 @@ pub fn plan(app: &Path, from: &Path, picked: &Path, machine: &dyn Machine) -> Re
     }
     if place.holds == ssx_install::found::Contents::GameDataOnly {
         return match folder::state(&to) {
-            State::Complete { .. } => Ok(Plan::Use(to)),
+            State::Complete { .. } | State::NoExecutable { .. } => Ok(Plan::Use(to)),
             _ => Err(Why::OtherData(to)),
         };
     }

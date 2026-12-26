@@ -1,0 +1,9 @@
+{
+	"title": "TXT_AVA_FRIENDS_TITLE",
+	"body": "",
+	"useoverride": true,
+	"defaultButton": 0,
+	"buttons":	[
+					{"label": "TXT_OK", "event": "ava_friends_message_ok"}
+				]
+}

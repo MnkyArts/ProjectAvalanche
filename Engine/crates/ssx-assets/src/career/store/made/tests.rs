@@ -116,7 +116,7 @@ fn a_restock_by_design_offers_a_plain_generated_item() {
     let mut p = Profile::new();
     p.add_credits(1_000_000, false);
     let purchase = OfferPurchase { kind: 1, id: o.id, clock_s: 0, now_ms: 20 };
-    let equip_id = p.buy_offer(&mut s, &d, &c, purchase).unwrap();
+    let equip_id = p.buy_offer(&mut s, &d, &c, purchase, &mut 0).unwrap();
     let row = &p.generated[&equip_id];
     assert_eq!((row.stats, row.rarity, row.level, row.descriptions), (o.stats, 4, 1, o.descriptions));
     assert!(p.made.is_empty(), "no run-time item");
@@ -145,4 +145,20 @@ fn a_restock_by_design_offers_a_plain_generated_item() {
     assert_eq!((s.stock.clone(), s.next_id), (stock, next), "a refusal changes nothing");
     assert_eq!(s.restock(&d, &c, &[design(0, &[], suit, 0)], 50), Ok(vec![]));
     assert!(s.stock[0].iter().any(|o| o.charlock == 7 && o.descriptions == [1, 2] && o.level == 0));
+}
+
+#[test]
+fn a_design_draws_only_rows_that_name_a_template() {
+    let mut d = data();
+    if let Some(g) = d.templates.get_mut(&101) {
+        g.members = vec![0, 999, 11];
+    }
+    let c = StoreContext { level: 0, ..ctx() };
+    let mut s = Store::new(3);
+    for _ in 0..40 {
+        let item = s.designed(&d, &c, &BOARD, (0, Roll { rarity: 0, stats: None }), 0, 0).expect("a board design");
+        assert_eq!((item.template, item.kind), (11, 1));
+    }
+    let takes = design_takes(&d, &c, &BOARD, (0, 0), None, 0);
+    assert_eq!(takes, Ok(()), "the template takes it");
 }

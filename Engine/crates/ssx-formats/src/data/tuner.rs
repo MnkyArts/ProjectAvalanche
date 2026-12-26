@@ -113,12 +113,9 @@ impl TunerPack {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::data::attrib::tests_synthetic::minimal_pair;
-
-    fn pack(version: &[u8], vlt: &[u8], bin: &[u8]) -> Vec<u8> {
+#[cfg(any(test, feature = "test-fixtures"))]
+pub mod fixtures {
+    pub fn pack(version: &[u8], vlt: &[u8], bin: &[u8]) -> Vec<u8> {
         const N: usize = 3;
         const PATH_ENTRY: usize = 0x10;
         const DIR_ENTRY: usize = 0x10;
@@ -170,6 +167,13 @@ mod tests {
         data[BASE + N * PATH_ENTRY..BASE + N * PATH_ENTRY + 7].copy_from_slice(b"updates");
         data
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fixtures::pack;
+    use super::*;
+    use crate::data::attrib::tests_synthetic::minimal_pair;
 
     #[test]
     fn parses_a_synthetic_pack_and_reads_its_vault() {

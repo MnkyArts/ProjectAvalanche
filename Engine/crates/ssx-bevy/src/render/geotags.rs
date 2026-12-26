@@ -22,8 +22,8 @@ use bevy::render::{Render, RenderApp, RenderSystems};
 use bevy::shader::ShaderRef;
 use ssx_assets::particles::ParticleNode;
 use ssx_assets::texture_slots::{GEOTAG_EFFECT, GEOTAG_TEXTURE};
-use ssx_assets::track_objects::geotags::{DistanceScale, GeotagAssets, distance_scale, load};
-use ssx_physics::session::geotags::{GeotagData, GeotagRun};
+use ssx_assets::track_objects::geotags::{DistanceScale, GeotagAssets, distance_scale, load, load_online};
+use ssx_physics::session::geotags::{GeotagData, GeotagObject, GeotagRun, GeotagSource};
 
 use crate::render::hooks::follow::{FollowedHooks, FollowedMaterial, HookSource, follow_content};
 use crate::render::hooks::runtime::{self, HookRequest, HookedMaterial, PipelineEntries};
@@ -163,6 +163,7 @@ pub struct GeotagBursts {
 
 pub struct Loaded {
     assets: GeotagAssets,
+    slots: Slots,
     meshes: Vec<Mesh>,
     diffuse: Image,
     diffuse_id: ssx_content::ContentId,
@@ -176,11 +177,27 @@ pub struct Loaded {
 #[derive(Resource)]
 struct PendingGeotags(Option<Loaded>);
 
+#[derive(Clone, Copy, Debug)]
+struct Slots {
+    offline: usize,
+    online: usize,
+}
+
+impl Slots {
+    fn of(&self, object: GeotagObject) -> Option<usize> {
+        match object {
+            GeotagObject::Offline(t) => (t < self.offline).then_some(t),
+            GeotagObject::Online(s) => (s < self.online).then_some(self.offline + s),
+        }
+    }
+}
+
 #[derive(Resource)]
 pub struct Geotags {
     tiers: Vec<(Handle<Mesh>, Handle<GeotagMaterial>)>,
-    bursts: Vec<ParticleNode>,
-    entities: Vec<Entity>,
+    slots: Slots,
+    bursts: Vec<Option<ParticleNode>>,
+    entities: Vec<Option<Entity>>,
     seen: Vec<u32>,
     scale: DistanceScale,
     track_key: u32,
@@ -213,9 +230,17 @@ fn to_mesh(m: ssx_assets::object_mesh::ObjectMesh) -> Mesh {
     out
 }
 
-fn load_all(root: &Path, track: &str, riding: bool) -> Result<Option<Loaded>> {
-    let Some(data) = GeotagData::load(root, track)? else { return Ok(None) };
-    let assets = load(root, track)?;
+fn load_all(root: &Path, track: &str, riding: bool, online: bool) -> Result<Option<Loaded>> {
+    let data = GeotagData::load(root, track)?;
+    if data.is_none() && !online {
+        return Ok(None);
+    }
+    let mut assets = load(root, track)?;
+    let offline = assets.objects.len();
+    if online {
+        assets.objects.extend(load_online(root, track)?.objects);
+    }
+    let slots = Slots { offline, online: assets.objects.len() - offline };
     let meshes = assets
         .objects
         .iter()
@@ -225,9 +250,10 @@ fn load_all(root: &Path, track: &str, riding: bool) -> Result<Option<Loaded>> {
         assets.objects[0].material.textures.get(GEOTAG_TEXTURE).with_context(|| format!("no {GEOTAG_TEXTURE}"))?;
     let id = ssx_assets::content::textures::texture_id(tex).with_context(|| format!("{tex:?}: not a texture id"))?;
     let diffuse = texture_2d(&load_chain(root, &id, &ssx_content::texture::Want::PLANE)?, Texels::Linear, default());
-    let track_key = data.track_key;
-    let fly = (!riding)
-        .then(|| GeotagRun::new(Arc::new(data), |_| false, &mut ssx_assets::career::random::Source::seeded(seed())));
+    let track_key = ssx_assets::vault_db::fnv1(&format!("{track}_track"));
+    let fly = data
+        .filter(|_| !riding)
+        .map(|data| GeotagRun::new(Arc::new(data), |_| false, &mut ssx_assets::career::random::Source::seeded(seed())));
     let (diffuse_id, root_dir) = (id, root.to_path_buf());
     let content = ssx_assets::content::GameContent::of(root);
     let hooks = assets
@@ -246,6 +272,7 @@ fn load_all(root: &Path, track: &str, riding: bool) -> Result<Option<Loaded>> {
         .collect();
     Ok(Some(Loaded {
         assets,
+        slots,
         meshes,
         diffuse,
         diffuse_id,
@@ -305,14 +332,14 @@ pub fn insert(world: &mut World, loaded: Loaded) {
     world.insert_resource(PendingGeotags(Some(loaded)));
 }
 
-pub fn load_level(big_root: Option<&Path>, track: &str, riding: bool) -> Option<Loaded> {
+pub fn load_level(big_root: Option<&Path>, track: &str, riding: bool, online: bool) -> Option<Loaded> {
     if crate::render::post::env_is("SSX_GEOTAGS", "off")
         || (!riding && !crate::render::post::env_is("SSX_GEOTAGS", "on"))
     {
         return None;
     }
     let root = big_root?;
-    let loaded = match load_all(root, track, riding) {
+    let loaded = match load_all(root, track, riding, online) {
         Ok(Some(l)) => l,
         Ok(None) => {
             info!("geotags: {track} has none");
@@ -414,6 +441,7 @@ fn spawn(
     let bursts = loaded.assets.objects.iter().map(|o| o.burst.clone()).collect();
     commands.insert_resource(Geotags {
         tiers,
+        slots: loaded.slots,
         bursts,
         entities: Vec::new(),
         seen: Vec::new(),
@@ -451,10 +479,19 @@ fn update(
     });
     for (i, e) in run.entities.iter().enumerate() {
         if i == g.entities.len() {
-            let (mesh, material) = g.tiers[e.record.tier].clone();
+            let Some((mesh, material)) = g.slots.of(e.source.object()).and_then(|k| g.tiers.get(k)).cloned() else {
+                warn!("geotag {i}: {:?} not loaded", e.source.object());
+                g.entities.push(None);
+                g.seen.push(0);
+                continue;
+            };
+            let name = match &e.source {
+                GeotagSource::Disc(r) => format!("geotag {}", r.row.id),
+                GeotagSource::Online(o) => format!("online geotag {}", o.key),
+            };
             let id = commands
                 .spawn((
-                    Name::new(format!("geotag {}", e.record.row.id)),
+                    Name::new(name),
                     Mesh3d(mesh),
                     MeshMaterial3d(material),
                     Transform::from_translation(e.position),
@@ -462,12 +499,12 @@ fn update(
                     NotShadowCaster,
                 ))
                 .id();
-            g.entities.push(id);
+            g.entities.push(Some(id));
             g.seen.push(0);
             continue;
         }
-        if let Ok((mut t, mut vis)) = placed.get_mut(g.entities[i]) {
-            let s = eye.map_or(1.0, |c| g.scale.at(c.distance(e.position)));
+        if let Some(Ok((mut t, mut vis))) = g.entities[i].map(|id| placed.get_mut(id)) {
+            let s = eye.map_or(1.0, |c| g.scale.at(c.distance(e.position))) * e.scale;
             *t = Transform { translation: e.position, rotation: e.rotation, scale: Vec3::splat(s) };
             *vis = if e.visible { Visibility::Visible } else { Visibility::Hidden };
         }
@@ -477,15 +514,32 @@ fn update(
         }
         let first = g.seen[i] == 0;
         g.seen[i] = e.pickups;
+        let record = match &e.source {
+            GeotagSource::Disc(r) => r,
+            GeotagSource::Online(o) => {
+                info!(
+                    "online geotag {} (schema {}) collected (ride step {:?})",
+                    o.key,
+                    o.schema,
+                    ride.as_ref().map(|r| r.steps)
+                );
+                if let Some(node) = g.slots.of(e.source.object()).and_then(|k| g.bursts.get(k)).cloned().flatten() {
+                    bursts
+                        .pending
+                        .push((now, GeotagBurst { entity: i, node, position: e.position, rotation: e.rotation }));
+                }
+                continue;
+            }
+        };
         if first {
-            let paid = g.profile.collect_geotag(g.track_key, &e.record.row);
+            let paid = g.profile.collect_geotag(g.track_key, &record.row);
             info!(
                 "geotag {} collected (tier {}, ride step {:?}): value {}, paid {paid:?} -> credits {}, collected {} of {}, \
                  GEOCACHE_ResultList {:?}",
-                e.record.row.id,
-                e.record.tier + 1,
+                record.row.id,
+                record.tier + 1,
                 ride.as_ref().map(|r| r.steps),
-                e.record.value,
+                record.value,
                 g.profile.credits(),
                 g.profile.collected_geotags.len(),
                 run.data.disc_total,
@@ -494,11 +548,12 @@ fn update(
         } else {
             info!(
                 "geotag {} collected again (ride step {:?}): no record, nothing paid",
-                e.record.row.id,
+                record.row.id,
                 ride.as_ref().map(|r| r.steps)
             );
         }
-        let node = g.bursts[e.record.tier].clone();
-        bursts.pending.push((now, GeotagBurst { entity: i, node, position: e.position, rotation: e.rotation }));
+        if let Some(node) = g.slots.of(e.source.object()).and_then(|k| g.bursts.get(k)).cloned().flatten() {
+            bursts.pending.push((now, GeotagBurst { entity: i, node, position: e.position, rotation: e.rotation }));
+        }
     }
 }

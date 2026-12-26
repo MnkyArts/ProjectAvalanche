@@ -52,6 +52,23 @@ pub fn interpolate_records(a: &[JointRecord], b: &[JointRecord], frac: f32, out:
     }));
 }
 
+pub fn snapshot_block(records: &[JointRecord], reference: Vec3) -> Vec<JointRecord> {
+    use ssx_formats::vmx::{add, pack_half, sub, unpack_half};
+    let half = |x: f32| unpack_half(pack_half(x));
+    let r = reference.to_array();
+    records
+        .iter()
+        .map(|j| {
+            let p = j.p.to_array();
+            JointRecord {
+                s: Vec3::from_array(j.s.to_array().map(half)),
+                q: Quat::from_array(j.q.to_array().map(half)),
+                p: Vec3::from_array(std::array::from_fn(|i| add(half(sub(p[i], r[i])), r[i]))),
+            }
+        })
+        .collect()
+}
+
 pub fn player_speed(s: &RiderState, in_air: bool) -> f32 {
     let _ = in_air;
     s.player_speed

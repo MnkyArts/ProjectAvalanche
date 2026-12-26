@@ -68,7 +68,6 @@ impl GeotagSlots {
         self.slots
             .iter_mut()
             .map(|s| {
-                // TODO(guess): the locator follows the entity every update (0x8295AD98 vs the fixed `WorldLocation` 0x8295B1A0 by the component's +0x20 flag, not traced for a geotag); settle: the `GameObject` component's sub-component creation in 0x82D3FFC0 (the caller of 0x82953E28 / 0x8298FA18).
                 if let Some(e) = run.and_then(|r| r.entities.get(s.entity)) {
                     s.at = (e.position, e.rotation);
                 }

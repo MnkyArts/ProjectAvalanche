@@ -57,6 +57,45 @@ impl DatabaseChunk {
 }
 
 pub const ONLINE_BYTES: usize = 0x410;
+pub const ONLINE_AUTH_BYTES: usize = 0x400;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OnlineRecord {
+    pub auth: Box<[u8; ONLINE_AUTH_BYTES]>,
+    pub kind: u32,
+    pub unk_404: u32,
+    pub pid: u64,
+}
+
+impl Default for OnlineRecord {
+    fn default() -> Self {
+        OnlineRecord { auth: Box::new([0; ONLINE_AUTH_BYTES]), kind: 0, unk_404: 0, pid: 0 }
+    }
+}
+
+impl OnlineRecord {
+    pub fn parse(data: &[u8]) -> Result<Self> {
+        let mut r = Reader::be(data);
+        let mut auth = Box::new([0u8; ONLINE_AUTH_BYTES]);
+        auth.copy_from_slice(r.bytes(ONLINE_AUTH_BYTES)?);
+        let (kind, unk_404, pid) = (r.u32()?, r.u32()?, r.u64()?);
+        done(&r, "online")?;
+        Ok(OnlineRecord { auth, kind, unk_404, pid })
+    }
+
+    pub fn write(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(ONLINE_BYTES);
+        out.extend_from_slice(&self.auth[..]);
+        put(&mut out, self.kind);
+        put(&mut out, self.unk_404);
+        out.extend(self.pid.to_be_bytes());
+        out
+    }
+
+    pub fn holds_login(&self) -> bool {
+        self.auth[0] != 0
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct FlowChunk {
@@ -154,6 +193,10 @@ pub struct StatRecord {
     pub initial: u32,
 }
 
+pub const MAX_AWARDS: usize = 0x400;
+pub const MAX_PERSISTENT_STATS: usize = 5000;
+pub const PERSISTENT_SCOPE: u32 = 2;
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StatsChunk {
     pub awards: Vec<(u32, u32)>,
@@ -164,8 +207,17 @@ impl StatsChunk {
     pub fn parse(data: &[u8]) -> Result<Self> {
         let mut r = Reader::be(data);
         let awards = pairs(&mut r)?;
+        if awards.len() > MAX_AWARDS {
+            return Err(Error::invalid(format!(
+                "save: stats chunk has {} awards (at most {MAX_AWARDS})",
+                awards.len()
+            )));
+        }
         let n = r.u32()? as usize;
-        let persistent = (0..n)
+        if n > MAX_PERSISTENT_STATS {
+            return Err(Error::invalid(format!("save: stats chunk has {n} stats (at most {MAX_PERSISTENT_STATS})")));
+        }
+        let persistent: Vec<StatRecord> = (0..n)
             .map(|_| {
                 Ok(StatRecord {
                     key: r.u32()?,
@@ -178,6 +230,12 @@ impl StatsChunk {
             })
             .collect::<Result<_>>()?;
         done(&r, "stats")?;
+        if let Some(s) = persistent.iter().find(|s| s.scope != PERSISTENT_SCOPE || s.kind > 1 || s.key_again != s.key) {
+            return Err(Error::invalid(format!(
+                "save: stats chunk record {:#010x} has key {:#010x}, scope {}, kind {}",
+                s.key, s.key_again, s.scope, s.kind
+            )));
+        }
         Ok(StatsChunk { awards, persistent })
     }
 
@@ -192,6 +250,9 @@ impl StatsChunk {
     }
 }
 
+pub const BADGE_RING_NODES: usize = 6;
+pub const BADGE_RING_HELD: usize = BADGE_RING_NODES - 1;
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BadgeChunk {
     pub badges: Vec<u32>,
@@ -200,10 +261,14 @@ pub struct BadgeChunk {
 impl BadgeChunk {
     pub fn parse(data: &[u8]) -> Result<Self> {
         let mut r = Reader::be(data);
-        let n = r.u32()? as usize;
-        let badges = (0..n).map(|_| r.u32()).collect::<Result<_>>()?;
+        let n = r.i32()?;
+        let badges = if n > 0 { (0..n).map(|_| r.u32()).collect::<Result<_>>()? } else { Vec::new() };
         done(&r, "badges")?;
         Ok(BadgeChunk { badges })
+    }
+
+    pub fn ring(&self) -> Vec<u32> {
+        self.badges[self.badges.len().saturating_sub(BADGE_RING_HELD)..].to_vec()
     }
 
     pub fn write(&self) -> Vec<u8> {
@@ -214,7 +279,14 @@ impl BadgeChunk {
     }
 }
 
+pub const GEOTAG_SET_LIMIT: usize = 1000;
+
 pub const GEOTAG_SLOTS: usize = 2000;
+
+const _: () = assert!(
+    GEOTAG_SET_LIMIT <= GEOTAG_SLOTS / 2,
+    "a geotag set past chunk 5's 1000 slots needs a store for the keys past them (GEOTAG_SET_LIMIT's doc)"
+);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GeotagChunk {
@@ -253,42 +325,42 @@ impl GeotagChunk {
 
     pub fn from_sets(collected: &[u64], online: &[u64]) -> Self {
         let mut c = GeotagChunk::default();
-        for (i, &k) in collected.iter().take(GEOTAG_SLOTS / 2).enumerate() {
-            c.slots[i] = k;
-        }
-        for (i, &k) in online.iter().take(GEOTAG_SLOTS / 2).enumerate() {
-            c.slots[GEOTAG_SLOTS / 2 + i] = k;
+        for (half, keys) in [(0, collected), (GEOTAG_SLOTS / 2, online)] {
+            let set: std::collections::BTreeSet<u64> = keys.iter().copied().filter(|&k| k != 0).collect();
+            for (i, k) in set.into_iter().take(GEOTAG_SET_LIMIT).enumerate() {
+                c.slots[half + i] = k;
+            }
         }
         c
     }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct FriendsChunk {
-    pub time: u32,
-    pub ring: Vec<u32>,
-    pub map: Vec<(u32, u32)>,
+pub struct RecommendChunk {
+    pub online_time: u32,
+    pub liked_drops: Vec<u32>,
+    pub gear_likes: Vec<(u32, u32)>,
     pub unk_skipped: u32,
 }
 
-impl FriendsChunk {
+impl RecommendChunk {
     pub fn parse(data: &[u8]) -> Result<Self> {
         let mut r = Reader::be(data);
-        let time = r.u32()?;
-        let n = r.u32()? as usize;
-        let ring = (0..n).map(|_| r.u32()).collect::<Result<_>>()?;
-        let map = pairs(&mut r)?;
+        let online_time = r.u32()?;
+        let n = r.i32()?;
+        let liked_drops = if n > 0 { (0..n).map(|_| r.u32()).collect::<Result<_>>()? } else { Vec::new() };
+        let gear_likes = pairs(&mut r)?;
         let unk_skipped = r.u32()?;
-        done(&r, "friends")?;
-        Ok(FriendsChunk { time, ring, map, unk_skipped })
+        done(&r, "recommend")?;
+        Ok(RecommendChunk { online_time, liked_drops, gear_likes, unk_skipped })
     }
 
     pub fn write(&self) -> Vec<u8> {
         let mut out = Vec::new();
-        put(&mut out, self.time);
-        put(&mut out, self.ring.len() as u32);
-        self.ring.iter().for_each(|&w| put(&mut out, w));
-        put_pairs(&mut out, &self.map);
+        put(&mut out, self.online_time);
+        put(&mut out, self.liked_drops.len() as u32);
+        self.liked_drops.iter().for_each(|&w| put(&mut out, w));
+        put_pairs(&mut out, &self.gear_likes);
         put(&mut out, self.unk_skipped);
         out
     }
@@ -298,28 +370,32 @@ pub const TUNING_BYTES: usize = 0x25800;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TuningChunk {
-    pub unk_word: u32,
+    pub version: u32,
     pub buffer: Vec<u8>,
 }
 
 impl Default for TuningChunk {
     fn default() -> Self {
-        TuningChunk { unk_word: 0, buffer: vec![0; TUNING_BYTES] }
+        TuningChunk { version: 0, buffer: vec![0; TUNING_BYTES] }
     }
 }
 
 impl TuningChunk {
     pub fn parse(data: &[u8]) -> Result<Self> {
         let mut r = Reader::be(data);
-        let unk_word = r.u32()?;
+        let version = r.u32()?;
         let buffer = r.bytes(TUNING_BYTES)?.to_vec();
         done(&r, "tuning")?;
-        Ok(TuningChunk { unk_word, buffer })
+        Ok(TuningChunk { version, buffer })
+    }
+
+    pub fn mounted(&self) -> bool {
+        self.version != 0
     }
 
     pub fn write(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(4 + self.buffer.len());
-        put(&mut out, self.unk_word);
+        put(&mut out, self.version);
         out.extend(&self.buffer);
         out
     }
@@ -327,25 +403,25 @@ impl TuningChunk {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ActivityChunk {
-    pub ids: Vec<u64>,
-    pub unk_words: [u32; 3],
+    pub hidden_friends: Vec<u64>,
+    pub while_out: [u32; 3],
 }
 
 impl ActivityChunk {
     pub fn parse(data: &[u8]) -> Result<Self> {
         let mut r = Reader::be(data);
-        let n = r.u32()? as usize;
-        let ids = (0..n).map(|_| r.u64()).collect::<Result<_>>()?;
-        let unk_words = [r.u32()?, r.u32()?, r.u32()?];
+        let n = r.i32()?;
+        let hidden_friends = if n > 0 { (0..n).map(|_| r.u64()).collect::<Result<_>>()? } else { Vec::new() };
+        let while_out = [r.u32()?, r.u32()?, r.u32()?];
         done(&r, "activity")?;
-        Ok(ActivityChunk { ids, unk_words })
+        Ok(ActivityChunk { hidden_friends, while_out })
     }
 
     pub fn write(&self) -> Vec<u8> {
         let mut out = Vec::new();
-        put(&mut out, self.ids.len() as u32);
-        self.ids.iter().for_each(|i| out.extend(i.to_be_bytes()));
-        self.unk_words.iter().for_each(|&w| put(&mut out, w));
+        put(&mut out, self.hidden_friends.len() as u32);
+        self.hidden_friends.iter().for_each(|i| out.extend(i.to_be_bytes()));
+        self.while_out.iter().for_each(|&w| put(&mut out, w));
         out
     }
 }
@@ -416,6 +492,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_stats_chunk_past_what_the_console_writes_is_refused() {
+        let rec = |key: u32| StatRecord { key, value: 1, key_again: key, scope: 2, kind: 0, initial: 0 };
+        let full = StatsChunk {
+            awards: (0..MAX_AWARDS as u32).map(|k| (k, 1 << 24)).collect(),
+            persistent: (0..MAX_PERSISTENT_STATS as u32).map(rec).collect(),
+        };
+        assert_eq!(StatsChunk::parse(&full.write()).unwrap(), full);
+        let float = StatsChunk { awards: vec![], persistent: vec![StatRecord { kind: 1, ..rec(9) }] };
+        assert!(StatsChunk::parse(&float.write()).is_ok());
+        let mut over = full.clone();
+        over.awards.push((MAX_AWARDS as u32, 1 << 24));
+        assert!(StatsChunk::parse(&over.write()).is_err(), "0x401 awards");
+        let mut over = full.clone();
+        over.persistent.push(rec(MAX_PERSISTENT_STATS as u32));
+        assert!(StatsChunk::parse(&over.write()).is_err(), "5 001 stats");
+        for bad in
+            [StatRecord { scope: 0, ..rec(1) }, StatRecord { kind: 2, ..rec(1) }, StatRecord { key_again: 2, ..rec(1) }]
+        {
+            let one = StatsChunk { awards: vec![], persistent: vec![bad] };
+            assert!(StatsChunk::parse(&one.write()).is_err(), "{bad:?}");
+        }
+        let mut huge = Vec::new();
+        put(&mut huge, 0);
+        put(&mut huge, u32::MAX);
+        assert!(StatsChunk::parse(&huge).is_err());
+    }
+
+    #[test]
     fn chunks_round_trip() {
         let flow = FlowChunk {
             peaks: vec![(7, [7, 1, 0, 0, 1])],
@@ -441,14 +545,88 @@ mod tests {
         let geo = GeotagChunk::from_sets(&[3, 9], &[4]);
         assert_eq!(GeotagChunk::parse(&geo.write()).unwrap().sets(), (vec![3, 9], vec![4]));
         assert_eq!(geo.write().len(), 16004);
-        let fr = FriendsChunk { time: 5, ring: vec![1, 2], map: vec![(3, 4)], unk_skipped: 0 };
-        assert_eq!(FriendsChunk::parse(&fr.write()).unwrap(), fr);
-        let act = ActivityChunk { ids: vec![1 << 40], unk_words: [1, 2, 3] };
+        let rec = RecommendChunk { online_time: 5, liked_drops: vec![1, 2], gear_likes: vec![(3, 4)], unk_skipped: 0 };
+        assert_eq!(RecommendChunk::parse(&rec.write()).unwrap(), rec);
+        let act = ActivityChunk { hidden_friends: vec![1 << 40], while_out: [1, 2, 3] };
         assert_eq!(ActivityChunk::parse(&act.write()).unwrap(), act);
+        let negative = [0xFFFF_FFFFu32, 4, 5, 6].iter().flat_map(|w| w.to_be_bytes()).collect::<Vec<u8>>();
+        let none = ActivityChunk { hidden_friends: vec![], while_out: [4, 5, 6] };
+        assert_eq!(ActivityChunk::parse(&negative).unwrap(), none);
+        let mut past = negative.clone();
+        past[..4].copy_from_slice(&0x7FFF_FFFFu32.to_be_bytes());
+        assert!(ActivityChunk::parse(&past).is_err());
         let fe = FrontEndChunk { controller_scheme: 1, low_survive_never_show: 1, restart_never_show: 0 };
         assert_eq!(FrontEndChunk::parse(&fe.write()).unwrap(), fe);
         assert_eq!(BadgeChunk::parse(&BadgeChunk { badges: vec![8] }.write()).unwrap().badges, vec![8]);
         assert_eq!(TuningChunk::parse(&TuningChunk::default().write()).unwrap(), TuningChunk::default());
+        let online = OnlineRecord::default();
+        assert_eq!(online.write().len(), ONLINE_BYTES);
+        assert_eq!(OnlineRecord::parse(&online.write()).unwrap(), online);
+    }
+
+    fn words(w: &[u32]) -> Vec<u8> {
+        w.iter().flat_map(|w| w.to_be_bytes()).collect()
+    }
+
+    #[test]
+    fn the_online_record_has_its_fields_at_their_offsets() {
+        let mut auth = Box::new([0u8; ONLINE_AUTH_BYTES]);
+        auth[..4].copy_from_slice(b"PCTK");
+        let rec = OnlineRecord { auth, kind: 2, unk_404: 0x1122_3344, pid: 0x0102_0304_0506_0708 };
+        let bytes = rec.write();
+        assert_eq!(&bytes[..4], b"PCTK");
+        assert_eq!(&bytes[0x400..0x410], &[0, 0, 0, 2, 0x11, 0x22, 0x33, 0x44, 1, 2, 3, 4, 5, 6, 7, 8]);
+        assert_eq!(OnlineRecord::parse(&bytes).unwrap(), rec);
+        assert!(rec.holds_login() && !OnlineRecord::default().holds_login());
+        assert!(OnlineRecord::parse(&bytes[..0x40F]).is_err());
+        let mut long = bytes.clone();
+        long.push(0);
+        assert!(OnlineRecord::parse(&long).is_err());
+    }
+
+    #[test]
+    fn the_badge_ring_keeps_the_last_five_of_a_longer_file() {
+        let negative = BadgeChunk::parse(&words(&[0x8000_0000])).unwrap();
+        assert_eq!(negative.badges, Vec::<u32>::new());
+        assert!(BadgeChunk::parse(&words(&[0x7FFF_FFFF])).is_err());
+        let seven = BadgeChunk::parse(&words(&[7, 1, 2, 3, 4, 5, 6, 7])).unwrap();
+        assert_eq!(seven.badges.len(), 7);
+        assert_eq!(seven.ring(), vec![3, 4, 5, 6, 7]);
+        let three = BadgeChunk { badges: vec![9, 8, 7] };
+        assert_eq!(three.ring(), vec![9, 8, 7]);
+    }
+
+    #[test]
+    fn the_geotag_halves_are_sorted_and_hold_at_most_a_thousand() {
+        let geo = GeotagChunk::from_sets(&[9, 0, 3, 9, u64::MAX], &[7, 1 << 63, 2]);
+        assert_eq!(geo.sets(), (vec![3, 9, u64::MAX], vec![2, 7, 1 << 63]));
+        assert_eq!((geo.slots[3], geo.slots[999], geo.slots[1003]), (0, 0, 0));
+        let many: Vec<u64> = (1..=1500).rev().collect();
+        let (disc, online) = GeotagChunk::from_sets(&many, &many).sets();
+        assert_eq!((disc.len(), online.len()), (1000, 1000));
+        assert_eq!((disc[0], disc[999], online[999]), (1, 1000, 1000));
+        let mut bad = geo.write();
+        bad[..4].copy_from_slice(&15_992u32.to_be_bytes());
+        assert!(GeotagChunk::parse(&bad).is_err());
+    }
+
+    #[test]
+    fn the_recommend_ring_count_is_signed() {
+        let negative = RecommendChunk::parse(&words(&[100, 0xFFFF_FFFF, 1, 5, 6, 0])).unwrap();
+        let expect = RecommendChunk { online_time: 100, liked_drops: vec![], gear_likes: vec![(5, 6)], unk_skipped: 0 };
+        assert_eq!(negative, expect);
+        assert!(RecommendChunk::parse(&words(&[100, 0, 0xFFFF_FFFF, 0])).is_err());
+        assert_eq!(RecommendChunk::default().write().len(), 16);
+    }
+
+    #[test]
+    fn the_tuning_cache_is_mounted_by_its_version() {
+        let mut t = TuningChunk::default();
+        t.buffer[0] = b'E';
+        assert!(!t.mounted());
+        t.version = 4;
+        assert!(t.mounted());
+        assert_eq!(t.write().len(), 4 + TUNING_BYTES);
     }
 
     #[test]

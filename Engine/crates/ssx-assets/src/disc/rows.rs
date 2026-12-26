@@ -4,6 +4,7 @@ use anyhow::{Context, Result};
 use ssx_content::hash::{ContentHash, ContentIndex};
 
 use super::folder::{INDEX_FILE, verify_index};
+use super::setup::EXECUTABLE_ROW;
 
 pub const ROWS_FILE: &str = "setup-rows.tsv";
 
@@ -11,6 +12,7 @@ pub const ROWS_FILE: &str = "setup-rows.tsv";
 pub enum Part<'a> {
     Archive(&'a str),
     Movies,
+    Executable,
 }
 
 impl Part<'_> {
@@ -18,6 +20,15 @@ impl Part<'_> {
         match self {
             Part::Archive(name) => format!("big/{name}/"),
             Part::Movies => "disc/".to_string(),
+            Part::Executable => EXECUTABLE_ROW.to_string(),
+        }
+    }
+
+    pub fn holds(&self, path: &str) -> bool {
+        match self {
+            Part::Archive(_) => path.starts_with(&self.prefix()),
+            Part::Movies => path.starts_with("disc/") && path != EXECUTABLE_ROW,
+            Part::Executable => path == EXECUTABLE_ROW,
         }
     }
 }
@@ -27,7 +38,11 @@ pub fn of_part<'a>(
     part: Part<'_>,
 ) -> impl Iterator<Item = (&'a String, &'a (u64, ContentHash))> {
     let prefix = part.prefix();
-    index.entries.range(prefix.clone()..).take_while(move |(p, _)| p.starts_with(&prefix))
+    index
+        .entries
+        .range(prefix.clone()..)
+        .take_while(move |(p, _)| p.starts_with(&prefix))
+        .filter(move |(p, _)| part.holds(p))
 }
 
 pub fn digest(index: &ContentIndex, part: Part<'_>) -> ContentHash {

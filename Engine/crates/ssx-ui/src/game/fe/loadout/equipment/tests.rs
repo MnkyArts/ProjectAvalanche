@@ -174,6 +174,7 @@ fn rider(key: u32, locked: bool) -> Rider {
         default: false,
         score: 0,
         stat_bonuses: Vec::new(),
+        game_object: 0,
         portrait: String::new(),
         description: String::new(),
         round_icon: String::new(),
@@ -302,7 +303,7 @@ fn a_purchase_keeps_the_store_order_and_the_front_special() {
 
     let bought = before[2];
     let equip_id = profile
-        .buy_offer(&mut inv.store, &data, &ctx, OfferPurchase { kind: 2, id: bought, clock_s: 1, now_ms: 0 })
+        .buy_offer(&mut inv.store, &data, &ctx, OfferPurchase { kind: 2, id: bought, clock_s: 1, now_ms: 0 }, &mut 0)
         .unwrap();
     inv.put_bought_first(&db, &profile, &mut loc, None, 2, (bought, 1));
     inv.refresh_lists(&db, &profile, &mut loc, None, &ctx, 2);
@@ -315,7 +316,7 @@ fn a_purchase_keeps_the_store_order_and_the_front_special() {
     assert_eq!(inv.store.shown_special, Some((2, special)), "still in front: recorded again");
 
     let equip_special = profile
-        .buy_offer(&mut inv.store, &data, &ctx, OfferPurchase { kind: 2, id: special, clock_s: 1, now_ms: 0 })
+        .buy_offer(&mut inv.store, &data, &ctx, OfferPurchase { kind: 2, id: special, clock_s: 1, now_ms: 0 }, &mut 0)
         .unwrap();
     inv.put_bought_first(&db, &profile, &mut loc, None, 2, (special, 1));
     inv.refresh_lists(&db, &profile, &mut loc, None, &ctx, 2);
@@ -350,7 +351,7 @@ fn a_bought_item_is_owned_once_after_the_rider_is_chosen_again() {
     let bought = inv.store_list.iter().map(|u| u.key).min().expect("offers");
     assert!(inv.store.stock[2].iter().any(|o| o.id > bought), "an offer after the bought one gets renumbered");
     let equip_id = profile
-        .buy_offer(&mut inv.store, &data, &ctx, OfferPurchase { kind: 2, id: bought, clock_s: 1, now_ms: 0 })
+        .buy_offer(&mut inv.store, &data, &ctx, OfferPurchase { kind: 2, id: bought, clock_s: 1, now_ms: 0 }, &mut 0)
         .unwrap();
     inv.put_bought_first(&db, &profile, &mut loc, None, 2, (bought, 1));
     inv.refresh_lists(&db, &profile, &mut loc, None, &ctx, 2);
@@ -427,8 +428,8 @@ fn x_buys_the_highlighted_riders_next_level_not_the_equipped_ones() {
     );
     assert_eq!(profile.purchase_rider_level_under(&rules, 2, 10, &keep), Ok(1_000_000));
     assert_eq!((profile.credits(), profile.riders[&2].max_purchased_level), (500, 10), "bought, the bank kept");
-    assert_eq!(level_purchase(&list, 14, i32::MAX, &OFF), LevelPurchase::NoEntry);
-    assert_eq!(level_purchase(&list, usize::MAX, i32::MAX, &OFF), LevelPurchase::NoEntry);
+    assert_eq!(level_purchase(&list, 14, i64::MAX, &OFF), LevelPurchase::NoEntry);
+    assert_eq!(level_purchase(&list, usize::MAX, i64::MAX, &OFF), LevelPurchase::NoEntry);
 }
 
 const TUNER_SLOTS: [[u8; 5]; 15] = [

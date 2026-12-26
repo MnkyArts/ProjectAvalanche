@@ -87,4 +87,6 @@ one per change, and the full matrix runs only on a snapshot and on a manual disp
 
 ## License
 
-By contributing you agree that your contribution is licensed under the project's [MIT License](LICENSE).
+By contributing you agree that your contribution is licensed under the project's terms: the
+[GNU General Public License, version 3 or later](LICENSE), with the additional permission for mods in
+[LICENSING.md](LICENSING.md).

@@ -1,5 +1,6 @@
 use ssx_formats::ant_anim::Skeleton;
 use ssx_formats::crsf::{NodeKind, SceneGraph, SceneNode};
+use ssx_formats::vmx;
 
 use crate::character::Srt;
 use crate::rigamate::{Sqt, V4, compose, global_sqts, rotate, walk};
@@ -76,6 +77,35 @@ pub struct Compression {
     pub ground_up: [f32; 3],
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Pinning {
+    pub invalid_dofs: bool,
+    pub classic_rig: Option<usize>,
+}
+
+pub fn classic_local(rig: &SceneGraph, pose: &[Srt], l: &Sqt, parent: &Sqt, reference: usize) -> Sqt {
+    let a = compose(&world(rig, pose, reference), l);
+    compose(&inverse(parent), &a)
+}
+
+pub fn inverse(x: &Sqt) -> Sqt {
+    let s: V4 = std::array::from_fn(|i| vmx::mul(vmx::recip(x.s[i]), 1.0));
+    let q: V4 = [-x.q[0], -x.q[1], -x.q[2], x.q[3]];
+    let v: V4 = std::array::from_fn(|i| vmx::mul(x.t[i], s[i]));
+    let c = cross(q, v);
+    let u: V4 = std::array::from_fn(|i| vmx::madd(q[3], v[i], c[i]));
+    let c = cross(q, u);
+    let t: V4 = std::array::from_fn(|i| -vmx::madd(2.0, c[i], v[i]));
+    Sqt { s, q, t }
+}
+
+fn cross(a: V4, b: V4) -> V4 {
+    let yzxw = |v: V4| [v[1], v[2], v[0], v[3]];
+    let (ar, br) = (yzxw(a), yzxw(b));
+    let p: V4 = std::array::from_fn(|i| vmx::mul(a[i], br[i]));
+    yzxw(std::array::from_fn(|i| vmx::nmsub(ar[i], b[i], p[i])))
+}
+
 #[derive(Clone, Debug)]
 pub struct LegRigOps {
     sides: [[usize; 4]; 2],
@@ -138,9 +168,20 @@ impl LegRigOps {
         compression: Option<Compression>,
         invalid_dofs: bool,
     ) {
+        self.apply_pinned(rig, pose, floats, compression, Pinning { invalid_dofs, classic_rig: None });
+    }
+
+    pub fn apply_pinned(
+        &mut self,
+        rig: &SceneGraph,
+        pose: &mut [Srt],
+        floats: &[f32],
+        compression: Option<Compression>,
+        pinning: Pinning,
+    ) {
         for (k, side) in self.sides.iter().enumerate() {
-            self.effectors[k] = Self::pin(rig, pose, side[0]);
-            if invalid_dofs {
+            self.effectors[k] = Self::pin(rig, pose, side[0], pinning.classic_rig);
+            if pinning.invalid_dofs {
                 self.effectors[k].reach = 0.0;
             }
         }
@@ -150,12 +191,15 @@ impl LegRigOps {
         self.hik.solve(rig, pose, &self.effectors);
     }
 
-    fn pin(rig: &SceneGraph, pose: &[Srt], joint: usize) -> Effector {
+    fn pin(rig: &SceneGraph, pose: &[Srt], joint: usize, classic: Option<usize>) -> Effector {
+        let parent = parent_world(rig, pose, joint);
         let mut l = sqt(&pose[joint]);
+        if let Some(reference) = classic {
+            l = classic_local(rig, pose, &l, &parent, reference);
+        }
         if l.t[0] * l.t[0] + l.t[2] * l.t[2] < GROUND_RADIUS * GROUND_RADIUS {
             l.t[1] = l.t[1].max(GROUND_ELEVATION);
         }
-        let parent = parent_world(rig, pose, joint);
         let w = compose(&parent, &l);
         let d = len([l.t[0], l.t[1], l.t[2]]);
         let fade = if d <= NEAR {
@@ -222,10 +266,26 @@ pub fn extend_character_rig(
     rig: &SceneGraph,
     bind: &[Srt],
 ) -> anyhow::Result<(SceneGraph, Vec<Srt>, Vec<String>)> {
-    let all = crate::content::data::tuning::anim_all(big_root)?;
-    let skeleton = Skeleton::of_rig(&all, "genchar_rig")?;
-    let defaults = crate::rigamate::rig_defaults(&all, "genchar_rig")?;
-    Ok(extend_rig(rig, bind, &skeleton, &defaults))
+    let c = CharacterRig::extend(big_root, rig, bind)?;
+    Ok((c.rig, c.bind, c.added))
+}
+
+pub struct CharacterRig {
+    pub rig: SceneGraph,
+    pub bind: Vec<Srt>,
+    pub added: Vec<String>,
+    pub trajectory: Option<usize>,
+}
+
+impl CharacterRig {
+    pub fn extend(big_root: &std::path::Path, rig: &SceneGraph, bind: &[Srt]) -> anyhow::Result<Self> {
+        let all = crate::content::data::tuning::anim_all(big_root)?;
+        let skeleton = Skeleton::of_rig(&all, "genchar_rig")?;
+        let defaults = crate::rigamate::rig_defaults(&all, "genchar_rig")?;
+        let (rig, bind, added) = extend_rig(rig, bind, &skeleton, &defaults);
+        let trajectory = skeleton.traj_joint.and_then(|j| skeleton.joints.get(j)).and_then(|j| rig.find(&j.name));
+        Ok(Self { rig, bind, added, trajectory })
+    }
 }
 
 #[cfg(test)]
@@ -266,5 +326,81 @@ mod tests {
         let c = world(&rig, &pose, 3);
         let off = rotate(q, [0.24, 0.115, 0.0, 0.0]);
         assert!((0..3).all(|i| (c.t[i] - (t[i] + off[i])).abs() < 1e-5));
+    }
+
+    fn bits(v: V4) -> [u32; 4] {
+        v.map(f32::to_bits)
+    }
+
+    fn sqt_of(s: [u32; 4], q: [u32; 4], t: [u32; 4]) -> Sqt {
+        Sqt { s: s.map(f32::from_bits), q: q.map(f32::from_bits), t: t.map(f32::from_bits) }
+    }
+
+    #[test]
+    fn the_inverse_of_an_exact_sqt() {
+        let x = Sqt { s: [2.0, 4.0, 0.5, 1.0], q: [0.0, 0.0, 1.0, 0.0], t: [1.0, 2.0, 3.0, 0.0] };
+        let i = inverse(&x);
+        assert_eq!(i.s, [0.5, 0.25, 2.0, 1.0]);
+        assert_eq!(bits(i.q), bits([-0.0, -0.0, -1.0, 0.0]));
+        assert_eq!(bits(i.t), bits([0.5, 0.5, -6.0, -0.0]));
+    }
+
+    #[test]
+    fn the_inverse_rounds_as_the_vector_unit() {
+        let x = sqt_of(
+            [0x3F78_CF23, 0x3F61_3E85, 0x3F96_9BBC, 0x3F80_0000],
+            [0x3F18_B9DD, 0xBF44_6732, 0x3E64_7A3D, 0x3D9A_B44D],
+            [0x3FC0_1206, 0x3F6A_F3B5, 0xBF59_26D8, 0],
+        );
+        let i = inverse(&x);
+        assert_eq!(bits(i.s), [0x3F83_B308, 0x3F91_7A47, 0x3F59_922A, 0x3F80_0000]);
+        assert_eq!(bits(i.q), [0xBF18_B9DD, 0x3F44_6732, 0xBE64_7A3D, 0x3D9A_B44D]);
+        assert_eq!(bits(i.t), [0x3FCF_AD05, 0x3F8B_1BA9, 0xBED7_FD4A, 0x8000_0000]);
+        let id = compose(&i, &x);
+        assert!(
+            id.s.iter().chain(&id.t[..3]).zip([1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0]).all(|(a, b)| (a - b).abs() < 1e-6)
+        );
+        assert!((id.q[3].abs() - 1.0).abs() < 1e-6 && id.q[..3].iter().all(|c| c.abs() < 1e-6), "{id:?}");
+    }
+
+    fn classic_rig() -> (SceneGraph, Vec<Srt>) {
+        let rig = SceneGraph { nodes: vec![node(None), node(Some(0)), node(Some(0)), node(Some(2))] };
+        let h = std::f32::consts::FRAC_1_SQRT_2;
+        let pose = vec![
+            Srt { scale: [1.0; 3], rotation: [0.0, 0.6, 0.0, 0.8], translation: [3.0, 1.0, -2.0] },
+            Srt { scale: [1.0; 3], rotation: [0.0, h, 0.0, h], translation: [0.1, 0.9, 0.1] },
+            Srt { scale: [1.25; 3], rotation: [h, 0.0, 0.0, h], translation: [0.0, 0.9, 0.1] },
+            Srt { scale: [1.0; 3], rotation: [0.0, 0.0, 0.6, 0.8], translation: [0.15, 0.05, 0.12] },
+        ];
+        (rig, pose)
+    }
+
+    #[test]
+    fn the_classic_path_reads_the_local_sqt_under_the_trajectory() {
+        let (rig, pose) = classic_rig();
+        let parent = world(&rig, &pose, 2);
+        let l = sqt(&pose[3]);
+        let c = classic_local(&rig, &pose, &l, &parent, 1);
+        assert_eq!(c, compose(&inverse(&parent), &compose(&world(&rig, &pose, 1), &l)));
+        let (got, want) = (compose(&parent, &c), compose(&world(&rig, &pose, 1), &l));
+        assert!(got.t.iter().zip(&want.t).take(3).all(|(a, b)| (a - b).abs() < 1e-5), "{got:?} {want:?}");
+        let d: f32 = ssx_formats::ant_anim::normalize(got.q).iter().zip(&want.q).map(|(a, b)| a * b).sum();
+        assert!(d.abs() > 1.0 - 1e-5);
+        assert_eq!(pose, classic_rig().1);
+    }
+
+    #[test]
+    fn the_classic_pin_places_the_effector_from_the_trajectory() {
+        let (rig, pose) = classic_rig();
+        let parent = world(&rig, &pose, 2);
+        let c = classic_local(&rig, &pose, &sqt(&pose[3]), &parent, 1);
+        let d = (c.t[0] * c.t[0] + c.t[1] * c.t[1] + c.t[2] * c.t[2]).sqrt();
+        assert!(c.t[0] * c.t[0] + c.t[2] * c.t[2] >= GROUND_RADIUS * GROUND_RADIUS && d > NEAR && d < FAR, "{d}");
+        let e = LegRigOps::pin(&rig, &pose, 3, Some(1));
+        let w = compose(&parent, &c);
+        assert_eq!((e.t, e.reach), (w.t, (FAR - d) / (FAR - NEAR)));
+        let retail = LegRigOps::pin(&rig, &pose, 3, None);
+        assert_eq!(retail.t, compose(&parent, &sqt(&pose[3])).t);
+        assert_eq!(retail.reach, 1.0);
     }
 }

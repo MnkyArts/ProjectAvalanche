@@ -1,18 +1,22 @@
 use std::collections::{BTreeSet, HashMap};
 
 use super::plain::Plain;
-use super::value_names::UI_VALUE_NAMES;
+use super::value_names::{Registry, UI_VALUE_NAMES};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum UiValue {
     Bool(bool),
     Int(i32),
+    Long(i64),
     Float(f32),
     Str(String),
     List(Vec<String>),
     Ints(Vec<i64>),
     Splits(SplitsCallout),
     Rows(Vec<LeaderboardRow>),
+    Friends(Vec<FriendRow>),
+    BracketRows(Vec<super::liveevents::brackets::Row>),
+    HeatRows(Vec<super::liveevents::heat::HeatRow>),
     Boosts(Vec<BoostEntry>),
     Markers(Vec<Marker>),
     Panel(Box<DropPanel>),
@@ -161,18 +165,68 @@ pub struct LeaderboardRow {
     pub player_passed: bool,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct FriendRow {
+    pub icon: String,
+    pub score: String,
+    pub name: String,
+    pub bracket: i32,
+    pub value: u32,
+    pub is_player: bool,
+}
+
+impl Default for FriendRow {
+    fn default() -> Self {
+        FriendRow {
+            icon: String::new(),
+            score: String::new(),
+            name: String::new(),
+            bracket: 5,
+            value: u32::MAX,
+            is_player: false,
+        }
+    }
+}
+
+impl FriendRow {
+    pub fn plain(&self) -> Plain {
+        let s = |t: &str| Plain::str(t);
+        Plain::Record(vec![
+            ("strGamertag", s(&self.name)),
+            ("strGamertagIcon", s(&self.icon)),
+            ("strScore", s(&self.score)),
+            ("iBracket", Plain::int(self.bracket)),
+            ("bIsPlayer", Plain::Bool(self.is_player)),
+        ])
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct UiValues {
     slots: HashMap<u16, UiValue>,
     dirty: BTreeSet<u16>,
     by_name: HashMap<&'static str, u16>,
+    registry: Registry,
     writes: u64,
 }
 
 impl UiValues {
     pub fn new() -> Self {
-        let by_name = UI_VALUE_NAMES.iter().map(|&(id, n)| (n, id)).collect();
-        UiValues { slots: HashMap::new(), dirty: BTreeSet::new(), by_name, writes: 0 }
+        Self::with_registry(Registry::Disc)
+    }
+
+    pub fn with_registry(registry: Registry) -> Self {
+        let by_name = registry.names().iter().map(|&(id, n)| (n, id)).collect();
+        UiValues { slots: HashMap::new(), dirty: BTreeSet::new(), by_name, registry, writes: 0 }
+    }
+
+    pub fn set_registry(&mut self, registry: Registry) {
+        self.by_name = registry.names().iter().map(|&(id, n)| (n, id)).collect();
+        self.registry = registry;
+    }
+
+    pub fn registry(&self) -> Registry {
+        self.registry
     }
 
     pub fn id(&self, name: &str) -> Option<u16> {
@@ -181,6 +235,10 @@ impl UiValues {
 
     pub fn name(id: u16) -> Option<&'static str> {
         UI_VALUE_NAMES.binary_search_by_key(&id, |&(i, _)| i).ok().map(|k| UI_VALUE_NAMES[k].1)
+    }
+
+    pub fn name_of(&self, key: u16) -> Option<&'static str> {
+        self.registry.name(key)
     }
 
     pub fn set(&mut self, id: u16, v: UiValue) {
@@ -205,6 +263,18 @@ impl UiValues {
 
     pub fn set_int(&mut self, id: u16, v: i32) {
         self.set(id, UiValue::Int(v));
+    }
+
+    pub fn set_long(&mut self, id: u16, v: i64) {
+        self.set(id, UiValue::Long(v));
+    }
+
+    pub fn long(&self, id: u16) -> i64 {
+        match self.slots.get(&id) {
+            Some(UiValue::Long(v)) => *v,
+            Some(UiValue::Int(i)) => i64::from(*i),
+            _ => 0,
+        }
     }
 
     pub fn set_float(&mut self, id: u16, v: f32) {
@@ -320,6 +390,27 @@ impl UiValues {
         }
     }
 
+    pub fn friend_rows(&self, id: u16) -> &[FriendRow] {
+        match self.slots.get(&id) {
+            Some(UiValue::Friends(r)) => r,
+            _ => &[],
+        }
+    }
+
+    pub fn bracket_rows(&self, id: u16) -> &[super::liveevents::brackets::Row] {
+        match self.slots.get(&id) {
+            Some(UiValue::BracketRows(r)) => r,
+            _ => &[],
+        }
+    }
+
+    pub fn heat_rows(&self, id: u16) -> &[super::liveevents::heat::HeatRow] {
+        match self.slots.get(&id) {
+            Some(UiValue::HeatRows(r)) => r,
+            _ => &[],
+        }
+    }
+
     pub fn rows(&self, id: u16) -> &[LeaderboardRow] {
         match self.slots.get(&id) {
             Some(UiValue::Rows(r)) => r,
@@ -340,6 +431,7 @@ impl UiValues {
             slots: self.slots.clone(),
             dirty: BTreeSet::new(),
             by_name: self.by_name.clone(),
+            registry: self.registry,
             writes: self.writes,
         }
     }
@@ -366,6 +458,7 @@ impl UiValue {
         match self {
             UiValue::Bool(b) => Plain::Bool(*b),
             UiValue::Int(i) => Plain::int(*i),
+            UiValue::Long(v) => Plain::Num(*v as f64),
             UiValue::Float(x) => f(*x),
             UiValue::Str(t) => s(t),
             UiValue::List(l) => Plain::List(l.iter().map(|t| s(t)).collect()),
@@ -381,6 +474,35 @@ impl UiValue {
                 ("name", s(&c.name)),
             ]),
             UiValue::Rows(r) => Plain::List(r.iter().map(LeaderboardRow::plain).collect()),
+            UiValue::Friends(r) => Plain::List(r.iter().map(FriendRow::plain).collect()),
+            UiValue::BracketRows(r) => Plain::List(
+                r.iter()
+                    .map(|e| {
+                        Plain::Record(vec![
+                            ("name", s(&e.name)),
+                            ("score", Plain::Num(f64::from(e.score))),
+                            ("pot", Plain::Num(f64::from(e.pot))),
+                            ("bracket", Plain::int(e.bracket)),
+                        ])
+                    })
+                    .collect(),
+            ),
+            UiValue::HeatRows(r) => Plain::List(
+                r.iter()
+                    .map(|e| {
+                        Plain::Record(vec![
+                            ("name", s(&e.name)),
+                            ("picture", s(&e.picture)),
+                            ("score", Plain::Num(f64::from(e.score))),
+                            ("payout", Plain::Num(f64::from(e.payout))),
+                            ("index", Plain::int(e.index)),
+                            ("ready", Plain::Num(f64::from(e.ready))),
+                            ("out", Plain::Bool(e.out)),
+                            ("ownLabel", Plain::Bool(e.own_label)),
+                        ])
+                    })
+                    .collect(),
+            ),
             UiValue::Boosts(b) => Plain::List(
                 b.iter()
                     .map(|e| Plain::Record(vec![("gearItemType", Plain::int(e.gear_type)), ("image", s(&e.image))]))
@@ -636,7 +758,7 @@ mod tests {
         let mut v = UiValues::new();
         assert_eq!(v.id("HUD_PlayerSpeed"), Some(id::PLAYER_SPEED));
         assert_eq!(UiValues::name(id::RACE_TIME), Some("HUD_RaceTime"));
-        assert_eq!(UI_VALUE_NAMES.len(), 556);
+        assert_eq!(UI_VALUE_NAMES.len(), 578);
         assert!(UI_VALUE_NAMES.windows(2).all(|w| w[0].0 < w[1].0));
         assert_eq!(v.float(id::PLAYER_SPEED), 0.0);
         assert!(!v.is_dirty(id::PLAYER_SPEED));
@@ -645,5 +767,21 @@ mod tests {
         assert_eq!(v.float(id::PLAYER_SPEED), 12.5);
         v.clear_dirty();
         assert!(!v.is_dirty(id::PLAYER_SPEED));
+    }
+
+    #[test]
+    fn a_3_02_table_names_its_own_values() {
+        let mut v = UiValues::new();
+        assert_eq!(v.id("LIVEEVENT_IsHeadToHeadEnabled"), None, "not a name of the disc's");
+        v.set_int(id::PLAYER_SPEED, 7);
+        v.set_registry(Registry::Tu302);
+        assert_eq!(v.registry(), Registry::Tu302);
+        assert_eq!(v.id("LIVEEVENT_IsHeadToHeadEnabled"), Some(0x24A));
+        assert_eq!(v.name_of(0x24A), Some("LIVEEVENT_IsHeadToHeadEnabled"));
+        assert_eq!(v.id("HUD_PlayerSpeed"), Some(id::PLAYER_SPEED));
+        assert_eq!(v.int(id::PLAYER_SPEED), 7);
+        assert_eq!(v.held_copy().registry(), Registry::Tu302);
+        assert_eq!(UiValues::with_registry(Registry::Tu302).id("RADIO_List"), Some(0x252));
+        assert_eq!(UiValues::new().name_of(0x24A), None);
     }
 }

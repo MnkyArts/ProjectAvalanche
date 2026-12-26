@@ -14,6 +14,7 @@ pub enum Node {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct StatsBlock {
+    pub id: u32,
     pub badge: Name,
     pub waits: Vec<Wait>,
     pub closed: bool,

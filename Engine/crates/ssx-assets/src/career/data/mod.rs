@@ -36,6 +36,18 @@ pub(crate) struct Vaults {
     pub map_events: BTreeSet<u32>,
 }
 
+pub(crate) type CollectionChange<'a> = &'a dyn Fn(&[Collection], &mut [DecodedCollection]);
+
+pub(crate) struct Layers<'a> {
+    pub tuner: Option<std::sync::Arc<ssx_rules::data_roots::TunerVault>>,
+    pub dlc: Vec<std::path::PathBuf>,
+    pub packages: bool,
+    pub route: bool,
+    pub classes: Option<&'static [u32]>,
+    pub added: Option<(&'a [Collection], &'a [DecodedCollection])>,
+    pub change: Option<CollectionChange<'a>>,
+}
+
 fn read_pair(vlt: &Path) -> Result<(Vec<u8>, Vec<u8>)> {
     let bin = vlt.with_extension("bin");
     Ok((
@@ -58,6 +70,31 @@ impl Vaults {
     }
 
     fn read(big_root: &Path, routed: bool) -> Result<Self> {
+        let layers = match routed {
+            true => Layers {
+                tuner: crate::data_roots::tuner(),
+                dlc: crate::vault_db::dlc_delta_vaults(big_root),
+                packages: true,
+                route: true,
+                classes: None,
+                added: None,
+                change: None,
+            },
+            false => Layers {
+                tuner: None,
+                dlc: Vec::new(),
+                packages: false,
+                route: true,
+                classes: None,
+                added: None,
+                change: None,
+            },
+        };
+        Self::read_layers(big_root, &layers)
+    }
+
+    pub(crate) fn read_layers(big_root: &Path, layers: &Layers<'_>) -> Result<Self> {
+        let routed = layers.packages;
         let dir = big_root.join("bootcache/data/xenon/attribdb");
         let (svlt, sbin) = read_pair(&dir.join("attribdb_schema.vlt"))?;
         let schema = Schema::from_vault(&Vault::parse(&svlt, &sbin)?).context("reading the schema")?;
@@ -82,6 +119,9 @@ impl Vaults {
             let mut kept = Vec::with_capacity(cols.len());
             let mut decoded = Vec::with_capacity(cols.len());
             for c in cols {
+                if layers.classes.is_some_and(|k| !k.contains(&c.class)) {
+                    continue;
+                }
                 if !seen.insert((c.class, c.key)) {
                     continue;
                 }
@@ -92,7 +132,10 @@ impl Vaults {
                 decoded.push(c.decode(&v, &schema).with_context(|| format!("decoding collection {:#010x}", c.key))?);
                 kept.push(c);
             }
-            if route {
+            if route && let Some(change) = layers.change {
+                change(&kept, &mut decoded);
+            }
+            if route && layers.route {
                 crate::content::data::events::route_ui_drops(big_root, &kept, &mut decoded);
                 crate::content::data::places::routed::route_places(big_root, &kept, &mut decoded);
             }
@@ -107,27 +150,30 @@ impl Vaults {
             loaded.push(Loaded { vlt, bin, cols: kept, decoded, local });
             Ok(())
         };
+        if let Some(t) = &layers.tuner {
+            load(
+                &format!("the tuner pack ({})", t.source),
+                (t.vlt.to_vec(), t.bin.to_vec()),
+                false,
+                &mut dict,
+                &mut loaded,
+                &mut seen,
+                &mut unknown,
+            )?;
+        }
+        for path in &layers.dlc {
+            let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            load(&name, read_pair(path)?, false, &mut dict, &mut loaded, &mut seen, &mut unknown)?;
+        }
         if routed {
-            if let Some(t) = crate::data_roots::tuner() {
-                load(
-                    &format!("the tuner pack ({})", t.source),
-                    (t.vlt.to_vec(), t.bin.to_vec()),
-                    false,
-                    &mut dict,
-                    &mut loaded,
-                    &mut seen,
-                    &mut unknown,
-                )?;
-            }
-            for path in crate::vault_db::dlc_delta_vaults(big_root) {
-                let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                load(&name, read_pair(&path)?, false, &mut dict, &mut loaded, &mut seen, &mut unknown)?;
-            }
             let content = crate::content::store::GameContent::of(big_root);
             let added = content.added_places();
             if !added.is_empty() {
                 let (mut cols, mut decoded) = (Vec::new(), Vec::new());
                 for (c, d) in added.cols.iter().zip(&added.decoded) {
+                    if layers.classes.is_some_and(|k| !k.contains(&c.class)) {
+                        continue;
+                    }
                     if !seen.insert((c.class, c.key)) {
                         content.added_shadowed(&added, c.class, c.key);
                         continue;
@@ -144,6 +190,20 @@ impl Vaults {
                 }
                 let local = collection::index(&cols);
                 loaded.push(Loaded { vlt: Vec::new(), bin: Vec::new(), cols, decoded, local });
+            }
+        }
+        if let Some((cols, decoded)) = layers.added {
+            let (mut kept, mut kept_decoded) = (Vec::new(), Vec::new());
+            for (c, d) in cols.iter().zip(decoded) {
+                let wanted = layers.classes.is_none_or(|k| k.contains(&c.class));
+                if wanted && seen.insert((c.class, c.key)) {
+                    kept.push(c.clone());
+                    kept_decoded.push(d.clone());
+                }
+            }
+            if !kept.is_empty() {
+                let local = collection::index(&kept);
+                loaded.push(Loaded { vlt: Vec::new(), bin: Vec::new(), cols: kept, decoded: kept_decoded, local });
             }
         }
         let attribdb = crate::data_roots::find(big_root, "data/xenon/attribdb/attribdb.vlt")

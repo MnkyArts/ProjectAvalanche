@@ -129,13 +129,20 @@ fn the_range_word_is_the_records_word_of_the_mode() {
 }
 
 #[test]
-fn credits_clamp_and_earnings() {
+fn credits_clamp_at_0_and_pass_the_word() {
     let mut p = Profile::new();
     p.add_credits(-10_000, true);
     assert_eq!((p.credits(), p.earned()), (0, 0));
     p.add_credits(i64::from(i32::MAX), true);
     p.add_credits(5, true);
-    assert_eq!((p.credits(), p.earned()), (i64::from(i32::MAX), i64::from(i32::MAX)));
+    let past = i64::from(i32::MAX) + 5;
+    assert_eq!((p.credits(), p.earned()), (past, past));
+    p.add_credits(i64::from(u32::MAX), true);
+    assert_eq!(p.credits(), past + i64::from(u32::MAX));
+    p.add_credits(i64::MAX, true);
+    assert_eq!((p.credits(), p.earned()), (i64::MAX, i64::MAX));
+    p.add_credits(i64::MIN, true);
+    assert_eq!((p.credits(), p.earned()), (0, i64::MAX), "a spend leaves the earnings");
 }
 
 #[test]
@@ -159,13 +166,12 @@ fn credits_write_the_persistent_stats() {
     assert_eq!(stats(&p), (1_000, 500, 20_000 + 7_000), "a zero amount adds the balance too");
     p.add_credits(-100_000, false);
     assert_eq!((p.credits(), stats(&p)), (0, (1_000, 100_500, 27_000)), "the spend is the amount, not the clamped one");
+    p.add_credits(1 << 32, true);
+    assert_eq!((p.credits(), stats(&p)), (1 << 32, (u32::MAX, 100_500, u32::MAX)), "the stats saturate at 2³² − 1");
     p.add_credits(i64::MIN, false);
-    assert_eq!(stats(&p).1, 100_500 + 0x8000_0000, "an i64 is the game's int first");
+    assert_eq!((p.credits(), stats(&p).1), (0, u32::MAX), "the balance stops at 0, the spend's stat at its top");
     p.add_credits(i64::MAX, true);
-    assert_eq!((p.credits(), stats(&p).0), (i64::from(i32::MAX), 1_000 + 0x7FFF_FFFF));
-    p.add_credits(i64::from(i32::MAX), true);
-    assert_eq!(stats(&p).0, u32::MAX, "the stats saturate at 2³² − 1");
-    assert_eq!(p.persistent_stat(STAT_CURRENT_FUNDS), u32::MAX);
+    assert_eq!(p.credits(), i64::MAX);
 }
 
 #[test]
@@ -383,6 +389,22 @@ fn geotag_credits_stay_paid_after_a_failed_run() {
 }
 
 #[test]
+fn a_failed_first_result_leaves_no_first_run_bonus() {
+    let r = rules();
+    let mut p = Profile::new();
+    let failed = EventOutcome { event: key("t"), failed: true, ..Default::default() };
+    let rep = p.apply_result(&r, &failed);
+    assert_eq!((rep.bonus, rep.total), (0, 0));
+    assert_eq!(p.explore_scores[&key("t")].deaths, 1, "the row is made by the failed result");
+    let rep = p.apply_result(&r, &EventOutcome { event: key("t"), ..Default::default() });
+    assert_eq!((rep.medal, rep.bonus), (Some(Medal::Gold), 0), "no +500 after a failed first result");
+    let mut q = Profile::new();
+    let first = q.apply_result(&r, &EventOutcome { event: key("t"), ..Default::default() });
+    let again = q.apply_result(&r, &EventOutcome { event: key("t"), ..Default::default() });
+    assert_eq!((first.bonus, again.bonus), (FIRST_RUN_BONUS, 0));
+}
+
+#[test]
 fn a_run_without_geotags_takes_nothing_back() {
     let r = rules();
     let mut p = Profile::new();
@@ -455,6 +477,22 @@ fn the_new_game_flow_runs_from_the_menu_to_the_globe() {
     assert_eq!(p.new_game_state, NEW_GAME_DONE);
     p.load_new_game_state(9);
     assert_eq!(p.new_game_state, 0);
+}
+
+#[test]
+fn the_new_game_flow_saves_and_holds_a_loading_count_until_the_rockies() {
+    use super::new_game::{FlowAction, FrontEnd, NEW_GAME_SCREEN, ROCKIES_MOVIE};
+    let r = rules();
+    let mut p = Profile::new();
+    p.new_game_state = 0xF;
+    assert!(p.new_game_update(&r, &FrontEnd::default()).is_empty(), "not on the screen yet");
+    let on_screen = FrontEnd { screen: NEW_GAME_SCREEN, ..FrontEnd::default() };
+    assert_eq!(p.new_game_update(&r, &on_screen), [FlowAction::Save, FlowAction::Loading(true)]);
+    assert_eq!(p.new_game_state, 0x10);
+    let exit_save = FrontEnd { exit_save: true, ..on_screen };
+    assert!(p.new_game_update(&r, &exit_save).is_empty(), "waits while the exit save runs");
+    assert_eq!(p.new_game_update(&r, &on_screen), [FlowAction::Loading(false), FlowAction::PlayMovie(ROCKIES_MOVIE)]);
+    assert_eq!(p.new_game_state, 0x11);
 }
 
 #[test]
@@ -534,6 +572,7 @@ fn package_rider(name: &str) -> super::Rider {
         default: true,
         score: 0,
         stat_bonuses: Vec::new(),
+        game_object: 0,
         portrait: String::new(),
         description: String::new(),
         round_icon: String::new(),
@@ -702,4 +741,16 @@ fn beating_griff_counts_each_registered_rider_once_per_range() {
     assert_eq!(p.persistent_stat(&format!("CharacterBeatGriff_Griff_{africa}")), 0);
     p.skip_campaign_drop(&r, key("g"));
     assert_eq!(p.persistent_stat(&format!("CharacterBeatGriff_Zoe_{africa}")), 1);
+}
+
+#[test]
+fn a_badge_award_makes_no_new_record_past_0x400() {
+    let mut p = Profile::new();
+    let cap = ssx_formats::save::chunks::MAX_AWARDS as u32;
+    p.stats.awards = (0..cap).map(|k| (k, 0)).collect();
+    assert!(p.award_badge(5), "the record there is set");
+    assert_eq!(p.stats.awards.get(&5), Some(&(1 << 24)));
+    p.award_badge(cap);
+    assert_eq!(p.stats.awards.len(), 0x400, "no new record");
+    assert!(!p.stats.awarded(cap));
 }

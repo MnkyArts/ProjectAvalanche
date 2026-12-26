@@ -920,7 +920,7 @@ pub fn held_nis(
     };
     let rig = |name: &str| Rig {
         name: name.into(),
-        skeleton: Skeleton { name: name.into(), joints: Vec::new() },
+        skeleton: Skeleton { name: name.into(), joints: Vec::new(), traj_joint: None },
         defaults: std::collections::HashMap::new(),
     };
     let nis = IntroNis {

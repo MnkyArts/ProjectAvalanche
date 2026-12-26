@@ -4,8 +4,8 @@ use std::path::Path;
 use anyhow::{Context, Result, anyhow, bail};
 use ssx_formats::attrib::fnv1;
 use ssx_formats::save::chunks::{
-    ActivityChunk, BadgeChunk, DatabaseChunk, FlowChunk, FriendsChunk, FrontEndChunk, GeotagChunk, KeySetChunk,
-    ONLINE_BYTES, StatRecord, StatsChunk, TuningChunk,
+    ActivityChunk, BadgeChunk, DatabaseChunk, FlowChunk, FrontEndChunk, GeotagChunk, KeySetChunk, OnlineRecord,
+    RecommendChunk, StatRecord, StatsChunk, TuningChunk,
 };
 use ssx_formats::save::{PROFILE_BUFFER_SIZE, ProfileFile};
 use ssx_formats::t3db::{Database, MetaSchema, Table};
@@ -15,6 +15,8 @@ use super::world_tour;
 use crate::sfx::settings::AudioSettings;
 use crate::sfx::store::AudioStore;
 
+pub mod achievements;
+pub mod credits;
 pub mod ghosts;
 pub mod packages;
 
@@ -135,12 +137,11 @@ impl SaveSchema {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SaveExtras {
-    pub online: Vec<u8>,
-    pub friends: FriendsChunk,
+    pub online: OnlineRecord,
+    pub recommend: RecommendChunk,
     pub tuning: TuningChunk,
     pub activity: ActivityChunk,
     pub front_end: FrontEndChunk,
-    pub online_geotags: Vec<u64>,
     pub flow_time: u32,
     pub audio: Vec<u8>,
     pub tail: Vec<u8>,
@@ -175,15 +176,14 @@ impl SaveExtras {
         self.audio = st.write();
     }
 
-    // TODO(guess): the fresh contents of the online record (0x410 bytes), the tuning buffer, the activity words, the controller scheme and the save times taken as zero / empty (the audio store is `SaveSchema::fresh_audio_store`); settle: a console save of a new profile.
+    // TODO(guess): the tuning buffer's 0x25800 bytes (0x824B4B48 allocates them under "TuningBuffer" and does not clear them) and the controller scheme taken as zero (the audio store is `SaveSchema::fresh_audio_store`); settle: a console save of a new profile.
     pub fn fresh() -> Self {
         SaveExtras {
-            online: vec![0; ONLINE_BYTES],
-            friends: FriendsChunk::default(),
+            online: OnlineRecord::default(),
+            recommend: RecommendChunk::default(),
             tuning: TuningChunk::default(),
             activity: ActivityChunk::default(),
             front_end: FrontEndChunk::default(),
-            online_geotags: Vec::new(),
             flow_time: 0,
             audio: Vec::new(),
             tail: Vec::new(),
@@ -394,10 +394,15 @@ impl Profile {
             let t = db.table_mut(&short).ok_or_else(|| anyhow!("ssxv.db has no {short}"))?;
             fill(t, cap(&short), &rows)
         };
+        // PORT(choice): a value past the signed 32-bit `VALUE` (only `BILL` and `EARN`, which have no cap in the port:
+        // `Profile::add_credits`) is written as the field's top, 0x7FFFFFFF, the value the console's own clamp leaves
+        // there (0x824A9E30…0x824A9ED0), and kept whole in the record beside the save (`save::credits`); the console
+        // never holds one.
+        let field = |v: i64| i32::try_from(v).unwrap_or(if v < 0 { i32::MIN } else { i32::MAX }) as u32;
         let rows = self
             .attribs
             .iter()
-            .map(|(&k, &v)| Ok(vec![(f("attribs", "NAME")?, k), (f("attribs", "VALUE")?, v as u32)]))
+            .map(|(&k, &v)| Ok(vec![(f("attribs", "NAME")?, k), (f("attribs", "VALUE")?, field(v))]))
             .collect::<Result<Vec<_>>>()?;
         put_table("attribs", rows)?;
         let mut rows = Vec::new();
@@ -479,12 +484,18 @@ impl Profile {
         tail[..3].copy_from_slice(&keys.spill());
         let chunks = vec![
             database.write(),
-            extras.online.clone(),
+            // PORT(choice): chunk 1 is written as it was loaded (0x410 zero bytes for a new profile): the port signs in
+            // to RiderNet with its own account login, which keeps no Blaze login record, and no RiderNet or account
+            // token is ever put into the save. The console's Save 0x8289BD90 first copied the login manager's record
+            // (login+0x208, getter 0x82C4A3E8) over the buffer when its first byte was not 0; the Blaze login answers
+            // filled that record (FullLoginResponse 0x82C50A58 and LoginResponse 0x82C50EF8 / 0x82C51E38: AUTH the
+            // PCTK token, TYPE 2, PID the persona id or 0) for the SilentLogin request 0x82C53580.
+            extras.online.write(),
             flow.write(),
             stats.write(),
             BadgeChunk { badges: self.recent_badges.clone() }.write(),
-            GeotagChunk::from_sets(&collected, &extras.online_geotags).write(),
-            extras.friends.write(),
+            GeotagChunk::from_sets(&collected, &self.online_geotags.keys()).write(),
+            extras.recommend.write(),
             extras.tuning.write(),
             extras.activity.write(),
             extras.front_end.write(),
@@ -634,18 +645,18 @@ impl Profile {
             }
         }
         p.stats.awards = stats.awards.iter().copied().collect();
-        p.recent_badges = BadgeChunk::parse(&c[4])?.badges;
+        p.recent_badges = BadgeChunk::parse(&c[4])?.ring();
         p.named_flags = KeySetChunk::parse(&c[10], &file.tail)?.keys.into_iter().collect();
         let geo = GeotagChunk::parse(&c[5])?;
         let (collected, online) = geo.sets();
         p.collected_geotags = collected.into_iter().collect();
+        p.online_geotags = super::geotags::OnlineGeotags::from_saved(online);
         let extras = SaveExtras {
-            online: c[1].clone(),
-            friends: FriendsChunk::parse(&c[6])?,
+            online: OnlineRecord::parse(&c[1])?,
+            recommend: RecommendChunk::parse(&c[6])?,
             tuning: TuningChunk::parse(&c[7])?,
             activity: ActivityChunk::parse(&c[8])?,
             front_end: FrontEndChunk::parse(&c[9])?,
-            online_geotags: online,
             flow_time: flow.time,
             audio: flow.audio,
             tail: match file.tail.iter().rposition(|&b| b != 0) {

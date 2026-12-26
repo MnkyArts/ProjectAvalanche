@@ -1,12 +1,12 @@
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::Arc;
 
 use ssx_lua::game::objectives::{Effect, Name, Runner, StatKey, StatValue, World};
 use ssx_physics::objectives::{DropScripts, GAME_SCRIPTS, LevelObjectives, LoadWorld};
 use ssx_physics::stats::StatsStore;
 
 use super::FrontEnd;
-use crate::game::loc::Localization;
 
 #[derive(Clone, Debug)]
 pub struct FeScripts {
@@ -41,42 +41,48 @@ impl World for FeWorld<'_> {
     }
     fn effect(&mut self, objective: &Name, e: &Effect) {
         match e {
-            Effect::AwardBadge { badge, .. } => self.store.award(&badge.text, 2),
-            Effect::AwardTrackBonus { bonus, .. } => self.store.award(&bonus.text, 0),
+            Effect::AwardBadge { badge, .. } => self.store.award_badge(&badge.text),
+            Effect::AwardAchievement(name) => self.store.award_achievement(&name.text),
+            Effect::AwardAchievementRaw(id) => self.store.award_achievement_raw(*id),
+            Effect::AwardTrackBonus { bonus, flag } => self.store.award_track_bonus(&bonus.text, *flag),
+            Effect::BadgeProgress { badge, progress } => self.store.badge_progress_report(badge.hash, *progress),
             _ => {}
         }
         self.effects.push((objective.text.to_string(), e.clone()));
     }
 }
 
-pub fn update(fe: &mut FrontEnd, loc: &mut Localization, dt: f32) {
+pub fn update(fe: &mut FrontEnd, env: &mut super::FeEnv, dt: f32) {
     if fe.in_drop {
         return;
     }
     let Some(mut scripts) = fe.scripts.take() else { return };
-    let mut store = StatsStore::default();
+    let mut store = StatsStore::registered(fe.executable);
+    store.badge_definitions = Arc::new(fe.rules.badge_texts.keys().copied().collect());
     crate::game::stats::into_session(&mut store, &fe.profile, &BTreeMap::new());
+    let first = store.badge_log.end();
     let mut world = FeWorld { store: &mut store, effects: Vec::new() };
     scripts.runner.update(dt, &mut world);
     let effects = std::mem::take(&mut world.effects);
     fe.scripts = Some(scripts);
+    let controller = env.values.int(super::pads::USER_CONTROLLER_ID);
+    let signin = crate::game::signin::status::xam_state(env.ridernet.link());
+    crate::game::achievements::take_calls(&mut fe.achievements, &store.achievement_log, 0, controller, signin);
+    fe.badge_awards = fe.badge_awards.wrapping_add_unsigned(store.badge_awards);
     let reported = effects.iter().filter(|(_, e)| matches!(e, Effect::BadgeProgress { .. })).count();
     if reported > 0 {
         fe.note(format!("front end: set A: {reported} badge progress report(s)"));
     }
-    for (objective, e) in effects {
-        match e {
-            Effect::BadgeProgress { badge, progress } => {
-                fe.badge_progress.insert(badge.hash, progress);
-            }
-            Effect::AwardBadge { badge, .. } => {
-                let Some(b) = fe.rules.badge_texts.get(&badge.hash).cloned() else { continue };
-                if fe.profile.award_badge(badge.hash) {
-                    fe.note(format!("front end: {objective}: badge {} awarded ({})", b.name, b.title));
-                    super::notify::post_badge(fe, loc, &b);
-                }
-            }
-            _ => {}
+    fe.badge_progress.extend(store.badge_progress.iter().map(|(&k, &v)| (k, v)));
+    for key in store.badge_log.since(first) {
+        let objective = effects.iter().find_map(|(o, e)| match e {
+            Effect::AwardBadge { badge, .. } if badge.hash == key => Some(o.as_str()),
+            _ => None,
+        });
+        let Some(b) = fe.rules.badge_texts.get(&key).cloned() else { continue };
+        if fe.profile.award_badge(key) {
+            fe.note(format!("front end: {}: badge {} awarded ({})", objective.unwrap_or("?"), b.name, b.title));
+            super::notify::post_badge(fe, env.loc, &b);
         }
     }
 }

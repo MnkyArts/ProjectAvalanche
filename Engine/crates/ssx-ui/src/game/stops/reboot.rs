@@ -50,6 +50,9 @@ impl GameUi {
         self.store.subscribers.clear();
         self.input.subscribers.clear();
         self.hud.view_gone(None);
+        if let Some(front) = self.fe.as_mut() {
+            fe::raceresults::leaderboard_view_gone(front, None);
+        }
         self.resources.clear();
         self.pending_views.clear();
         self.due_views.clear();

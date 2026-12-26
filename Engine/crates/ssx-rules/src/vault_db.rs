@@ -219,10 +219,14 @@ pub fn ge_attribdb_vault(big_root: &Path) -> Option<PathBuf> {
 }
 
 pub fn dlc_delta_vaults(big_root: &Path) -> Vec<PathBuf> {
+    delta_vaults_of(&crate::data_roots::overlays(), big_root)
+}
+
+pub fn delta_vaults_of(roots: &[PathBuf], big_root: &Path) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = Vec::new();
-    for root in crate::data_roots::overlays() {
-        let Some(name) = mount_name(&root) else { continue };
-        let Some(path) = crate::data_roots::find(big_root, &format!("data/xenon/attribdb/{name}.vlt")) else {
+    for root in roots {
+        let Some(name) = mount_name(root) else { continue };
+        let Some(path) = crate::data_roots::find_in(roots, big_root, &format!("data/xenon/attribdb/{name}.vlt")) else {
             continue;
         };
         if !out.contains(&path) {

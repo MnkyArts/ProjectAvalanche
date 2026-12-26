@@ -133,6 +133,31 @@ pub const FILES: &[(&str, &str)] = port_files![
     "popups/ava_settings_newer.pop",
     "popups/ava_hud_settings_broken.pop",
     "popups/ava_hud_settings_newer.pop",
+    // PORT(choice): signing in to RiderNet from the game (round rnglue1): the offline gate's prompt (title RiderNet, the
+    // port's words, the disc's `TXT_SIGN_IN` and `TXT_CANCEL`), the wait (the port's words, `TXT_CANCEL`) and the
+    // message of a sign-in that did not finish (the port's words, `TXT_OK`), raised on the main menu's state
+    // (`nav/overlay.json`'s `MainMenu` transitions); in every language the port's English words, as every port popup
+    // has them. The console's gate (`fe_online_user_required_gate.pop`) asked for an Xbox Live account and had one OK.
+    "popups/ava_ridernet_signin.pop",
+    "popups/ava_ridernet_wait.pop",
+    "popups/ava_ridernet_message.pop",
+    // PORT(choice): a suspended RiderNet account's popup (round rnmod1): title RiderNet, the disc's
+    // `TXT_ONLINE_ACCOUNT_BANNED` with the staff's reason and the suspension's end (the port's English words), the
+    // disc's `TXT_OK`; raised on `main` (`nav/overlay.json`: over any screen, as the login that the service refused
+    // can run from the boot, the main menu or the reconnect route). The console's `loginerror` screen showed the disc's
+    // text alone with one row.
+    "popups/ava_ridernet_account.pop",
+    // PORT(choice): RiderNet's friends on the friends screen (round rnfriends2) and the wall menu (rnwall1): a card per
+    // player (a friend: Remove; a received request: Accept, Decline; a sent request: Withdraw; any other player: the
+    // disc's `TXT_SEND_FRIEND_REQUEST`; each with the disc's `TXT_BACK`) and the outcome's message (`TXT_OK`), title
+    // "SSX Rivals", raised on `ActivityFeedEnabled` (`nav/overlay.json`: the parallel state above the friends page and
+    // the wall menus, so one popup comes up), the port's English words in every language. The console showed Xbox
+    // Live's gamer card and friend request UI (0x82385650 → op 0x824A5410).
+    "popups/ava_friends_card_friend.pop",
+    "popups/ava_friends_card_pending.pop",
+    "popups/ava_friends_card_sent.pop",
+    "popups/ava_friends_card_potential.pop",
+    "popups/ava_friends_message.pop",
     "strings/eng_us.json",
     "credits.json",
     "third_party.json",

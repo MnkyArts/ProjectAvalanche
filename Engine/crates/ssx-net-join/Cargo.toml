@@ -14,9 +14,8 @@ ssx-files = { workspace = true, features = ["formats"] }
 thiserror.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+ssx-https.workspace = true
 ureq = { workspace = true, features = ["rustls-no-provider"] }
-rustls.workspace = true
-rustls-native-certs.workspace = true
 zeroize.workspace = true
 socket2.workspace = true
 ssx-net-lan.workspace = true

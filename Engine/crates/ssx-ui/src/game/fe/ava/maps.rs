@@ -174,7 +174,7 @@ pub struct Maps {
 }
 
 pub fn activate(fe: &mut FrontEnd, env: &mut FeEnv) {
-    fe.game_mode = -1;
+    fe.set_game_mode(env, -1);
     fe.set_screen(crate::game::fe::screens::id::MAIN_MENU);
     env.nav_events.push("backgroundcontainer_disable".into());
     env.values.set_str(0x32, env.loc.text("TXT_AVA_HUB_TITLE"));
@@ -569,7 +569,19 @@ mod tests {
 
         fn call<R>(&mut self, f: impl FnOnce(&mut FrontEnd, &mut FeEnv) -> R) -> R {
             let (values, loc, nav_events) = (&mut self.values, &mut self.loc, &mut self.nav);
-            f(&mut self.fe, &mut FeEnv { values, loc, nav_events, nav_idle: true })
+            let ridernet = &mut crate::game::ridernet::NoRiderNet::default();
+            f(
+                &mut self.fe,
+                &mut FeEnv {
+                    values,
+                    loc,
+                    nav_events,
+                    nav_idle: true,
+                    ridernet,
+                    live_events: (&mut Default::default(), 0),
+                    geocache: &crate::game::geocache::GeoCache::new(0),
+                },
+            )
         }
 
         fn choose(&mut self) {

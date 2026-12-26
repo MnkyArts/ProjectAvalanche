@@ -45,9 +45,10 @@ pub fn racer_ghost(
     loc: &mut crate::game::loc::Localization,
 ) -> Ghost {
     use ssx_physics::session::bots::{RacerName, racer_label_colour};
-    let name = match request.name {
+    let name = match &request.name {
         RacerName::Character => loc.text(titles.get(&request.character).map_or("", String::as_str)),
         RacerName::Text(key) => loc.text(key),
+        RacerName::Player(name) => name.clone(),
     };
     Ghost { id: RACER_IDS + index as u64, name, colour: racer_label_colour(request.tint, alpha), position }
 }

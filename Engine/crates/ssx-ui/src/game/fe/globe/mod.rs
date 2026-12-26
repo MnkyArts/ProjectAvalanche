@@ -1,13 +1,26 @@
 pub mod audio;
 pub mod clouds;
+pub mod custom_event;
+pub mod custom_list;
 pub mod levels;
+pub mod live;
 pub mod look;
 pub mod nodes;
 pub mod panel;
 pub mod scene;
 
+#[cfg(test)]
+mod custom_tests;
 mod data;
 mod drop_panels;
+#[cfg(test)]
+mod events_link_tests;
+#[cfg(test)]
+mod live_tests;
+#[cfg(test)]
+mod provider_tests;
+#[cfg(test)]
+mod rival_tests;
 mod scene_link;
 mod select;
 
@@ -55,7 +68,14 @@ pub struct Globe {
     pub provider_node: u32,
     pub provider_is_drop: bool,
     pub provider_selectable: bool,
+    pub provider_content: i32,
+    pub recommended_selected: bool,
+    pub recommended_gamertag: i64,
     pub advance_free: bool,
+    pub custom_list_open: bool,
+    pub custom_list_drop: u32,
+    pub custom_list_index: i32,
+    pub custom_event: Option<custom_event::CustomEvent>,
 }
 
 fn world_tour(fe: &FrontEnd) -> bool {
@@ -79,26 +99,21 @@ pub fn default_focus(fe: &mut FrontEnd) {
 }
 
 fn open_drops(fe: &FrontEnd, level: u32, node: u32) -> Vec<u32> {
+    use crate::game::liveevents::drops::fe_lookup;
     let mode = fe.game_mode;
-    let mut drops: Vec<(u32, u32, u32, i64)> = fe
-        .career
-        .events
-        .iter()
-        .filter(|e| e.drop_type != DropType::None)
-        .map(|e| {
-            let (peak, range) = fe.career.peak_and_range(e);
-            (e.key, peak, range, drop_type_value(e.drop_type))
-        })
-        .collect();
-    drops.sort_unstable();
-    drops
-        .into_iter()
+    let drop_type = |d: u32| fe.career.event(d).map_or(-1, |e| drop_type_value(e.drop_type));
+    let valid = |d: u32| fe_lookup(&fe.career, &fe.quick_track.made, d).valid();
+    fe.drop_db
+        .walk()
+        .map(|(d, peak, range)| (d, peak, range, drop_type(d)))
         .filter(|&(_, peak, range, _)| match level {
             0 => true,
             1 => range == node,
             _ => peak == node,
         })
-        .filter(|&(d, _, _, t)| (mode == 4 || t == mode) && (fe.profile.drop_state(d) != DropState::Locked || t == 3))
+        .filter(|&(d, _, _, t)| {
+            valid(d) && (mode == 4 || t == mode) && (fe.profile.drop_state(d) != DropState::Locked || t == 3)
+        })
         .map(|(d, ..)| d)
         .collect()
 }
@@ -129,7 +144,7 @@ pub fn child_focus(fe: &mut FrontEnd, level: u32, node: u32) -> u32 {
         }
     }
     let open = open_drops(fe, level, node);
-    let state = |d: u32| fe.profile.drop_state(d);
+    let word = |d: u32| drop_word(fe, d);
     let peak_of = |d: u32| fe.career.event(d).map_or(0, |e| fe.career.peak_and_range(e).0);
     let scene = fe.globe_scene.as_ref();
     match level {
@@ -140,7 +155,7 @@ pub fn child_focus(fe: &mut FrontEnd, level: u32, node: u32) -> u32 {
             let mut range = 0;
             for &d in &open {
                 range = fe.career.peak(peak_of(d)).map_or(0, |p| p.range);
-                if mode != 1 || state(d) != DropState::Completed {
+                if mode != 1 || word(d) != 2 {
                     break;
                 }
             }
@@ -154,7 +169,7 @@ pub fn child_focus(fe: &mut FrontEnd, level: u32, node: u32) -> u32 {
             let mut peak = 0;
             for &d in &open {
                 let p = peak_of(d);
-                if (mode != 1 || state(d) != DropState::Completed) && (peak == 0 || p == current) {
+                if (mode != 1 || word(d) != 2) && (peak == 0 || p == current) {
                     peak = p;
                 }
             }
@@ -165,7 +180,7 @@ pub fn child_focus(fe: &mut FrontEnd, level: u32, node: u32) -> u32 {
             let mut drop = open.first().copied().unwrap_or(0);
             for &d in &open {
                 let campaign = mode == 1 && fe.career.event(d).is_some_and(|e| e.drop_type == DropType::Campaign);
-                let ok = if campaign { state(d) != DropState::Completed } else { state(d) != DropState::Locked };
+                let ok = if campaign { word(d) != 2 } else { word(d) != 0 };
                 if ok && (drop == 0 || current == d) {
                     drop = d;
                 }
@@ -262,27 +277,126 @@ pub fn construct(fe: &mut FrontEnd) {
     fe.globe.provider_node = 0;
     fe.globe.provider_is_drop = false;
     fe.globe.provider_selectable = false;
+    fe.globe.custom_list_open = false;
+    fe.globe.custom_list_drop = 0;
+    fe.globe.provider_content = -1;
+    fe.globe.recommended_gamertag = 0;
+    fe.globe.recommended_selected = false;
+}
+
+pub fn destroy(fe: &mut FrontEnd, env: &mut FeEnv) {
+    if std::mem::take(&mut fe.globe.custom_list_open) {
+        custom_list::input_lock(env.values, true);
+    }
+    crate::game::fe::ridernet::friend_card::abandon_globe(fe, env);
 }
 
 pub fn provider_update(fe: &mut FrontEnd, env: &mut FeEnv) {
-    if fe.game_mode == 2 || !arrived(fe, env) {
+    builder(fe, env);
+    tutorial_stat(fe);
+    fe.publish.push(DP_PROFILE_CALLOUT.into());
+}
+
+fn tutorial_stat(fe: &mut FrontEnd) {
+    const TUTORIAL_COMPLETE: &str = "TutorialComplete";
+    if fe.profile.persistent_stat(TUTORIAL_COMPLETE) >= 1 || drop_word(fe, super::menu::GROUND_TUTORIAL) != 2 {
+        return;
+    }
+    fe.profile.add_persistent_stat(TUTORIAL_COMPLETE, 1);
+    let id = ssx_physics::stats::stat_id(fe.executable, TUTORIAL_COMPLETE).unwrap_or_default();
+    let add = if fe.executable.registers_game_update_time_stamp() { "TU2 0x825532E0" } else { "0x82588238" };
+    fe.note(format!("globe: stat {TUTORIAL_COMPLETE} += 1 ({add}({id:#x}, 2, 1))"));
+}
+
+fn builder(fe: &mut FrontEnd, env: &mut FeEnv) {
+    if !arrived(fe, env) {
         return;
     }
     let entries = entries(fe);
     fe.globe.provider_selectable = false;
-    let Some(e) = entries.iter().find(|e| e.selected) else { return };
-    let selectable = e.selectable
-        && match e.kind {
-            1 => range_valid(fe, e.key),
-            3 => fe.profile.drop_state(e.key) != DropState::Locked,
-            _ => true,
-        };
-    let changed = e.key != fe.globe.provider_node;
-    fe.globe.provider_selectable = selectable;
-    fe.globe.provider_node = e.key;
-    if !changed {
+    fe.globe.recommended_selected = false;
+    fe.globe.recommended_gamertag = 0;
+    if fe.screen == screens::id::MAIN_MENU {
         return;
     }
+    for e in entries.iter().filter(|e| e.selected) {
+        if e.recommended {
+            fe.globe.recommended_selected = true;
+            fe.globe.recommended_gamertag = env.values.long(RECOMMENDATION_GAMERTAG_ID);
+        }
+        let selectable = published_selectable(fe, e);
+        if e.key != fe.globe.provider_node {
+            node_changed(fe, env, e);
+        }
+        fe.globe.provider_selectable = selectable;
+        fe.globe.provider_node = e.key;
+        fe.globe.provider_content = e.content;
+    }
+}
+
+const RECOMMENDATION_GAMERTAG_ID: u16 = crate::game::value_names::ui_key("GLOBE_RecommendationGamertagId");
+const RECOMMENDATION_GAMERTAG_NAME: u16 = crate::game::value_names::ui_key("GLOBE_RecommendationGamertagName");
+const USER_ONLINESTATUS: u16 = crate::game::value_names::ui_key("USER_onlinestatus");
+
+pub const DP_PROFILE_CALLOUT: &str = "dp_profile_callout";
+
+fn callout_name(fe: &FrontEnd, values: &UiValues) -> Option<String> {
+    let g = &fe.globe;
+    if g.custom_list_open {
+        let status = fe.career.event(g.provider_node).map_or(0, |e| e.custom_status);
+        return (status == 2).then(|| values.str(crate::game::liveevents::ui::EVENT_NAME).to_owned());
+    }
+    let name = values.str(RECOMMENDATION_GAMERTAG_NAME);
+    let offered =
+        g.recommended_selected && values.int(USER_ONLINESTATUS) == 2 && g.recommended_gamertag != 0 && !name.is_empty();
+    offered.then(|| name.to_owned())
+}
+
+pub(super) fn profile_callout(fe: &FrontEnd, cx: &mut Ctx, values: &UiValues, loc: &mut Localization) -> Value {
+    let label = callout_name(fe, values).map(|name| loc.format("TXT_PROFILE_GAMERTAG", &[&name]));
+    let o = Value::Object(cx.new_object());
+    let _ = cx.set_member(&o, "calloutLabel", Value::str(label.as_deref().unwrap_or("")));
+    let _ = cx.set_member(&o, "isRecommended", Value::Bool(label.is_some()));
+    o
+}
+
+pub fn view_profile(fe: &mut FrontEnd, env: &mut FeEnv) {
+    use crate::game::fe::ridernet::friend_card;
+    if env.values.int(USER_ONLINESTATUS) != 2 {
+        return;
+    }
+    // PORT(choice): the globe's `A_OnlineViewProfile` opens the port's stand-in for the gamer card, the friends page's
+    // card. A custom event's name is its creator's account name (the service sends a custom event's `ENAM` as its
+    // creator's current name and no account id), so it opens the card of a player to send a request to by that name
+    // (`MemberId::Name`, `friend_card::open_by_globe_name`); a recommendation's +0x98 is the friend's account id (the
+    // friends lists' member id the recommendation's fill wrote to `GLOBE_RecommendationGamertagId`), so it opens the
+    // card of that account as the friends page would list it (the wall menu's card), the name only its text; the
+    // player's own name (a post's recommendation carries the player's own) opens none, as every card acts on another
+    // player. The console posted 0x6E033C40 {name, ""}, the Xbox guide's gamer card of that gamertag, the player's own
+    // included.
+    if fe.globe.custom_list_open {
+        let status = fe.career.event(fe.globe.provider_node).map_or(0, |e| e.custom_status);
+        if status == 2 {
+            let name = env.values.str(crate::game::liveevents::ui::EVENT_NAME).to_owned();
+            friend_card::open_by_globe_name(fe, env, &name);
+        }
+        return;
+    }
+    if fe.globe.recommended_gamertag == 0 {
+        return;
+    }
+    let name = env.values.str(RECOMMENDATION_GAMERTAG_NAME).to_owned();
+    if env.ridernet.me().is_some_and(|u| u.name.as_str() == name) {
+        fe.note("globe: the recommendation is the player's own: no card");
+        return;
+    }
+    match ssx_ridernet_proto::EntityId::new(fe.globe.recommended_gamertag as u64) {
+        Some(id) => friend_card::open_by_globe_id(fe, env, id, &name),
+        None => fe.note("globe: the recommendation's id is no account id: no card"),
+    }
+}
+
+fn node_changed(fe: &mut FrontEnd, env: &mut FeEnv, e: &scene::GlobeEntry) {
     let level = match e.kind {
         1 => Some(0),
         2 => Some(1),
@@ -292,12 +406,16 @@ pub fn provider_update(fe: &mut FrontEnd, env: &mut FeEnv) {
     if let Some(level) = level {
         remember(fe, level, e.key);
     }
-    fe.globe.provider_is_drop = e.kind == 3;
     fe.note(format!("SelectedGlobeNodeMessage {{{}, {:#010x}}} (the globe's builder)", e.kind, e.key));
     if e.kind == 3 {
         fe.globe.drop = e.key;
     }
+    live::node_selected(fe, env, live::selection(e.kind, e.key));
     write_panels(fe, env);
+    fe.globe.provider_is_drop = e.kind == 3;
+    if e.kind == 3 {
+        custom_list::builder_selected(fe, env, e.key);
+    }
 }
 
 pub fn mode_name_key(game_mode: i64) -> Option<&'static str> {
@@ -318,6 +436,7 @@ pub fn activate(fe: &mut FrontEnd, env: &mut FeEnv, _view_model: &str) {
         env.values.set_str(0x32, t);
     }
     fe.globe.input = true;
+    fe.globe.custom_list_index = 0;
     fe.publish.extend(["dp_globe_data".into(), "dp_drop_overlay_data".into(), "dp_drop_metadata".into()]);
 }
 
@@ -328,6 +447,7 @@ pub fn activate_modes(fe: &mut FrontEnd, env: &mut FeEnv, _view_model: &str) {
 
 pub const DROP_INDICATOR_X: u16 = 0xB5;
 pub const DROP_INDICATOR_Y: u16 = 0xB6;
+pub const DROPSCREEN_FRIENDS_GEOCACHES: u16 = 0x83;
 
 #[cfg(test)]
 mod memory_tests {

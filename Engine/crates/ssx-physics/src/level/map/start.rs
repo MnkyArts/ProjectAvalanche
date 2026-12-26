@@ -111,7 +111,8 @@ pub fn map_start_after(
 ) -> Result<MapStart> {
     let w = &level.world;
     let (slot, rotation, mut rider) = start_rider(level)?;
-    let mut session = Session { event: EventManager::new(level.setup.clone()), ..Session::default() };
+    let stats = crate::stats::StatsStore::registered(w.tuning.executable);
+    let mut session = Session { event: EventManager::new(level.setup.clone()), stats, ..Session::default() };
     let mut gates = level.gates.clone();
     gates.reset(&mut session);
     let rotation = rotation.normalize();

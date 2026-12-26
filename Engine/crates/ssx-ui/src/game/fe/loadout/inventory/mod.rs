@@ -48,6 +48,7 @@ pub struct Record {
     pub rarity: i64,
     pub rider: u32,
     pub descriptions: [u32; 2],
+    pub wall_id: Option<u32>,
     pub key: u32,
     pub src: u8,
     pub kind: i64,
@@ -105,6 +106,7 @@ pub struct Inventory {
     pub last_drop: u32,
     pub recommend_first: bool,
     pub gear_by_perk: bool,
+    pub geotags: Option<ssx_assets::career::store::GeotagPrices>,
     pub new_items: [Vec<(u32, u8)>; KINDS + 1],
     pub owned_list: Vec<UiItem>,
     pub store_list: Vec<UiItem>,
@@ -147,6 +149,7 @@ impl Inventory {
             last_drop: 0,
             recommend_first: true,
             gear_by_perk: false,
+            geotags: None,
             new_items: Default::default(),
             owned_list: Vec::new(),
             store_list: Vec::new(),
@@ -184,7 +187,7 @@ impl Inventory {
             unk_gear_mask: self.gear_mask,
             required_gear: drop.map_or(0, DropInfo::required_gear),
             blocked: drop.map_or([false; KINDS], DropInfo::forced_kinds),
-            geotags_online: false,
+            geotags: self.geotags.clone(),
             rarity_floor: ssx_assets::career::switches::current().store_rarity_floor,
         }
     }

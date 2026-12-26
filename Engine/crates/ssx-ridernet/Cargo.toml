@@ -1,0 +1,23 @@
+[package]
+name = "ssx-ridernet"
+description = "RiderNet's client (port feature): requests to the project's RiderNet service on a worker thread over HTTPS, each a handle the game polls per frame, with the game's timeout, cancellation, the access token per request and the online state the game shows. No Bevy, no game crate."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+ssx-core.workspace = true
+ssx-ridernet-proto.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+ssx-https.workspace = true
+ureq = { workspace = true, features = ["rustls-no-provider"] }
+url.workspace = true
+zeroize.workspace = true
+getrandom.workspace = true
+
+[lints]
+workspace = true

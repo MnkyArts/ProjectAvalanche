@@ -120,6 +120,15 @@ pub fn ground_material(
 
 pub const GEOTAG_COLLECTED: (u32, &str) = (14683, "geotag_collected");
 
+pub const GEOTAG_PLACED: (u32, &str) = (24172, "geotag_placed");
+
+pub fn geotag_placements(session: &Session, seen: &mut usize) -> usize {
+    let n = session.geotags.as_ref().and_then(|g| g.placing.as_ref()).map_or(0, |p| p.placed as usize);
+    let new = n.saturating_sub(*seen);
+    *seen = n;
+    new
+}
+
 pub fn geotag_pickups(session: &Session, seen: &mut usize) -> usize {
     let n = session.geotags.as_ref().map_or(0, |g| g.result_list.len());
     let new = n.saturating_sub(*seen);

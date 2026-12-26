@@ -3,8 +3,11 @@ use super::*;
 impl Session {
     fn frame_head(&mut self, s: &mut RiderState, w: &World, race_start: bool, dt: f32) -> FrameHead {
         let sim_s = dt / TICKS_PER_SECOND;
-        let dt_s = LOOP_STEP_S;
+        let dt_s = self.loop_step_s;
         let mut head = FrameHead::default();
+        if let Some(g) = self.geotags.as_mut() {
+            g.manager_update(dt_s, s.traj);
+        }
         self.job_pass();
         if let Some(t) = self.tutorial.as_mut() {
             t.update(dt_s);
@@ -33,11 +36,11 @@ impl Session {
         if let Some(l) = self.survive.as_mut() {
             head.survive = l.update(s, w, &mut self.event, &effects, dt_s);
         }
-        self.recorder.feed(self.ui_ghost_clock_ms);
+        let feed_dt_s = self.recorder.feed(self.ui_ghost_clock_ms);
         let ready_loop = s.start.as_ref().and_then(|l| l.intro.as_ref()).is_some_and(|i| i.in_ready_loop());
         let gate = self.ghost_manager.update(race_start, ready_loop);
         if let Some(b) = self.bots.as_mut() {
-            b.step(s, race_start, sim_s);
+            b.step(s, race_start, sim_s, feed_dt_s, DT_TICKS * self.dilation);
             if let Some(g) = gate {
                 b.ready_gate = g;
             }
@@ -111,9 +114,10 @@ impl Session {
         }
         let head = self.frame.take().unwrap_or_default();
         let dt = DT_TICKS * self.dilation;
-        let pads = if self.pads_released { Pads::default() } else { pads };
+        let replaced = self.pads_replaced();
+        let pads = self.stepped_pads(pads);
         let (input, tricks, r2, pad) = (&pads.input, &pads.tricks, pads.r2, &pads.rewind);
-        if self.pads_released {
+        if replaced {
             s.grind.release_l2();
             s.wingsuit.pad_r1 = false;
             s.survival.oxygen_pad = crate::survival::OxygenPad::default();
@@ -130,6 +134,9 @@ impl Session {
         self.flow.force_descent_in_air = self.event.setup.force_descent_in_air;
         let sa_inputs = crate::rider::surface_analysis_inputs(s, w, dt);
         let r = self.manager.step(&mut self.buffer, s, w, pad, &ctx, dt);
+        if let Some(g) = self.geotags.as_mut() {
+            g.rewind_seen(r.active, r.speed);
+        }
         if let Some(slot) = self.buffer.terminated_slot() {
             self.camera.restore(slot);
         }
@@ -152,6 +159,9 @@ impl Session {
                 workers: self.workers.as_deref(),
             };
             let ev = step_with_trigger(s, w, input, tricks, r2, dt, x);
+            if ev.race_start {
+                self.heat_go = false;
+            }
             (ev.rider_dead, ev.race_start, ev.rider_land)
         } else {
             (s.attachment, s.pin) = (None, None);
@@ -214,13 +224,16 @@ impl Session {
             if let Some(b) = self.bots.as_mut() {
                 b.on_race_start();
             }
-            self.event.on_trigger_race_start(&mut self.timer);
+            self.score_manager_race_start();
             self.flow.track_finished = false;
             if let Some(t) = self.tombstones.as_mut() {
                 t.on_race_start();
             }
         }
         actors(self, s, dt);
+        if let Some(b) = self.bots.as_mut() {
+            b.after_scene(s);
+        }
         let f = &self.flow;
         let flags = RecordFlags {
             track_started: s.track_started,
@@ -240,6 +253,9 @@ impl Session {
         }
         self.recorder.sample(s.traj, s.score.score);
         if let Some(b) = self.bots.as_mut() {
+            if let Some(sp) = b.spawner.as_mut() {
+                sp.reference = s.traj;
+            }
             b.update_racers(bots::FADE_STEP_S, &self.event.racers);
         }
         if let Some(m) = &rider_dead {
@@ -275,6 +291,19 @@ impl Session {
         (rewinding, rewind_held): (bool, Option<f32>),
         paused: bool,
     ) -> EventUpdate {
+        if let Some(b) = self.bots.as_mut() {
+            b.track_pooled_entities();
+            if self.event.state == crate::event::EventState::Idle && b.spawner.is_some() {
+                b.collect_streamed_rivals(self.event.setup.head_to_head);
+                let slots: Vec<usize> = b.streamed_rival_slots().map(|(k, _)| k).collect();
+                self.event.racers.truncate(slots.last().map_or_else(|| b.first_free_racer_slot(), |&k| k + 1));
+                for k in slots {
+                    if let Some(r) = self.event.racers.get_mut(k) {
+                        *r = crate::event::RacerProgress::default();
+                    }
+                }
+            }
+        }
         let mut racers = self.bots.as_ref().map(|b| b.racers(w)).unwrap_or_default();
         for (r, &t) in racers.iter_mut().zip(&self.racer_end) {
             if let Some(r) = r {
@@ -372,13 +401,15 @@ impl Session {
             self.stats.rewound_out_of_death();
         }
         self.event_ended |= event.results;
-        if event.results {
+        if event.results && self.results_object {
             self.results_job.queue();
         }
         if event.results
             && let Some(t) = self.tombstones.as_mut()
         {
             t.on_run_ended();
+            let failed = self.event.result.as_ref().is_some_and(|r| r.failed);
+            t.leave_mark(inputs.descent, inputs.last_safe_ground, self.event.setup.course, !failed);
         }
         if event.finished || event.results {
             self.pads_released = true;
@@ -401,5 +432,15 @@ impl Session {
         }
         self.ui_rewind_count = self.manager.count.rewinds_left;
         event
+    }
+}
+
+impl Session {
+    pub(super) fn score_manager_race_start(&mut self) {
+        let loop_restart = self.event.state == crate::event::EventState::LoopRestart && self.event.round_over.is_none();
+        self.event.on_trigger_race_start(&mut self.timer);
+        if loop_restart {
+            self.racer_loops = self.event.loops;
+        }
     }
 }

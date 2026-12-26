@@ -1,5 +1,6 @@
 pub mod focus;
 pub mod look;
+pub mod unplaced;
 
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -47,6 +48,7 @@ pub struct Globe {
 pub struct RangeView {
     pub key: u32,
     pub name: String,
+    pub title: String,
     pub lon_lat: [f32; 2],
     pub shot: Shot,
     pub midground: u32,
@@ -65,6 +67,7 @@ pub struct RangeView {
 pub struct PeakView {
     pub key: u32,
     pub range: u32,
+    pub title: String,
     pub position: [f32; 3],
     pub shot_peak: Shot,
     pub shot_peak_wide: Shot,
@@ -104,6 +107,10 @@ pub struct GlobeData {
     pub midground_particles: BTreeMap<u32, Vec<ParticleFx>>,
     pub ui_drop_order: Vec<u32>,
     pub snowboards: Vec<(u32, String)>,
+    pub store_default: RangeView,
+    pub range_keys: std::collections::BTreeSet<u32>,
+    pub ge_points: BTreeMap<u32, [f32; 3]>,
+    pub map_refs: std::collections::BTreeSet<u32>,
 }
 
 #[derive(Clone, Debug)]
@@ -164,16 +171,13 @@ impl GlobeData {
             object: g.reference(0x610C_844D),
             name: g.text(0x7D8F_357D).unwrap_or_default(),
         };
-        let mut ranges = Vec::new();
-        for key in v.keys_of(CLASS_RANGE) {
+        let view = |key: u32| -> Result<(RangeView, u32)> {
             let r = v.rec(CLASS_RANGE, key)?;
-            if !range_node(r.reference(0x4963_5FFF)) {
-                continue;
-            }
             let ll = r.vector(0x5A70_806E).unwrap_or_default();
-            ranges.push(RangeView {
+            let view = RangeView {
                 key,
                 name: v.name("range", key),
+                title: r.text(0x4A54_73B5).unwrap_or_default(),
                 lon_lat: [ll.first().copied().unwrap_or(0.0), ll.get(1).copied().unwrap_or(0.0)],
                 shot: Shot {
                     offset: v3(r.vector(0xE423_D1BB)),
@@ -191,8 +195,18 @@ impl GlobeData {
                 postfx_dd: postfx_name(&v, r.reference(0x869A_E05C)),
                 unk_offset: v3(r.vector(0x4571_CCE8)),
                 drop_scale: r.float(0xC5A9_AF41).unwrap_or(0.0),
-            });
+            };
+            Ok((view, r.reference(0x4963_5FFF)))
+        };
+        let range_keys = v.keys_of(CLASS_RANGE);
+        let mut ranges = Vec::new();
+        for &key in &range_keys {
+            let (r, globe_reference) = view(key)?;
+            if range_node(globe_reference) {
+                ranges.push(r);
+            }
         }
+        let store_default = view(fnv1(b"default"))?.0;
         let mut peaks = Vec::new();
         for key in v.keys_of(CLASS_PEAK) {
             let p = v.rec(CLASS_PEAK, key)?;
@@ -205,6 +219,7 @@ impl GlobeData {
             peaks.push(PeakView {
                 key,
                 range: p.reference(0xAB6B_2547),
+                title: p.text(0x4785_FF31).unwrap_or_default(),
                 position: v3(p.vector(fnv1(b"position"))),
                 shot_peak: shot(0xBD46_56E0, 0xBAD1_AEA6, 0xBD23_C427),
                 shot_peak_wide: shot(0x9746_39E4, 0x8ECD_EEEA, 0x970E_8CEB),
@@ -254,7 +269,26 @@ impl GlobeData {
         }
         let capacity = schema_class(big_root, CLASS_UI_DROP)?.map_or(0, |c| c.unk_collection_capacity);
         let ui_drop_order = focus::class_order(&v.keys_of(CLASS_UI_DROP), capacity);
-        let mut out = GlobeData { globe, ranges, peaks, drops, ui_drop_order, ..Default::default() };
+        let mut ge_points = BTreeMap::new();
+        for key in v.keys_of(super::data::CLASS_GE_DROP) {
+            ge_points.insert(key, v3(v.rec(super::data::CLASS_GE_DROP, key)?.vector(0xBD7C_27D4)));
+        }
+        let mut map_refs = std::collections::BTreeSet::new();
+        for &key in &v.map_events {
+            map_refs.insert(v.rec(CLASS_UI_DROP, key)?.reference(0xB9C2_CFC5));
+        }
+        let mut out = GlobeData {
+            globe,
+            ranges,
+            peaks,
+            drops,
+            ui_drop_order,
+            store_default,
+            range_keys: range_keys.into_iter().collect(),
+            ge_points,
+            map_refs,
+            ..Default::default()
+        };
         out.load_ge(big_root)?;
         let mut names: Vec<&str> = vec![out.globe.postfx.as_str()];
         names.extend(out.ranges.iter().flat_map(|r| [r.postfx.as_str(), r.postfx_dd.as_str()]));

@@ -1,5 +1,6 @@
 use super::*;
 
+#[derive(Clone)]
 pub struct NodeInst {
     pub node: usize,
     pub subject: Option<Box<dyn Controller>>,
@@ -11,6 +12,7 @@ pub struct NodeInst {
 
 static NODE_SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
+#[derive(Clone)]
 pub struct SfInst {
     pub ctrl: CtrlId,
     pub current: Box<NodeInst>,
@@ -325,6 +327,9 @@ impl SfInst {
 }
 
 impl Controller for SfInst {
+    fn clone_box(&self) -> Box<dyn Controller> {
+        Box::new(self.clone())
+    }
     fn update(&mut self, env: &Env, gs: &mut GameState, mut dt: f32) {
         self.taken.clear();
         let first = std::mem::replace(&mut self.first, false);

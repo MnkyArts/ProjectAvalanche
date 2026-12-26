@@ -20,7 +20,8 @@ use bevy::render::storage::ShaderBuffer;
 use bevy::shader::ShaderRef;
 use ssx_assets::anim_db::AssetDb;
 use ssx_assets::ghosts::{
-    EXPLORE_GHOST_TINT, GhostAnimation, GhostModel, GhostPose, GhostReplay, GhostRig, MEDAL_LABELS, tint_rgba,
+    EXPLORE_GHOST_TINT, GhostAnimation, GhostModel, GhostPlayback, GhostPose, GhostReplay, GhostRig, MEDAL_LABELS,
+    tint_rgba,
 };
 use ssx_assets::texture_slots::{GHOST_EFFECT, GHOST_TEXTURE};
 use ssx_physics::event::{Course, EventType};
@@ -450,16 +451,15 @@ pub fn load_level(
     for (r, _) in &loaded.rivals {
         let h = &r.replay.header;
         info!(
-            "ghost {}: {} by {} (build {}, gear {:#x}), value {}, {} samples over {:.2} s ({} rejected)",
+            "ghost {}: {} by {} (build {}, gear {:#x}), value {}, {} samples over {:.2} s",
             r.short(),
             r.replay.id,
             h.gamertag,
             h.build,
             h.gear_flags,
             r.value,
-            r.replay.times.len(),
-            r.replay.duration(),
-            r.replay.rejected
+            r.replay.posi.times.len(),
+            r.replay.duration()
         );
     }
     for p in &loaded.hologram.model.problems {
@@ -473,6 +473,30 @@ struct GhostEntity {
     anim: GhostAnimation,
     root: Entity,
     nodes: Vec<Entity>,
+    play: GhostPlayback,
+    played: f32,
+    split_at: [Option<f32>; ssx_physics::event::SPLITS],
+    split: i32,
+}
+
+impl GhostEntity {
+    fn play_to(&mut self, t: f32, course: Option<Course>) {
+        if t < self.played {
+            self.play = GhostPlayback::running(&self.rival.replay);
+            (self.split_at, self.split) = ([None; ssx_physics::event::SPLITS], -1);
+        }
+        self.play.update_at(&self.rival.replay, t);
+        self.played = t;
+        if let (Some(c), Some(p)) = (course, self.play.position().filter(|_| self.play.playing())) {
+            let k = c.split_index(p[1]);
+            if self.split < k {
+                self.split = k;
+                if let Some(at) = usize::try_from(k).ok().and_then(|k| self.split_at.get_mut(k)) {
+                    *at = Some(t);
+                }
+            }
+        }
+    }
 }
 
 #[derive(Resource)]
@@ -601,7 +625,9 @@ fn spawn(
                 ChildOf(root),
             ));
         }
-        list.push(GhostEntity { rival, anim, root, nodes });
+        let play = GhostPlayback::running(&rival.replay);
+        let (split_at, split) = ([None; ssx_physics::event::SPLITS], -1);
+        list.push(GhostEntity { rival, anim, root, nodes, play, played: 0.0, split_at, split });
     }
     followed.add("ghost holograms", &hook, drawn);
     commands.insert_resource(Ghosts {
@@ -680,7 +706,7 @@ impl Ghosts {
         Some((newest - run.advance * behind).max(0.0))
     }
 
-    pub fn drawn(&self, t: Option<f32>) -> Vec<(u64, Vec3)> {
+    pub fn drawn(&mut self, t: Option<f32>) -> Vec<(u64, Vec3)> {
         if t.is_none()
             && self.riding
             && let Some((at, _)) = self.idle_at
@@ -688,12 +714,13 @@ impl Ghosts {
             return self.list.iter().map(|e| (u64::from(e.rival.replay.id), at)).collect();
         }
         let shown = t.unwrap_or(0.0);
+        let course = self.course;
         self.list
-            .iter()
-            .filter(|e| !e.rival.replay.finished(shown))
-            .map(|e| {
-                let p = e.rival.replay.pose(shown).trajectory_position;
-                (u64::from(e.rival.replay.id), Vec3::from_array(p))
+            .iter_mut()
+            .filter_map(|e| {
+                e.play_to(shown, course);
+                let p = e.play.pose(&e.rival.replay).filter(|_| e.play.playing())?.trajectory_position;
+                Some((u64::from(e.rival.replay.id), Vec3::from_array(p)))
             })
             .collect()
     }
@@ -717,6 +744,7 @@ fn update(
     {
         g.idle_at = ssx_physics::levelstart::offset_level_start(ride.world(), p).map(|o| (o, q));
     }
+    let course = g.course;
     for e in &mut g.list {
         if t.is_none()
             && g.riding
@@ -737,15 +765,12 @@ fn update(
             }
             continue;
         }
-        let shown = t.unwrap_or(0.0);
-        let visible = !e.rival.replay.finished(shown);
+        e.play_to(t.unwrap_or(0.0), course);
+        let visible = e.play.playing();
         if let Ok(mut v) = visibility.get_mut(e.root) {
             *v = if visible { Visibility::Inherited } else { Visibility::Hidden };
         }
-        if !visible {
-            continue;
-        }
-        let pose = e.rival.replay.pose(shown);
+        let Some(pose) = e.play.pose(&e.rival.replay).filter(|_| visible) else { continue };
         let axe = if t.is_some() && e.rival.replay.header.gear_flags & 2 != 0 { 1.0 } else { 0.0 };
         let records = ghost_records(&mut e.anim, &g.info, &pose, dt_ticks, axe);
         for (&entity, r) in e.nodes.iter().zip(&records) {
@@ -768,19 +793,12 @@ fn hud_line(g: &Ghosts, t: Option<f32>, ride: Option<&crate::ride::Ride>) -> Str
         .map(|e| {
             let r = &e.rival;
             let value = if race { clock(r.value) } else { r.value.to_string() };
-            let shown = t.unwrap_or(0.0);
-            let state = if r.replay.finished(shown) {
-                "gone".to_string()
-            } else {
-                let y = r.replay.position(shown)[1];
-                course.map_or(format!("y {y:.0}"), |c| format!("{:.0}%", 100.0 * c.progress(y)))
+            let state = match e.play.position().filter(|_| e.play.playing()) {
+                None => "gone".to_string(),
+                Some(p) => course.map_or(format!("y {:.0}", p[1]), |c| format!("{:.0}%", 100.0 * c.progress(p[1]))),
             };
             let gap = split
-                .zip(course)
-                .and_then(|((k, ms), c)| {
-                    let h = c.splits()[usize::try_from(k).ok()?];
-                    r.replay.time_below(h).map(|tg| ms as f32 / 1000.0 - tg)
-                })
+                .and_then(|(k, ms)| Some(ms as f32 / 1000.0 - (*e.split_at.get(usize::try_from(k).ok()?)?)?))
                 .map_or(String::new(), |d| format!(" {:+.2} s", d));
             format!("{} {value} {state}{gap}", r.short())
         })

@@ -212,9 +212,9 @@ impl GameUi {
             .collect()
     }
 
-    // PORT(choice): a stopped movie's subscriptions under its view's container are dropped (the data store keeps one
-    // per path and name, `DataStore::subscribe`, so the view loaded again at those paths would not get its first
-    // publish); the console's views always run their `Terminate`.
+    // PORT(choice): a stopped movie's subscriptions under its view's container are dropped (its clips are gone, and the
+    // data store would go on delivering their objects to paths that answer no `Publish`); the console's views always
+    // run their `Terminate`.
     fn drop_subscribers(&mut self, vm: &mut Vm, lib: &mut Library, player: &mut Player, container: &str) -> usize {
         let dimmer = super::fe::user::DP_DIMMER;
         let path = self.store.subscribers.iter().find(|s| s.dp == dimmer && under(&s.path, container));
@@ -283,6 +283,9 @@ impl GameUi {
         for (view, part, clip) in views {
             let dropped = self.drop_subscribers(vm, lib, player, &clip);
             self.hud.view_gone(Some(&clip));
+            if let Some(front) = self.fe.as_mut() {
+                super::fe::raceresults::leaderboard_view_gone(front, Some(&clip));
+            }
             let phase = self.view_phase(&view);
             let what = match plan(phase, part) {
                 Plan::Nothing => "its load is still to come".to_string(),
@@ -336,10 +339,9 @@ impl GameUi {
 }
 
 fn drop_under(store: &mut DataStore, input: &mut InputProvider, container: &str) -> usize {
-    let before = store.subscribers.len() + input.subscribers.len();
-    store.subscribers.retain(|s| !under(&s.path, container));
+    let before = input.subscribers.len();
     input.subscribers.retain(|p| !under(p, container));
-    before - store.subscribers.len() - input.subscribers.len()
+    store.retain_subscriptions(|p| !under(p, container)) + before - input.subscribers.len()
 }
 
 mod dimmer;

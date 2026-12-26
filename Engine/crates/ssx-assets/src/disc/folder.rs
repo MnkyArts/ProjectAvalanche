@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 use ssx_content::hash::{ContentHash, ContentIndex};
 
-use super::setup::{ARCHIVES, MOVIE_DIR, big_root, marker, safe_relative};
+use super::setup::{ARCHIVES, EXECUTABLE_ROW, MARKER_EXECUTABLE, MOVIE_DIR, big_root, marker, safe_relative};
 
 pub const INDEX_FILE: &str = "content.tsv";
 // PORT(choice): 32 MiB, 17 times the index of the one pressing measured (12 928 rows, 1 879 517 bytes; its longest path
@@ -16,6 +16,7 @@ pub const MAX_INDEX_BYTES: u64 = 32 << 20;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum State {
     Complete { marked: bool, files: usize },
+    NoExecutable { files: usize },
     Missing,
     Unfinished,
     NoMovies,
@@ -28,17 +29,18 @@ pub enum State {
 
 impl State {
     pub fn playable(&self) -> bool {
-        matches!(self, State::Complete { .. } | State::NoIndex | State::IndexDamaged(_))
+        matches!(self, State::Complete { .. } | State::NoExecutable { .. } | State::NoIndex | State::IndexDamaged(_))
     }
 
     pub fn is_complete(&self) -> bool {
-        matches!(self, State::Complete { .. })
+        matches!(self, State::Complete { .. } | State::NoExecutable { .. })
     }
 
     pub fn needs_repair(&self) -> bool {
         matches!(
             self,
             State::NoMovies
+                | State::NoExecutable { .. }
                 | State::NoIndex
                 | State::IndexDamaged(_)
                 | State::MarkerDamaged(_)
@@ -54,6 +56,11 @@ impl fmt::Display for State {
             State::Complete { marked: false, files } => {
                 write!(f, "an archive tree without a setup marker ({files} files in its content index)")
             }
+            State::NoExecutable { files } => write!(
+                f,
+                "set up by an earlier version: no copy of default.xex, the achievements' table ({files} files in its \
+                 content index)"
+            ),
             State::Missing => f.write_str("not set up"),
             State::Unfinished => f.write_str("its setup has not finished"),
             State::NoMovies => f.write_str("set up by an earlier version: no movies and no content index"),
@@ -132,6 +139,10 @@ pub fn check(data: &Path) -> Folder {
     if !marker["movies"].is_object() {
         return only(State::MarkerDamaged("complete, without the movies".into()));
     }
+    let executable = &marker[MARKER_EXECUTABLE];
+    if !executable.is_null() && !executable.is_object() {
+        return only(State::MarkerDamaged(format!("its {MARKER_EXECUTABLE} is no record")));
+    }
     let recorded = &marker["content_index"];
     if recorded.is_null() {
         return only(State::NoIndex);
@@ -140,11 +151,30 @@ pub fn check(data: &Path) -> Folder {
         Ok(r) => r,
         Err(why) => return only(State::MarkerDamaged(why)),
     };
-    match read_index(data) {
+    let folder = match read_index(data) {
         Ok(Some(text)) => verified(data, &text, Some(&recorded)),
-        Ok(None) => only(State::IndexDamaged(format!("{INDEX_FILE} is missing"))),
-        Err(why) => only(State::IndexDamaged(why)),
-    }
+        Ok(None) => return only(State::IndexDamaged(format!("{INDEX_FILE} is missing"))),
+        Err(why) => return only(State::IndexDamaged(why)),
+    };
+    let Folder { state, index } = folder;
+    let state = match (state, &index) {
+        (State::Complete { marked, files }, Some(rows)) => {
+            match (executable.is_object(), rows.entries.contains_key(EXECUTABLE_ROW)) {
+                (true, true) => State::Complete { marked, files },
+                (false, false) => State::NoExecutable { files },
+                (true, false) => {
+                    return only(State::MarkerDamaged(format!("its {MARKER_EXECUTABLE} is not in {INDEX_FILE}")));
+                }
+                (false, true) => {
+                    return only(State::MarkerDamaged(format!(
+                        "{EXECUTABLE_ROW} is in {INDEX_FILE} without its record"
+                    )));
+                }
+            }
+        }
+        (state, _) => state,
+    };
+    Folder { state, index }
 }
 
 pub fn state(data: &Path) -> State {
@@ -344,6 +374,9 @@ pub fn setup_path(path: &str) -> bool {
     if let Some(rest) = path.strip_prefix("big/") {
         let Some((archive, member)) = rest.split_once('/') else { return false };
         return ARCHIVES.contains(&archive) && safe_relative(member).is_some();
+    }
+    if path == EXECUTABLE_ROW {
+        return true;
     }
     if let Some(rest) = path.strip_prefix("disc/") {
         let lower = rest.to_ascii_lowercase();

@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 const VAR: &str = "CARGO_MANIFEST_DIR";
 
 const TEST_MODULES: &[(&str, usize)] = &[
-    ("crates/ssx-assets/src/content/modtool/m6.rs", 1),
+    ("crates/ssx-modtool/src/content/modtool/m6.rs", 1),
     ("crates/ssx-ui/src/game/fe/ava/credits.rs", 2),
     ("apps/avalanche-server/src/data/manifest.rs", 1),
 ];

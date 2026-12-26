@@ -439,5 +439,5 @@ pub fn drawn_stage_bounds(player: &Player, lib: &Library, id: InstanceId) -> Rec
     if b.is_empty() { b } else { b.transform(&player.drawn_matrix(id)) }
 }
 
-#[cfg(test)]
-pub(crate) mod tests;
+#[cfg(any(test, feature = "test-support"))]
+pub mod tests;

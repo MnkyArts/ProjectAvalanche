@@ -301,12 +301,7 @@ impl Ctx<'_> {
         self.set_display_geometry(id, prop, v);
     }
 
-    pub(crate) fn text_info_translation(
-        &mut self,
-        id: InstanceId,
-        x: Option<f64>,
-        y: Option<f64>,
-    ) -> Option<(f32, f32)> {
+    pub fn text_info_translation(&mut self, id: InstanceId, x: Option<f64>, y: Option<f64>) -> Option<(f32, f32)> {
         let b = self.player.text_state(id)?.bounds;
         let g = self.player.ensure_geom(id)?;
         let m = self.player.get(id)?.matrix;
@@ -318,7 +313,7 @@ impl Ctx<'_> {
         Some((tx * 0.05f32, ty * 0.05f32))
     }
 
-    pub(crate) fn set_text_info_translation(&mut self, id: InstanceId, t: (Option<f32>, Option<f32>)) {
+    pub fn set_text_info_translation(&mut self, id: InstanceId, t: (Option<f32>, Option<f32>)) {
         for (prop, v) in [("_x", t.0), ("_y", t.1)] {
             let Some(v) = v.map(f64::from) else { continue };
             if v.is_nan() {

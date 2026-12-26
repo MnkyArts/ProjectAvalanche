@@ -703,6 +703,7 @@ dependencies = [
  "ssx-formats",
  "ssx-install",
  "ssx-modindex",
+ "ssx-modtool",
  "ssx-net-lan",
  "ssx-update",
  "ssx-winres",
@@ -808,6 +809,7 @@ dependencies = [
  "ssx-core",
  "ssx-files",
  "ssx-gameplay",
+ "ssx-modtool",
  "ssx-net",
  "ssx-net-join",
  "ssx-net-lan",
@@ -8917,12 +8919,12 @@ dependencies = [
  "png",
  "serde",
  "serde_json",
+ "ssx-config",
  "ssx-content",
  "ssx-core",
  "ssx-files",
  "ssx-formats",
  "ssx-lua",
- "ssx-movie",
  "ssx-rules",
  "toml",
  "windows-sys 0.61.2",
@@ -8941,6 +8943,7 @@ dependencies = [
  "ssx-core",
  "ssx-files",
  "ssx-formats",
+ "ssx-modtool",
  "ssx-winres",
 ]
 
@@ -8968,6 +8971,7 @@ dependencies = [
  "ssx-formats",
  "ssx-gameplay",
  "ssx-lua",
+ "ssx-modtool",
  "ssx-movie",
  "ssx-net",
  "ssx-net-join",
@@ -8981,6 +8985,17 @@ dependencies = [
  "wgpu-naga-bridge",
  "windows-sys 0.61.2",
  "winit",
+]
+
+[[package]]
+name = "ssx-config"
+version = "0.5.0-dev"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "ssx-content",
+ "ssx-core",
+ "ssx-files",
 ]
 
 [[package]]
@@ -9071,6 +9086,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "ssx-gfx"
+version = "0.5.0-dev"
+dependencies = [
+ "anyhow",
+ "harfrust",
+ "icu_properties",
+ "icu_segmenter",
+ "serde_json",
+ "ssx-content",
+ "ssx-core",
+ "ssx-formats",
+]
+
+[[package]]
 name = "ssx-install"
 version = "0.5.0-dev"
 dependencies = [
@@ -9108,6 +9137,27 @@ dependencies = [
  "serde_json",
  "ssx-core",
  "url",
+]
+
+[[package]]
+name = "ssx-modtool"
+version = "0.5.0-dev"
+dependencies = [
+ "anyhow",
+ "cap-fs-ext",
+ "cap-std",
+ "png",
+ "serde",
+ "serde_json",
+ "ssx-assets",
+ "ssx-content",
+ "ssx-core",
+ "ssx-files",
+ "ssx-formats",
+ "ssx-lua",
+ "ssx-movie",
+ "ssx-rules",
+ "toml",
 ]
 
 [[package]]
@@ -9292,9 +9342,6 @@ name = "ssx-ui"
 version = "0.5.0-dev"
 dependencies = [
  "anyhow",
- "harfrust",
- "icu_properties",
- "icu_segmenter",
  "png",
  "serde_json",
  "ssx-assets",
@@ -9302,6 +9349,7 @@ dependencies = [
  "ssx-core",
  "ssx-files",
  "ssx-formats",
+ "ssx-gfx",
  "ssx-lua",
  "ssx-net-join",
  "ssx-net-proto",

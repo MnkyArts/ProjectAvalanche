@@ -125,7 +125,7 @@ pub fn disc_track_drops(big_root: &Path, track: &str) -> Result<Vec<Drop>> {
     })
 }
 
-pub(crate) fn preset(db: &Db, key: u32, postfx: Option<&str>) -> Result<LightingPreset> {
+pub fn preset(db: &Db, key: u32, postfx: Option<&str>) -> Result<LightingPreset> {
     let mut name = db.collection_name(key);
     if let Some(base) = postfx.and_then(|p| p.strip_suffix("_postfx")) {
         let candidates = [format!("{base}_lighting"), format!("{base}_pre_lighting")];

@@ -33,7 +33,7 @@ impl std::fmt::Debug for FrontScripts {
 
 impl FrontScripts {
     pub fn read(files: &dyn FileSource) -> Option<FrontScripts> {
-        let content = files.content()?;
+        let content = crate::sources::content_of(files)?;
         if !content.frontend_overridden() {
             return None;
         }

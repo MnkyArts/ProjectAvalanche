@@ -105,7 +105,7 @@ impl GameUi {
             let path = lib.movie(stop.movie).path.clone();
             let line = match lib.origin(stop.movie).cloned() {
                 Some(o) => {
-                    if let Some(content) = lib.files().content() {
+                    if let Some(content) = crate::sources::content_of(lib.files()) {
                         content.refuse_movie(&o.id, &o.source, &stop.why);
                     }
                     let key = format!("{}{path}", crate::fs::FE_ROOT);

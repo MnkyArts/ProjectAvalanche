@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use clap::Subcommand;
 use clap::builder::TypedValueParser;
-use ssx_assets::content::modtool::{DEFAULT_TEMPLATE, TEMPLATES, Template};
+use ssx_modtool::content::modtool::{DEFAULT_TEMPLATE, TEMPLATES, Template};
 
 fn template_parser() -> impl TypedValueParser<Value = Template> {
     clap::builder::PossibleValuesParser::new(
@@ -207,8 +207,8 @@ pub enum ModCommand {
     },
 }
 
-fn print_findings(dir: &Path, report: &ssx_assets::content::modtool::check::Report) -> usize {
-    use ssx_assets::content::modtool::report;
+fn print_findings(dir: &Path, report: &ssx_modtool::content::modtool::check::Report) -> usize {
+    use ssx_modtool::content::modtool::report;
     for f in &report.checked.findings {
         println!("{}", report::human_line(dir, f));
     }
@@ -226,7 +226,7 @@ impl ModCommand {
 }
 
 pub fn run_mod(command: ModCommand) -> Result<()> {
-    use ssx_assets::content::modtool::{self, check};
+    use ssx_modtool::content::modtool::{self, check};
     let app = if command.writes_app_folder() {
         ssx_assets::app_folder::checked()
     } else {

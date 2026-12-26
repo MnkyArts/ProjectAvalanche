@@ -129,7 +129,7 @@ pub fn diagnostic(d: &Declared, i: usize, why: &str) -> String {
 }
 
 impl GameContent {
-    pub(in crate::content) fn disc_index_has(&self, id: &ContentId) -> bool {
+    pub fn disc_index_has(&self, id: &ContentId) -> bool {
         if id.namespace() != BASE_NAMESPACE {
             return false;
         }
@@ -141,7 +141,7 @@ impl GameContent {
         }
     }
 
-    pub(in crate::content) fn warm_recipes(&self, declared: &[Declared]) {
+    pub fn warm_recipes(&self, declared: &[Declared]) {
         let named = declared.iter().flat_map(|d| d.renders.iter().flat_map(named_ids));
         let kinds: BTreeSet<Kind> = named.filter(|id| id.namespace() == BASE_NAMESPACE).map(ContentId::kind).collect();
         if kinds.iter().any(|k| RIDER_KINDS.contains(k)) {

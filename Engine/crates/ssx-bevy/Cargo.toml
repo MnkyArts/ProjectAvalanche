@@ -12,6 +12,7 @@ doctest = false
 
 [features]
 shader-check = ["wgpu/noop", "wgpu/wgsl"]
+preview-server = ["dep:ssx-modtool"]
 net = ["dep:ssx-net", "dep:ssx-net-proto", "dep:ssx-net-join", "dep:ssx-gameplay", "ssx-ui/net", "ssx-script?/wire"]
 scripts = ["dep:ssx-script", "dep:toml", "dep:rfd", "dep:ssx-net-proto", "ssx-script/wire", "dep:ssx-gameplay"]
 
@@ -68,6 +69,7 @@ ssx-net-proto = { workspace = true, optional = true }
 ssx-net-join = { workspace = true, optional = true }
 ssx-gameplay = { workspace = true, optional = true }
 ssx-script = { workspace = true, optional = true }
+ssx-modtool = { workspace = true, optional = true }
 toml = { workspace = true, optional = true }
 rfd = { workspace = true, optional = true }
 

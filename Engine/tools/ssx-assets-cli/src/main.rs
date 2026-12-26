@@ -864,7 +864,7 @@ fn run() -> Result<()> {
                 ssx_assets::content::data::simid::run_sim_id(&data_dir(data), &track, &drop, policy, !no_mods, rows)?
             }
             ContentCommand::Schema { kind, data, list, format } => {
-                use ssx_assets::content::modtool::schema;
+                use ssx_modtool::content::modtool::schema;
                 let json = matches!(format, mod_cli::FormatArg::Json);
                 match (list, kind) {
                     (true, _) if json => println!("{}", serde_json::to_string_pretty(&schema::list_json())?),

@@ -1,5 +1,5 @@
 mod binding;
-pub(crate) use binding::binding_paths;
+pub use binding::binding_paths;
 mod gear;
 mod outfit;
 

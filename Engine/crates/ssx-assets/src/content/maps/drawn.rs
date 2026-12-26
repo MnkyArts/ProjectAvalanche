@@ -7,6 +7,16 @@ use crate::landscape::terrain_material::TerrainMaterial;
 use crate::track_objects::TrackMidground;
 
 pub use crate::texture_slots::TERRAIN_EFFECT;
+
+fn tracks(big: &std::path::Path) -> Vec<String> {
+    let mut out: Vec<String> = std::fs::read_dir(big.join("cache1/data/xenon/attribdb"))
+        .map(|d| {
+            d.flatten().filter_map(|e| e.file_name().to_str()?.strip_suffix("_track.vlt").map(str::to_string)).collect()
+        })
+        .unwrap_or_default();
+    out.sort();
+    out
+}
 pub const MAX_LISTED_MAPS: usize = 256;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -100,7 +110,7 @@ impl GameContent {
         let names = records.names().map_err(anyhow::Error::msg)?;
         let &(_, key) =
             names.by_id.get(lighting).with_context(|| format!("{lighting}: no lighting preset of the disc"))?;
-        for track in super::super::modtool::tracks::tracks(self.big_root()) {
+        for track in tracks(self.big_root()) {
             let drops = crate::track_lighting::load_track_drops(self.big_root(), &track)?;
             if let Some(d) = drops.iter().find(|d| d.lighting_key == Some(key)) {
                 return Ok(d.postfx.clone());

@@ -2,8 +2,8 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use clap::Subcommand;
-use ssx_assets::content::modtool::texture::{check, decode};
 use ssx_content::texture::TextureKind;
+use ssx_modtool::content::modtool::texture::{check, decode};
 
 use crate::mod_cli::FormatArg;
 

@@ -6,6 +6,7 @@ pub mod game_mode;
 pub mod level;
 pub mod live;
 pub mod perf;
+#[cfg(feature = "preview-server")]
 pub mod preview_server;
 #[cfg(any(feature = "net", feature = "scripts"))]
 pub mod relaunch;

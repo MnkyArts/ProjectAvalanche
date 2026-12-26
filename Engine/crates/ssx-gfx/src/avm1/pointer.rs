@@ -299,7 +299,7 @@ impl Ctx<'_> {
 // whose mouse index is not below the count — so the disc's 15 debug `Mouse` listeners never wrote `_xmouse, _ymouse`
 // into their Arial field `mMousePos` (drawn as missing glyphs' boxes: issue #143) and the boot logo's `mcNextButton`
 // never took a click; the game's screens take the pointer through the pad's presses.
-pub(crate) fn reaches(player: &Player, id: InstanceId) -> bool {
+pub fn reaches(player: &Player, id: InstanceId) -> bool {
     player.get(id).is_some_and(|i| i.owner.is_some())
 }
 

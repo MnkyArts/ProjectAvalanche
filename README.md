@@ -346,10 +346,13 @@ The Rust workspace is in `Engine/`:
 | `crates/ssx-files` | the files the programs write, replaced whole or not at all across a crash or a power cut: a partial file synced, renamed over the old one, the folder synced |
 | `crates/ssx-formats` | parsers for the disc's file formats |
 | `crates/ssx-assets` | the game data: extraction from the disc image and conversion |
+| `crates/ssx-config` | shared settings: port options, `settings.json`, display settings, mod menu records |
+| `crates/ssx-modtool` | the mod tooling split out of `ssx-assets`: package checks, templates, packing, installation and reports |
 | `crates/ssx-physics` | the collision world and the rider's physics |
 | `crates/ssx-rules` | the game's rules data for the simulation and the dedicated server: the tracks' vault records, placements, locators and trigger volumes, the riders' tuning, the events and the trick table |
 | `crates/ssx-lua` | a Lua 5.1 implementation for the game's scripts |
 | `crates/ssx-ui` | the Scaleform player: the menus and the HUD |
+| `crates/ssx-gfx` | the Scaleform GFx drawing core split out of `ssx-ui`: movies, display list, timelines, tessellation, fonts and the ActionScript 2 VM |
 | `crates/ssx-bevy` | the game on Bevy: rendering, audio, the game shell |
 | `crates/ssx-content` | the content system for mods: content ids, the layered registry, package manifests (`resource.toml`), record patches, the packages' checks |
 | `crates/ssx-movie` | the mods' movies: AV1 pictures through rav1d or macOS VideoToolbox in the sandboxed `avalanche-movie` helper, Vorbis sound through symphonia, read by `ssx-content`'s WebM reader |

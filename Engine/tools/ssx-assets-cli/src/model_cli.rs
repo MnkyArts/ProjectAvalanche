@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use anyhow::Result;
 use clap::Subcommand;
-use ssx_assets::content::modtool::model_info::{self, Request, Use};
+use ssx_modtool::content::modtool::model_info::{self, Request, Use};
 
 use crate::mod_cli::FormatArg;
 

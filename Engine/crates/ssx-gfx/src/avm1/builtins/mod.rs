@@ -11,9 +11,9 @@ use super::object::{Func, FuncCode, Heap, Kind, NativeFn, ObjId, Object, Propert
 use super::value::{Str, Value, to_int32};
 use super::{Ctx, Fault, Interval, Protos};
 
-pub(crate) type R = Result<Value, Fault>;
+pub type R = Result<Value, Fault>;
 
-pub(crate) fn arg(args: &[Value], i: usize) -> Value {
+pub fn arg(args: &[Value], i: usize) -> Value {
     args.get(i).cloned().unwrap_or_default()
 }
 

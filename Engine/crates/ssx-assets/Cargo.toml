@@ -22,11 +22,10 @@ pipeline = [
     "ssx-files/cap-std",
 ]
 shader = ["pipeline", "ssx-content/shader"]
-movie-decode = ["pipeline", "dep:ssx-movie"]
 
 [dependencies]
+ssx-config.workspace = true
 ssx-content = { workspace = true, optional = true }
-ssx-movie = { workspace = true, optional = true }
 ssx-formats.workspace = true
 ssx-files = { workspace = true, features = ["formats"] }
 cap-std = { workspace = true, optional = true }

@@ -540,7 +540,7 @@ impl Library {
         for pf in content.package_fonts() {
             let mut font = pf.font.font.clone();
             match &pf.replaces {
-                Some(lib) if lib.region == region => font.name = lib.name.clone(),
+                Some((r, n)) if r == region => font.name = n.clone(),
                 Some(_) => continue,
                 None => font.name = pf.id.as_str().to_string(),
             }

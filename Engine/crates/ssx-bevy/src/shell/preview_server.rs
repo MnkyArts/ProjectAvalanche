@@ -9,10 +9,10 @@ use bevy::app::PluginsState;
 use bevy::prelude::*;
 use bevy::tasks::{AsyncComputeTaskPool, Task, block_on, poll_once};
 use serde_json::Value;
-use ssx_assets::content::modtool::preview::{
+use ssx_content::check::{Finding, Severity};
+use ssx_modtool::content::modtool::preview::{
     self as protocol, Draw, Drawn, Light, Line, Lines, OutDir, Parsed, Prepared, Request, Session,
 };
-use ssx_content::check::{Finding, Severity};
 
 use crate::model_view::preview::{PreviewDraw, PreviewLight, PreviewSpec};
 use crate::model_view::{ModelViews, RenderId};

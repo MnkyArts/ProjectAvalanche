@@ -744,14 +744,6 @@ mod tests {
     }
 
     #[test]
-    fn content_schema_lists_every_vault_kind() {
-        let listed: Vec<&str> = crate::content::modtool::schema::KINDS.iter().map(|k| k.name).collect();
-        for k in VaultKind::ALL {
-            assert!(listed.contains(&k.as_str()), "{}", k.as_str());
-        }
-    }
-
-    #[test]
     fn adds_are_refused_with_the_games_reason() {
         let id = |k: VaultKind| ContentId::new("mymod", Kind::Vault(k), "new").unwrap();
         assert!(added_why(&id(VaultKind::BotCatchup)).contains("fixed keys"));

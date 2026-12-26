@@ -80,7 +80,7 @@ fn files(root: &Path) -> Vec<(String, Vec<u8>)> {
 }
 
 fn package(root: &Path, name: &str, version: &str) -> Vec<u8> {
-    use ssx_assets::content::modtool::{Template, new_package};
+    use ssx_modtool::content::modtool::{Template, new_package};
     let dir = new_package(name, Template::Shader, root, Path::new("")).expect("the template");
     let manifest = dir.join(ssx_content::manifest::MANIFEST_FILE);
     let text = std::fs::read_to_string(&manifest).expect("the manifest");

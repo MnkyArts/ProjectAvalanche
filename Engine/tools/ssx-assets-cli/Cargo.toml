@@ -12,7 +12,8 @@ name = "ssx-assets"
 path = "src/main.rs"
 
 [dependencies]
-ssx-assets = { workspace = true, features = ["movie-decode"] }
+ssx-assets.workspace = true
+ssx-modtool = { workspace = true, features = ["movie-decode"] }
 ssx-content.workspace = true
 ssx-core.workspace = true
 ssx-files.workspace = true

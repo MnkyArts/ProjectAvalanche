@@ -107,9 +107,9 @@ fn bindings_of(db: &impl Store, class: u32, problems: &mut Vec<String>) -> Resul
     Ok(out)
 }
 
-pub(crate) type BindingPaths = (Vec<u32>, Vec<u32>, Vec<u32>);
+pub type BindingPaths = (Vec<u32>, Vec<u32>, Vec<u32>);
 
-pub(crate) fn binding_paths(db: &Db, class: u32, problems: &mut Vec<String>) -> Result<Vec<BindingPaths>> {
+pub fn binding_paths(db: &Db, class: u32, problems: &mut Vec<String>) -> Result<Vec<BindingPaths>> {
     Ok(bindings_of(db, class, problems)?
         .into_iter()
         .map(|b| {

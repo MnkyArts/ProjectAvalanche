@@ -269,23 +269,3 @@ fn a_newer_versions_lists_are_left_as_they_are() {
         assert_eq!(std::fs::read_to_string(t.0.join(file)).unwrap(), text, "{file}");
     }
 }
-
-#[test]
-fn an_install_waits_for_a_list_that_reads() {
-    use crate::content::modtool::install;
-    let (t, other) = (App::new("install-newer"), App::new("install-newer-source"));
-    t.package("neon", "neon", 0, 1, "");
-    other.package("neon", "neon", 0, 2, "");
-    let source = other.0.join(MODS_DIR).join("neon");
-    let installed = t.0.join(MODS_DIR).join("neon/t/rock.png");
-    for list in ["format = 2\n", "format = \n"] {
-        t.write(ENABLED_FILE, list.as_bytes());
-        assert!(install(&source, &t.0, true, false).is_err(), "{list}");
-        assert_eq!(std::fs::read(&installed).unwrap(), png1(1), "{list}");
-        assert_eq!(std::fs::read_dir(t.0.join(MODS_DIR)).unwrap().count(), 1, "{list}");
-        assert_eq!(std::fs::read_to_string(t.0.join(ENABLED_FILE)).unwrap(), list);
-    }
-    t.list(&[("neon", true)]);
-    install(&source, &t.0, true, false).unwrap();
-    assert_eq!(std::fs::read(&installed).unwrap(), png1(2));
-}

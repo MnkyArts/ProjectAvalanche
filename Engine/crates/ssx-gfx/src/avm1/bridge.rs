@@ -199,7 +199,7 @@ fn enqueue(cx: &mut Ctx, movie: MovieId, name: String, args: Vec<BridgeValue>) {
     cx.vm.bridge.queued += 1;
 }
 
-pub(crate) fn view_call(cx: &mut Ctx, movie: MovieId, name: &str, args: Vec<BridgeValue>) {
+pub fn view_call(cx: &mut Ctx, movie: MovieId, name: &str, args: Vec<BridgeValue>) {
     if !cx.vm.bridge.enabled {
         cx.vm.diag.note("ExternalInterface", "ExternalInterface.call - handler is not installed.");
         return;
@@ -386,7 +386,7 @@ impl BridgeValue {
     }
 }
 
-pub(crate) fn copy_in(cx: &mut Ctx, v: &Value) -> Result<BridgeValue, String> {
+pub fn copy_in(cx: &mut Ctx, v: &Value) -> Result<BridgeValue, String> {
     let mut walk = Walk::default();
     match from_avm1(cx, v, 0, &mut walk) {
         Ok(_) if walk.bytes > caps::CALL_BYTES => {
@@ -398,7 +398,7 @@ pub(crate) fn copy_in(cx: &mut Ctx, v: &Value) -> Result<BridgeValue, String> {
     }
 }
 
-pub(crate) fn copy_out(cx: &mut Ctx, v: &BridgeValue) -> Result<Value, String> {
+pub fn copy_out(cx: &mut Ctx, v: &BridgeValue) -> Result<Value, String> {
     to_avm1(cx, v).map_err(|f| format!("the movie's heap: {f:?}"))
 }
 

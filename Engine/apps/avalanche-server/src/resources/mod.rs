@@ -126,7 +126,7 @@ impl Context {
     }
 
     fn disc_file(&self, hash: &ContentHash, size: u64) -> Result<Option<String>, String> {
-        if size < ssx_assets::content::modtool::check::MIN_REFUSED_BYTES {
+        if size < ssx_modtool::content::modtool::check::MIN_REFUSED_BYTES {
             return Ok(None);
         }
         if let Some(what) = disc::disc_file(hash, size)? {

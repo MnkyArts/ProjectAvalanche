@@ -47,7 +47,7 @@ pub(super) fn flow_ids(c: &mut Catalogue, big: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(crate) fn flow_files(big: &Path) -> Result<BTreeMap<String, PathBuf>> {
+pub fn flow_files(big: &Path) -> Result<BTreeMap<String, PathBuf>> {
     let mut out = BTreeMap::new();
     for ext in ["pop", "vm", "dd", "nav"] {
         for (stem, holders) in members(big, "data/common/fe", ext)? {

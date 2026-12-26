@@ -16,7 +16,7 @@ const NAV_EVENTS: [(&str, i32); 7] = {
     ]
 };
 
-pub(crate) fn framework_movie(path: &str) -> bool {
+pub fn framework_movie(path: &str) -> bool {
     matches!(path, "bootstrapper.gfx" | "application.gfx" | "classloader.gfx" | "ux/classloader.gfx")
 }
 

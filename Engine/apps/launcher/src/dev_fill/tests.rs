@@ -13,7 +13,7 @@ fn place(name: &str) -> PathBuf {
 }
 
 fn package(app: &Path, name: &str, version: &str) {
-    use ssx_assets::content::modtool::{Template, new_package};
+    use ssx_modtool::content::modtool::{Template, new_package};
     let mods = app.join("Mods");
     std::fs::create_dir_all(&mods).unwrap();
     let dir = new_package(name, Template::Shader, &mods, Path::new("")).expect("the template");

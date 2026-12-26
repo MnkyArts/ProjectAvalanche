@@ -102,7 +102,7 @@ impl AttribDb {
         let v = Vault::parse(&vlt, &bin)?;
         let cols = collection::collections(&v)?;
         let mut decoded = cols.iter().map(|c| c.decode(&v, &schema)).collect::<ssx_formats::Result<Vec<_>>>()?;
-        if let Some(c) = files.content() {
+        if let Some(c) = crate::sources::content_of(files) {
             ssx_assets::vault_db::route_decoded(c.big_root(), &cols, &mut decoded);
         }
         let local = collection::index(&cols);

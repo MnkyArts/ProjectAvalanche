@@ -19,10 +19,9 @@ struct Inputs {
 
 impl Inputs {
     fn now(fs: &dyn FileSource) -> Self {
-        Inputs {
-            overlays: ssx_assets::data_roots::overlays(),
-            title_update: ssx_assets::data_roots::title_update(),
-            content: fs.content().map(|c| c.generation()),
+        match fs.content() {
+            Some(c) => Inputs { overlays: c.overlays(), title_update: c.title_update(), content: Some(c.generation()) },
+            None => Inputs { overlays: Vec::new(), title_update: None, content: None },
         }
     }
 }

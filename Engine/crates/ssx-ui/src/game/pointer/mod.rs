@@ -584,8 +584,12 @@ impl GameUi {
     }
 }
 
-impl Ctx<'_> {
-    pub fn pointer_pick_at(&mut self, stage: (f32, f32)) -> Option<InstanceId> {
+pub trait CtxPointerExt {
+    fn pointer_pick_at(&mut self, stage: (f32, f32)) -> Option<InstanceId>;
+}
+
+impl CtxPointerExt for Ctx<'_> {
+    fn pointer_pick_at(&mut self, stage: (f32, f32)) -> Option<InstanceId> {
         let saved = std::mem::replace(&mut self.vm.pointer.position, stage);
         let picked = self.pointer_pick();
         self.vm.pointer.position = saved;

@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports)]
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -11,11 +12,11 @@ use crate::display::tests::{empty_lib, po, rect_shape};
 use crate::fs::PackageOrigin;
 use crate::library::{FrameDef, FrameTag, MovieDef, MovieId, TimelineDef};
 
-pub(crate) fn hit_movie(lib: &mut Library, root: Vec<PlaceObject>) -> MovieId {
+pub fn hit_movie(lib: &mut Library, root: Vec<PlaceObject>) -> MovieId {
     hit_movie_from(lib, root, None)
 }
 
-pub(crate) fn hit_movie_from(lib: &mut Library, root: Vec<PlaceObject>, origin: Option<PackageOrigin>) -> MovieId {
+pub fn hit_movie_from(lib: &mut Library, root: Vec<PlaceObject>, origin: Option<PackageOrigin>) -> MovieId {
     let id = lib.movies().len();
     let mut chars = HashMap::new();
     chars.insert(1, Character::Shape(Arc::new(rect_shape(1, 200, 200))));
@@ -55,7 +56,7 @@ pub(crate) fn hit_movie_from(lib: &mut Library, root: Vec<PlaceObject>, origin: 
     lib.insert_movie_from(movie, origin)
 }
 
-pub(crate) fn at(depth: u16, ch: u16, name: &str, x: i32, y: i32, s: f32) -> PlaceObject {
+pub fn at(depth: u16, ch: u16, name: &str, x: i32, y: i32, s: f32) -> PlaceObject {
     let mut p = po(depth, Some(ch), false, x * 20);
     p.matrix = Some(Matrix { a: s, d: s, tx: x * 20, ty: y * 20, ..Matrix::IDENTITY });
     p.name = Some(name.into());

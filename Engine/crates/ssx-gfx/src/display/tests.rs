@@ -1,3 +1,4 @@
+#![allow(dead_code, unused_imports)]
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -9,7 +10,7 @@ use super::*;
 use crate::geom::RectF;
 use crate::library::{FrameDef, MovieDef};
 
-pub(crate) fn po(depth: u16, ch: Option<u16>, mv: bool, tx: i32) -> PlaceObject {
+pub fn po(depth: u16, ch: Option<u16>, mv: bool, tx: i32) -> PlaceObject {
     PlaceObject {
         version: 2,
         flags: u8::from(mv) | if ch.is_some() { 2 } else { 0 } | 4,
@@ -31,7 +32,7 @@ pub(crate) fn po(depth: u16, ch: Option<u16>, mv: bool, tx: i32) -> PlaceObject 
     }
 }
 
-pub(crate) fn rect_shape(id: u16, w: i32, h: i32) -> DefineShape {
+pub fn rect_shape(id: u16, w: i32, h: i32) -> DefineShape {
     let records = vec![
         ShapeRecord::StyleChange { move_to: Some((0, 0)), fill0: None, fill1: Some(1), line: None, new_styles: None },
         ShapeRecord::Straight { dx: w, dy: 0 },
@@ -63,11 +64,11 @@ fn place(p: PlaceObject) -> FrameTag {
     FrameTag::Place(Arc::new(p))
 }
 
-pub(crate) fn movie(lib: &mut Library, root: Vec<Vec<FrameTag>>) -> MovieId {
+pub fn movie(lib: &mut Library, root: Vec<Vec<FrameTag>>) -> MovieId {
     movie_with(lib, root, HashMap::from([("Clip".to_string(), 10)]), HashMap::new())
 }
 
-pub(crate) fn movie_with(
+pub fn movie_with(
     lib: &mut Library,
     root: Vec<Vec<FrameTag>>,
     exports: HashMap<String, u16>,
@@ -102,7 +103,7 @@ pub(crate) fn movie_with(
     })
 }
 
-pub(crate) fn empty_lib() -> Library {
+pub fn empty_lib() -> Library {
     struct NoFiles;
     impl crate::fs::FileSource for NoFiles {
         fn read(&self, _: &str) -> Option<Vec<u8>> {
@@ -121,7 +122,7 @@ pub(crate) fn empty_lib() -> Library {
     Library::new(Box::new(NoFiles))
 }
 
-pub(crate) fn depth(d: u16) -> i32 {
+pub fn depth(d: u16) -> i32 {
     i32::from(d) + TIMELINE_DEPTH_OFFSET
 }
 
@@ -328,11 +329,11 @@ fn a_parent_hide_and_show_keeps_a_hidden_childs_visible_flag() {
     assert!(!q.get(clip).unwrap().visible && !q.get(clip).unwrap().advance_hidden);
 }
 
-pub(crate) fn text_movie(lib: &mut Library) -> MovieId {
+pub fn text_movie(lib: &mut Library) -> MovieId {
     text_movie_from(lib, None)
 }
 
-pub(crate) fn text_movie_from(lib: &mut Library, origin: Option<crate::fs::PackageOrigin>) -> MovieId {
+pub fn text_movie_from(lib: &mut Library, origin: Option<crate::fs::PackageOrigin>) -> MovieId {
     let id = lib.movies().len();
     let field = EditText {
         id: 3,

@@ -1,86 +1,46 @@
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::{Context, Result, bail};
 
+use crate::fs::{FE_ROOT, FileSource, PackageFont, PackageOrigin, UiContent, contained, normalise};
 use crate::image::ImageData;
 
-pub const FE_ROOT: &str = "data/common/fe/";
+pub struct ContentHandle(pub Arc<ssx_assets::content::GameContent>);
 
-pub trait FileSource: Send + Sync {
-    fn read(&self, path: &str) -> Option<Vec<u8>>;
-    fn exists(&self, path: &str) -> bool;
-    fn list(&self, dir: &str, extension: &str) -> Vec<String>;
-    fn image(&self, path: &str) -> Result<ImageData>;
-    fn is_content_image(&self, _path: &str) -> bool {
-        false
+impl UiContent for ContentHandle {
+    fn generation(&self) -> u64 {
+        self.0.generation()
     }
-    fn content(&self) -> Option<std::sync::Arc<ssx_assets::content::GameContent>> {
-        None
+
+    fn overlays(&self) -> Vec<PathBuf> {
+        ssx_assets::data_roots::overlays()
     }
-    fn package_origin(&self, _path: &str) -> Option<PackageOrigin> {
-        None
+
+    fn title_update(&self) -> Option<PathBuf> {
+        ssx_assets::data_roots::title_update()
     }
-    fn port_override(&self, _key: &str) -> Option<(Vec<u8>, PackageOrigin)> {
-        None
+
+    fn disc_movie_strings(&self, id: &ssx_content::ContentId) -> Option<Arc<std::collections::BTreeSet<String>>> {
+        self.0.disc_movie_strings(id)
+    }
+
+    fn package_fonts(&self) -> Vec<PackageFont> {
+        self.0
+            .package_fonts()
+            .into_iter()
+            .map(|pf| PackageFont { id: pf.id, font: pf.font, replaces: pf.replaces.map(|r| (r.region, r.name)) })
+            .collect()
+    }
+
+    fn as_any(&self) -> &(dyn std::any::Any + Send + Sync) {
+        self
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PackageOrigin {
-    pub id: ssx_content::ContentId,
-    pub source: String,
-}
-
-pub struct Layered {
-    layers: Vec<Box<dyn FileSource>>,
-}
-
-impl Layered {
-    pub fn new(layers: Vec<Box<dyn FileSource>>) -> Result<Self> {
-        if layers.is_empty() {
-            bail!("a layered source needs a base");
-        }
-        Ok(Layered { layers })
-    }
-}
-
-impl FileSource for Layered {
-    fn read(&self, path: &str) -> Option<Vec<u8>> {
-        self.layers.iter().find_map(|l| l.read(path))
-    }
-
-    fn exists(&self, path: &str) -> bool {
-        self.layers.iter().any(|l| l.exists(path))
-    }
-
-    fn list(&self, dir: &str, extension: &str) -> Vec<String> {
-        let all: std::collections::BTreeSet<String> = self.layers.iter().flat_map(|l| l.list(dir, extension)).collect();
-        all.into_iter().collect()
-    }
-
-    fn image(&self, path: &str) -> Result<ImageData> {
-        let (top, base) = self.layers.split_at(self.layers.len() - 1);
-        match top.iter().find(|l| l.exists(path)) {
-            Some(l) => l.image(path),
-            None => base[0].image(path),
-        }
-    }
-
-    fn is_content_image(&self, path: &str) -> bool {
-        self.layers.iter().any(|l| l.is_content_image(path))
-    }
-
-    fn content(&self) -> Option<std::sync::Arc<ssx_assets::content::GameContent>> {
-        self.layers.iter().find_map(|l| l.content())
-    }
-
-    fn package_origin(&self, path: &str) -> Option<PackageOrigin> {
-        self.layers.iter().find_map(|l| l.package_origin(path))
-    }
-
-    fn port_override(&self, key: &str) -> Option<(Vec<u8>, PackageOrigin)> {
-        self.layers.iter().find_map(|l| l.port_override(key))
-    }
+pub fn content_of(fs: &dyn FileSource) -> Option<Arc<ssx_assets::content::GameContent>> {
+    let content = fs.content()?;
+    content.as_any().downcast_ref::<ContentHandle>().map(|h| h.0.clone())
 }
 
 pub struct PackageMovies {
@@ -132,8 +92,8 @@ impl FileSource for PackageMovies {
         bail!("{path}: a package's images are textures (the disc's source resolves them by id)")
     }
 
-    fn content(&self) -> Option<std::sync::Arc<ssx_assets::content::GameContent>> {
-        Some(self.content.clone())
+    fn content(&self) -> Option<Arc<dyn UiContent>> {
+        Some(Arc::new(ContentHandle(self.content.clone())))
     }
 
     fn package_origin(&self, path: &str) -> Option<PackageOrigin> {
@@ -205,39 +165,6 @@ impl Disc {
     }
 }
 
-fn walk(dir: &Path, f: &mut dyn FnMut(&Path)) {
-    let Ok(rd) = std::fs::read_dir(dir) else { return };
-    for e in rd.flatten() {
-        let p = e.path();
-        if p.is_dir() {
-            walk(&p, f);
-        } else {
-            f(&p);
-        }
-    }
-}
-
-pub fn contained(rel: &str) -> Option<String> {
-    let mut parts: Vec<&str> = Vec::new();
-    let n = normalise(rel);
-    for seg in n.split('/') {
-        match seg {
-            "" | "." => {}
-            ".." => {
-                parts.pop()?;
-            }
-            s if s.contains([':', '\0']) => return None,
-            s => parts.push(s),
-        }
-    }
-    Some(parts.join("/"))
-}
-
-pub fn normalise(rel: &str) -> String {
-    let s = rel.replace('\\', "/").to_lowercase();
-    s.trim_start_matches("./").trim_start_matches('/').to_string()
-}
-
 impl FileSource for Disc {
     fn read(&self, path: &str) -> Option<Vec<u8>> {
         std::fs::read(self.find(path)?).ok()
@@ -247,8 +174,9 @@ impl FileSource for Disc {
         self.find(path).is_some() || self.is_content_image(path)
     }
 
-    fn content(&self) -> Option<std::sync::Arc<ssx_assets::content::GameContent>> {
-        Some(ssx_assets::content::GameContent::of(&self.root))
+    fn content(&self) -> Option<Arc<dyn UiContent>> {
+        let content = ssx_assets::content::GameContent::of(&self.root);
+        Some(Arc::new(ContentHandle(content)))
     }
 
     fn is_content_image(&self, path: &str) -> bool {
@@ -293,6 +221,18 @@ impl FileSource for Disc {
     }
 }
 
+fn walk(dir: &Path, f: &mut dyn FnMut(&Path)) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let p = e.path();
+        if p.is_dir() {
+            walk(&p, f);
+        } else {
+            f(&p);
+        }
+    }
+}
+
 fn overlay_file(winner: Option<ssx_content::Layer>, overlay: impl FnOnce() -> Option<PathBuf>) -> Option<PathBuf> {
     if winner.is_some_and(|layer| layer > ssx_content::Layer::Base) {
         return None;
@@ -300,43 +240,9 @@ fn overlay_file(winner: Option<ssx_content::Layer>, overlay: impl FnOnce() -> Op
     overlay()
 }
 
-pub fn join(dir: &str, url: &str) -> String {
-    let mut parts: Vec<&str> = dir.split('/').filter(|s| !s.is_empty()).collect();
-    let url = url.replace('\\', "/");
-    for seg in url.split('/') {
-        match seg {
-            "" | "." => {}
-            ".." => {
-                parts.pop();
-            }
-            s => parts.push(s),
-        }
-    }
-    parts.join("/")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn joins_relative_urls() {
-        assert_eq!(join("views/hud", "../components/HUD/x.swf"), "views/components/HUD/x.swf");
-        assert_eq!(join("", "components/a.swf"), "components/a.swf");
-        assert_eq!(normalise("Data\\Common\\FE\\x.GFX"), "data/common/fe/x.gfx");
-    }
-
-    #[test]
-    fn paths_stay_inside_their_root() {
-        assert_eq!(
-            contained("data/common/fe/views/../components/a.gfx").as_deref(),
-            Some("data/common/fe/components/a.gfx")
-        );
-        assert_eq!(contained("./data//x.gfx").as_deref(), Some("data/x.gfx"));
-        for bad in ["../../etc/passwd", "data/../../x", "c:/windows/x", "data/a:b", "data/x\0y", "/../x"] {
-            assert_eq!(contained(bad), None, "{bad}");
-        }
-    }
 
     #[test]
     fn a_package_above_the_base_wins_over_an_overlay_file() {

@@ -171,3 +171,12 @@ fn every_kind_without_the_disc_has_its_document() {
     assert!(kind("rider").is_err());
     assert_eq!(list_json()["kinds"].as_array().unwrap().len(), KINDS.len());
 }
+
+#[test]
+fn every_vault_kind_is_in_the_content_schema() {
+    use ssx_content::data::vault_kinds::VaultKind;
+    let listed: Vec<&str> = KINDS.iter().map(|k| k.name).collect();
+    for k in VaultKind::ALL {
+        assert!(listed.contains(&k.as_str()), "{}", k.as_str());
+    }
+}

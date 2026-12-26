@@ -36,7 +36,7 @@ pub(super) fn check(c: &mut Checked, big: &Path, others: &[PathBuf], helper: Opt
             Err(e) => {
                 let message = format!(
                     "the start of the map {id} is checked by {} ({e}): it comes beside ssx-assets in the game's \
-                     folder (from source: `cargo build --release -p ssx-physics --bin ssx-map-check`); name another \
+                     folder (from source: `cargo build --release -p ssx-map-check`); name another \
                      with --map-check",
                     exe.display()
                 );

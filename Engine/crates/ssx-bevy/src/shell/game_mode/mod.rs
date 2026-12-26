@@ -687,8 +687,7 @@ pub fn run(mut a: GameArgs) -> Result<AppExit> {
                 level::render_plugin()
             })
             .set(level::log_plugin())
-            .set(level::task_pool_plugin())
-            .disable::<bevy::audio::AudioPlugin>(),
+            .set(level::task_pool_plugin()),
         FrameTimeDiagnosticsPlugin::default(),
         ui::UiPlugin,
         ui::globe::GlobePlugin,

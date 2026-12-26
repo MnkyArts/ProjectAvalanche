@@ -16,7 +16,7 @@ mod texture_cli;
 use mod_cli::{ModCommand, run_mod};
 
 #[derive(Parser)]
-#[command(version = ssx_core::build::shown(), about = "SSX (2012) asset pipeline")]
+#[command(name = "ssx-assets", version = ssx_core::build::shown(), about = "SSX (2012) asset pipeline")]
 struct Cli {
     #[command(subcommand)]
     command: Command,

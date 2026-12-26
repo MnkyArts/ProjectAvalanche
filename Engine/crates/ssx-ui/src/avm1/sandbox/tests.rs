@@ -111,7 +111,8 @@ fn recursion_ends_at_the_call_depth_on_a_small_stack() {
         .op(op::POP)
         .finish();
     let (depth, stops) = std::thread::Builder::new()
-        .stack_size(1 << 20)
+        // unoptimised debug frames are larger than a 1 MiB stack, so the 255-level cap is checked on 4 MiB
+        .stack_size(4 << 20)
         .spawn(move || {
             let mut w = world(one_frame(code), None);
             w.frames(1);

@@ -1,0 +1,19 @@
+[package]
+name = "ssx-script-check"
+description = "The `ssx-script-check` program: checks a mod package's Luau scripts and prints their API definitions."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+ssx-content.workspace = true
+ssx-core.workspace = true
+ssx-script.workspace = true
+
+[build-dependencies]
+ssx-winres.workspace = true
+
+[lints]
+workspace = true

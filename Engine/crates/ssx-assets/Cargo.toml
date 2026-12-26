@@ -8,13 +8,12 @@ rust-version.workspace = true
 publish.workspace = true
 
 [features]
-default = ["pipeline", "movie-decode", "shader"]
+default = ["pipeline", "shader"]
 pipeline = [
     "dep:ssx-content",
     "dep:blake3",
     "dep:ssx-lua",
     "dep:glam",
-    "dep:memmap2",
     "dep:png",
     "dep:serde",
     "dep:toml",
@@ -38,26 +37,16 @@ ssx-rules.workspace = true
 anyhow.workspace = true
 blake3 = { workspace = true, optional = true }
 glam = { workspace = true, optional = true }
-clap.workspace = true
-memmap2 = { workspace = true, optional = true }
 png = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 serde_json.workspace = true
 toml = { workspace = true, optional = true }
-
-[build-dependencies]
-ssx-winres.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "=0.61.2", features = ["Win32_Foundation", "Win32_System_Threading"] }
-
-[[bin]]
-name = "ssx-assets"
-path = "src/main.rs"
-required-features = ["pipeline", "shader"]
 
 [dev-dependencies]
 ssx-core = { workspace = true, features = ["dev-master"] }

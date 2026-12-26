@@ -1,0 +1,21 @@
+[package]
+name = "ssx-shader-check"
+description = "The `ssx-shader-check` program: checks that a mod package's WESL shader hook composes and validates."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+bevy.workspace = true
+ssx-bevy = { workspace = true, features = ["shader-check"] }
+ssx-content.workspace = true
+ssx-core.workspace = true
+wgpu = { version = "30.0.1", default-features = false }
+
+[build-dependencies]
+ssx-winres.workspace = true
+
+[lints]
+workspace = true

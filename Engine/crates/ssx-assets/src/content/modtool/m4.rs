@@ -395,8 +395,8 @@ fn compose_shaders_within(c: &mut Checked, helper: Option<&Path>, wait: Wait) {
                 (0, 0),
                 format!(
                     "the composition of a shader hook needs {} ({e}): it comes beside ssx-assets in the game's \
-                     folder (from source: `cargo build --release -p ssx-bevy --features shader-check --bin \
-                     ssx-shader-check`); name another with --shader-check",
+                     folder (from source: `cargo build --release -p ssx-shader-check`); name another with \
+                     --shader-check",
                     exe.display()
                 ),
             ),

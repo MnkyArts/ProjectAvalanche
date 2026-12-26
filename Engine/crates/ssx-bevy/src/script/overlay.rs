@@ -32,7 +32,6 @@ pub(super) fn spawn(mut commands: Commands, overlay: Res<Overlay>) {
             ..default()
         },
         GlobalZIndex(i32::MAX),
-        Pickable::IGNORE,
         vis,
     ));
 }

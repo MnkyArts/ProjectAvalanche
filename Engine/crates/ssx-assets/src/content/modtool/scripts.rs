@@ -140,7 +140,7 @@ pub(super) fn check(c: &mut Checked, m: &Manifest, helper: Option<&Path>) {
         Err(e) => {
             let message = format!(
                 "the scripts' check needs {} ({e}): it comes beside ssx-assets in the game's folder (from \
-                 source: `cargo build --release -p ssx-script --bin ssx-script-check`); name another with \
+                 source: `cargo build --release -p ssx-script-check`); name another with \
                  --script-check",
                 exe.display()
             );

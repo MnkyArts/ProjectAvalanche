@@ -97,7 +97,6 @@ pub fn run(o: PreviewServerOptions) -> Result<AppExit> {
         DefaultPlugins
             .build()
             .disable::<bevy::winit::WinitPlugin>()
-            .disable::<bevy::audio::AudioPlugin>()
             .disable::<bevy::gilrs::GilrsPlugin>()
             .set(bevy::window::WindowPlugin {
                 primary_window: None,

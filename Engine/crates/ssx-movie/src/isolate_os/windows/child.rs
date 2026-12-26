@@ -30,7 +30,7 @@ pub fn prepare(seal: Seal) -> Result<(), String> {
     // and Firefox's RDD decoder set them after startup, in the child (Chromium refuses them at creation, no reason
     // given); not run on Windows yet (the Windows CI's third run read "error 5" for them only after its child had
     // ended); settle: the Windows CI line "holds    strict handle checks (set by the child, read while it runs):
-    // Ok(3)" of `cargo test --release -p ssx-movie --features sandbox-probe --test sandbox`.
+    // Ok(3)" of `cargo test --release -p avalanche-movie --features sandbox-probe --test sandbox`.
     // SAFETY: the structure lives for the call and its size is passed.
     let ok =
         unsafe { SetProcessMitigationPolicy(ProcessStrictHandleCheckPolicy, (&raw const p).cast(), size_of_val(&p)) };

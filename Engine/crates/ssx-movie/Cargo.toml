@@ -10,7 +10,6 @@ publish.workspace = true
 [features]
 default = ["asm"]
 asm = ["rav1d/asm"]
-sandbox-probe = []
 
 [dependencies]
 ssx-content.workspace = true
@@ -20,7 +19,6 @@ symphonia.workspace = true
 libc.workspace = true
 
 [build-dependencies]
-ssx-winres.workspace = true
 cc.workspace = true
 
 [target.'cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))'.dependencies]
@@ -49,23 +47,6 @@ windows-sys = { version = "=0.61.2", features = [
     "Win32_System_WindowsProgramming",
     "Win32_UI_Shell",
 ] }
-
-[dev-dependencies]
-libtest-mimic.workspace = true
-
-[[bin]]
-name = "avalanche-movie"
-path = "src/bin/avalanche-movie.rs"
-
-[[bin]]
-name = "avalanche-movie-probe"
-path = "src/bin/avalanche-movie-probe/main.rs"
-required-features = ["sandbox-probe"]
-
-[[test]]
-name = "sandbox"
-harness = false
-required-features = ["sandbox-probe"]
 
 [lints]
 workspace = true

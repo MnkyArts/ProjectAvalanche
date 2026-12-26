@@ -287,7 +287,7 @@ On Windows: `winget install NASM.NASM` (or `choco install nasm`), then add `C:\P
 Then, in `Engine/`:
 
 ```sh
-cargo build --release -p avalanche-game -p avalanche-launcher -p ssx-movie   # the game, the launcher, the movie decoder
+cargo build --release -p avalanche-game -p avalanche-launcher -p avalanche-movie   # the game, the launcher, the movie decoder
 cargo build --release -p asset-viewer                           # optional: the asset viewer
 cargo build --release -p avalanche-server                       # optional: the dedicated server (headless)
 target/release/project-avalanche                                # the launcher: set up the game data, then Play
@@ -312,9 +312,9 @@ both):
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo clippy -p ssx-movie --all-targets --features sandbox-probe -- -D warnings
+cargo clippy -p avalanche-movie --all-targets --features sandbox-probe -- -D warnings
 cargo test --workspace
-cargo test -p ssx-movie --features sandbox-probe --test sandbox   # the movie decoder's sandbox (Linux x64, Windows, macOS)
+cargo test -p avalanche-movie --features sandbox-probe --test sandbox   # the movie decoder's sandbox (Linux x64, Windows, macOS)
 ```
 
 ## Open questions in the code
@@ -353,6 +353,11 @@ The Rust workspace is in `Engine/`:
 | `crates/ssx-bevy` | the game on Bevy: rendering, audio, the game shell |
 | `crates/ssx-content` | the content system for mods: content ids, the layered registry, package manifests (`resource.toml`), record patches, the packages' checks |
 | `crates/ssx-movie` | the mods' movies: AV1 pictures through rav1d or macOS VideoToolbox in the sandboxed `avalanche-movie` helper, Vorbis sound through symphonia, read by `ssx-content`'s WebM reader |
+| `tools/avalanche-movie` | the `avalanche-movie` helper program (the sandboxed movie decoder) and its sandbox probe |
+| `tools/ssx-assets-cli` | the `ssx-assets` program: the asset pipeline and mod tools on the command line |
+| `tools/ssx-map-check` | the `ssx-map-check` program: the maps check `ssx-assets mod check` runs |
+| `tools/ssx-script-check` | the `ssx-script-check` program: the Luau scripts check `ssx-assets mod check` runs |
+| `tools/ssx-shader-check` | the `ssx-shader-check` program: the shader hooks check `ssx-assets mod check` runs |
 | `crates/ssx-gameplay` | the multiplayer rules the server applies: instances and their rounds, the chat's and the poses' checks |
 | `crates/ssx-script` | the mods' Luau scripts: the sandboxed runtime on `mlua` (Luau), the budgets, the API, the client host the game runs |
 | `crates/ssx-net-proto` | the multiplayer wire: the pose sample, the join's sealed request and answer, the keys, the names |

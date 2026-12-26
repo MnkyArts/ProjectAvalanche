@@ -479,7 +479,6 @@ mod tests {
                 .build()
                 .disable::<bevy::log::LogPlugin>()
                 .disable::<bevy::winit::WinitPlugin>()
-                .disable::<bevy::audio::AudioPlugin>()
                 .set(WindowPlugin {
                     primary_window: None,
                     exit_condition: bevy::window::ExitCondition::DontExit,

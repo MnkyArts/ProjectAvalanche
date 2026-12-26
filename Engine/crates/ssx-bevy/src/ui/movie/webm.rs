@@ -55,10 +55,7 @@ impl WebmMovie {
         let Fmv::Package { id, source, info, .. } = fmv else { anyhow::bail!("not a package movie") };
         let (file, len) = content.open_fmv(fmv).map_err(anyhow::Error::msg)?;
         let audio = info.audio.as_ref().map(|a| MovieAudio::new(usize::from(a.channels), a.rate));
-        let sink: Arc<dyn AudioSink> = match &audio {
-            Some(a) => a.clone(),
-            None => Arc::new(Silent),
-        };
+        let sink = sink(&audio);
         let play =
             Playback::start(file, len, &Limits::default(), decoder_threads(), sink).map_err(anyhow::Error::msg)?;
         let started = Started { play, id: Some(id.clone()), source: source.clone(), audio };
@@ -100,10 +97,7 @@ impl WebmMovie {
         let demux = ssx_content::movie::Demuxer::open(std::io::Cursor::new(bytes), len, &limits)
             .map_err(|e| anyhow::anyhow!("{name}: {e}"))?;
         let audio = demux.info().audio.as_ref().map(|a| MovieAudio::new(usize::from(a.channels), a.rate));
-        let sink: Arc<dyn AudioSink> = match &audio {
-            Some(a) => a.clone(),
-            None => Arc::new(Silent),
-        };
+        let sink = sink(&audio);
         let play = Playback::start(std::io::Cursor::new(bytes), len, &limits, decoder_threads(), sink)
             .map_err(|e| anyhow::anyhow!("{name}: {e}"))?;
         Ok(Started { play, id: None, source: name.to_string(), audio })
@@ -332,6 +326,33 @@ impl Drop for WebmMovie {
         if let Some(a) = &self.audio {
             a.stop();
         }
+    }
+}
+
+struct MovieSink(Arc<MovieAudio>);
+
+impl AudioSink for MovieSink {
+    fn push(&self, frames: &[f32]) {
+        self.0.push(frames);
+    }
+
+    fn finish(&self) {
+        self.0.finish();
+    }
+
+    fn queued_frames(&self) -> usize {
+        self.0.queued_frames()
+    }
+
+    fn stopped(&self) -> bool {
+        self.0.stopped()
+    }
+}
+
+fn sink(audio: &Option<Arc<MovieAudio>>) -> Arc<dyn AudioSink> {
+    match audio {
+        Some(a) => Arc::new(MovieSink(a.clone())),
+        None => Arc::new(Silent),
     }
 }
 

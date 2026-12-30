@@ -90,6 +90,8 @@ pub fn of(why: &Error) -> Told {
 
 pub const UNCONFIRMED: &str = "No update can be confirmed at the moment. Your version works as always.";
 
+pub const LATEST: &str = "This is the latest version.";
+
 pub fn by_the_helper(why: &str) -> Told {
     let detail = Some(shown_max(why, 600).to_string());
     Told { good: false, text: "The update was not put in place. Try again.".into(), detail }
@@ -269,7 +271,7 @@ pub fn news(looked: &Looked, pc: Time) -> Option<Told> {
         }
         Some(Offer::Newer) => Some(good("Your version is newer than the one in this channel. It stays.")),
         Some(Offer::Nothing) if !judged.confirmed => bad(silent),
-        Some(Offer::Nothing) => Some(good("This is the latest version.")),
+        Some(Offer::Nothing) => Some(good(LATEST)),
         _ => None,
     }
 }

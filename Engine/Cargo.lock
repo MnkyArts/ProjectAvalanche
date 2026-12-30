@@ -8947,6 +8947,7 @@ dependencies = [
  "ssx-lua",
  "ssx-rules",
  "toml",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

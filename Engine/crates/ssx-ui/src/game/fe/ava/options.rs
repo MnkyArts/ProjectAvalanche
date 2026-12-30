@@ -27,6 +27,7 @@ const NEWER_BODY: &str = "TXT_AVA_SETTINGS_NEWER_BODY";
 pub enum Category {
     Game(i32),
     Port(Page),
+    Launcher,
     #[cfg(feature = "net")]
     PlayerName,
     #[cfg(feature = "net")]
@@ -72,11 +73,21 @@ const BASE_CATEGORIES: [(Category, &str); 11] = [
     (Category::Port(Page::Camera), "TXT_AVA_OPTIONS_CAMERA"),
 ];
 
+const LAUNCHER: (Category, &str) = (Category::Launcher, "TXT_AVA_OPTIONS_LAUNCHER");
+
 #[cfg(not(feature = "net"))]
-pub const CATEGORIES: &[(Category, &str)] = &BASE_CATEGORIES;
+pub const CATEGORIES: &[(Category, &str)] = &{
+    let mut all = [LAUNCHER; BASE_CATEGORIES.len() + 1];
+    let mut k = 0;
+    while k < BASE_CATEGORIES.len() {
+        all[k] = BASE_CATEGORIES[k];
+        k += 1;
+    }
+    all
+};
 #[cfg(feature = "net")]
 pub const CATEGORIES: &[(Category, &str)] = &{
-    let mut all = [(Category::PlayerName, "TXT_AVA_OPTIONS_PLAYER_NAME"); BASE_CATEGORIES.len() + 5];
+    let mut all = [(Category::PlayerName, "TXT_AVA_OPTIONS_PLAYER_NAME"); BASE_CATEGORIES.len() + 6];
     let mut k = 0;
     while k < BASE_CATEGORIES.len() {
         all[k] = BASE_CATEGORIES[k];
@@ -86,6 +97,7 @@ pub const CATEGORIES: &[(Category, &str)] = &{
     all[BASE_CATEGORIES.len() + 2] = (Category::Port(Page::Chat), "TXT_AVA_OPTIONS_CHAT");
     all[BASE_CATEGORIES.len() + 3] = (Category::Port(Page::ChatChannels), "TXT_AVA_OPTIONS_CHANNELS");
     all[BASE_CATEGORIES.len() + 4] = (Category::Blocked, "TXT_AVA_OPTIONS_BLOCKED");
+    all[BASE_CATEGORIES.len() + 5] = LAUNCHER;
     all
 };
 
@@ -240,6 +252,7 @@ pub fn action(fe: &mut FrontEnd, env: &mut FeEnv, action: &str, param: &ActionPa
                     fe.ava.options.page = Some(p);
                     env.nav_events.push("go_to_ava_options_page".into());
                 }
+                Category::Launcher => env.nav_events.push(super::launcher::OPEN.into()),
                 #[cfg(feature = "net")]
                 Category::Blocked => super::session::chat::people::open_blocked(fe, env),
                 #[cfg(feature = "net")]
@@ -321,7 +334,10 @@ pub fn nav_action(fe: &mut FrontEnd, env: &mut FeEnv, name: &str) -> bool {
             }
             None => fe.note("options: ERROR no settings file named"),
         },
-        "do_ava_settings_keep" => fe.note("options: the unreadable file is left as it is; the changes are not saved"),
+        "do_ava_settings_keep" => {
+            fe.note("options: the unreadable file is left as it is; the changes are not saved");
+            super::launcher::not_saved(fe, None);
+        }
         "do_ava_options_reset" => {
             let defaults = PortSettings::default();
             let mut s = fe.ava.options.settings.clone();
@@ -456,8 +472,12 @@ pub fn saved(fe: &mut FrontEnd, env: &mut FeEnv) {
                 let glyphs = fe.ava.glyphs.clone();
                 env.values.set_str(crate::game::fe::popup::POPUP_BODY, super::shown(&body, glyphs.as_ref()));
                 env.nav_events.push(popup.into());
+                super::launcher::not_saved(fe, None);
             }
-            Done::Failed(e) => fe.note(format!("options: ERROR {e}")),
+            Done::Failed(e) => {
+                fe.note(format!("options: ERROR {e}"));
+                super::launcher::not_saved(fe, Some(e));
+            }
         }
     }
     if !w.writing() {
@@ -544,6 +564,7 @@ pub fn build(fe: &FrontEnd, cx: &mut Ctx, loc: &mut Localization, dp: &str) -> O
                             None => label,
                         }
                     }
+                    Category::Launcher if fe.ava.launcher.news() => loc.text("TXT_AVA_OPTIONS_LAUNCHER_NEW"),
                     _ => loc.text(key),
                 };
                 let _ = cx.set_member(&it, "strItem", Value::str(&text));

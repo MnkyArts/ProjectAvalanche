@@ -26,6 +26,7 @@ impl FrontEnd {
             "avahub" => ava::hub::activate(self, env),
             "avacredits" => self.publish.push(ava::credits::DP.into()),
             "avaoptions" => ava::options::activate(self, view_model),
+            ava::launcher::PROVIDER => ava::launcher::activate(self),
             "avamaps" => ava::maps::activate(self, env),
             "avaevents" => ava::events::activate(self, env),
             ridernet::event_join::PROVIDER => ridernet::event_join::activate(self),
@@ -79,6 +80,7 @@ impl FrontEnd {
             }
             "avakeyboard" => ava::keyboard::deactivate(self),
             "avahub" => ava::hub::deactivate(self),
+            ava::launcher::PROVIDER => ava::launcher::deactivate(self),
             "avamaps" => ava::maps::deactivate(self),
             "avaevents" => ava::events::deactivate(self, env),
             ridernet::event_join::PROVIDER => ridernet::event_join::deactivate(self),
@@ -127,6 +129,7 @@ impl FrontEnd {
             "avahub" => ava::hub::action(self, env, action, param.number),
             "avamainmenu" => ava::hub::main_menu_action(self, env, action),
             "avaoptions" => ava::options::action(self, env, action, param),
+            ava::launcher::PROVIDER => ava::launcher::action(self, env, action, param),
             "avamaps" => ava::maps::action(self, env, action, param),
             "avaevents" => ava::events::action(self, env, action, param),
             ridernet::event_join::PROVIDER => ridernet::event_join::action(self, env, action),
@@ -250,6 +253,7 @@ impl FrontEnd {
                 ridernet::friends::network_disconnect(self, env);
             }
             ava::maps::MESSAGE_OK => ava::maps::nav_action(self),
+            ava::launcher::CONFIRM_YES | ava::launcher::CONFIRM_NO => ava::launcher::nav_action(self, name),
             "do_ava_join_yes" | "do_ava_join_no" | "do_ava_join_ok" => {
                 ridernet::event_entry::front::nav_action(self, env, name);
             }

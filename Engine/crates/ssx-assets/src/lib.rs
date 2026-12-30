@@ -17,6 +17,7 @@ mod disc;
 mod effects;
 #[cfg(feature = "pipeline")]
 mod landscape;
+pub mod launcher_start;
 #[cfg(feature = "pipeline")]
 pub mod profiles;
 #[cfg(feature = "pipeline")]

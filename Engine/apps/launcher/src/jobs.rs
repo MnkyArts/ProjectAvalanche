@@ -156,6 +156,36 @@ impl Program {
     }
 }
 
+pub const NORMALLY: &str = "exited normally";
+
+pub fn child(inv: &Invocation, dir: &Path, log: &str) -> std::io::Result<(std::process::Child, PathBuf)> {
+    std::fs::create_dir_all(dir)?;
+    let path = dir.join(log);
+    let mut file = std::fs::File::create(&path)?;
+    writeln!(file, "$ {}", inv.display())?;
+    let mut cmd = inv.command();
+    cmd.stdin(Stdio::null()).stdout(Stdio::from(file.try_clone()?)).stderr(Stdio::from(file));
+    cmd.env("NO_COLOR", "1").env(ssx_assets::launcher_start::STARTED_BY, std::process::id().to_string());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    Ok((cmd.spawn()?, path))
+}
+
+pub fn ended(status: std::io::Result<std::process::ExitStatus>) -> String {
+    match status {
+        Ok(s) if s.success() => NORMALLY.to_string(),
+        Ok(s) => match s.code() {
+            Some(code) => format!("exited with code {code}"),
+            None => format!("ended: {s}"),
+        },
+        Err(e) => format!("could not be waited for: {e}"),
+    }
+}
+
 pub struct Viewer {
     pub log: Arc<Mutex<Vec<String>>>,
     pub status: Arc<Mutex<Option<String>>>,
@@ -168,34 +198,14 @@ impl Viewer {
     }
 
     fn spawn_in(ctx: &egui::Context, inv: &Invocation, dir: &Path, log: &str) -> std::io::Result<Self> {
-        std::fs::create_dir_all(dir)?;
-        let path = dir.join(log);
-        let mut file = std::fs::File::create(&path)?;
-        writeln!(file, "$ {}", inv.display())?;
-        let mut cmd = inv.command();
-        cmd.stdin(Stdio::null()).stdout(Stdio::from(file.try_clone()?)).stderr(Stdio::from(file));
-        cmd.env("NO_COLOR", "1");
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            cmd.creation_flags(CREATE_NO_WINDOW);
-        }
-        let mut child = cmd.spawn()?;
+        let (mut child, path) = child(inv, dir, log)?;
         let pid = child.id();
         let log = Arc::new(Mutex::new(Vec::new()));
         let status = Arc::new(Mutex::new(None));
         let exited = Arc::new(AtomicBool::new(false));
         let (done, flag, repaint) = (status.clone(), exited.clone(), ctx.clone());
         std::thread::spawn(move || {
-            let text = match child.wait() {
-                Ok(s) if s.success() => "exited normally".to_string(),
-                Ok(s) => match s.code() {
-                    Some(code) => format!("exited with code {code}"),
-                    None => format!("ended: {s}"),
-                },
-                Err(e) => format!("could not be waited for: {e}"),
-            };
+            let text = ended(child.wait());
             flag.store(true, Ordering::Release);
             std::thread::sleep(std::time::Duration::from_millis(300));
             if let Ok(mut d) = done.lock() {
@@ -206,6 +216,12 @@ impl Viewer {
         let (lines, ctx) = (log.clone(), ctx.clone());
         std::thread::spawn(move || tail(&path, &lines, &exited, &ctx));
         Ok(Self { log, status, pid })
+    }
+
+    pub fn after(ctx: &egui::Context, status: String, log: &str) -> Self {
+        let lines = Mutex::new(Vec::new());
+        tail(&crate::settings::app_dir().join(log), &lines, &AtomicBool::new(true), ctx);
+        Self { log: Arc::new(lines), status: Arc::new(Mutex::new(Some(status))), pid: 0 }
     }
 
     pub fn status(&self) -> Option<String> {

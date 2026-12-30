@@ -48,6 +48,7 @@ pub enum Key {
     DiscordJoin,
     Channel,
     CheckAtStart,
+    SkipLauncher,
     Installed,
     PreviousVersion,
     CheckNow,

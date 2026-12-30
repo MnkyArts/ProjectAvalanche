@@ -829,6 +829,7 @@ impl FrontEnd {
             ava::session::players::update(self);
         }
         ava::options::saved(self, env);
+        ava::launcher::update(self);
         if self.ava.hub.on {
             ava::ridernet::update(self, env);
             ridernet::event_join::frame(self, env, dt as f32);
